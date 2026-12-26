@@ -1,0 +1,4 @@
+const fs=require('fs');
+const names='loader-circle film headphones folder-open download plus undo-2 redo-2 settings-2 minus square copy x image maximize audio-lines repeat rotate-ccw play rotate-cw list-music volume-2 sparkles bookmark sliders-horizontal bookmark-plus music-2 gauge waves radio activity move-horizontal trash-2 check image-plus minimize pause volume-1 volume-x library-big panels-top-left audio-waveform disc-3 heart search monitor-smartphone panel-top-open scan-line minimize-2 settings circle-user-round shuffle list-filter music play-circle circle-play save log-out chevron-right arrow-left arrow-right cloud-upload cloud-download refresh-cw link-2 smartphone monitor play headphones cat plus circle-check'.split(' ');
+let icons=Object.fromEntries(names.map(i=>[i,fs.readFileSync('node_modules/lucide-static/icons/'+i+'.svg','utf8').match(/<svg[^>]*>([\s\S]*?)<\/svg>/)[1].trim()]));
+fs.writeFileSync('../ui/icons.js','const ICONS='+JSON.stringify(icons));

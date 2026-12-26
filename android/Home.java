@@ -1,0 +1,134 @@
+package studio.drift.remix;
+
+import android.util.Base64;
+import java.io.*;
+import java.net.*;
+import java.nio.file.Files;
+import java.security.*;
+import java.util.HashSet;
+import javax.net.ssl.HttpsURLConnection;
+import org.json.*;
+import static java.nio.charset.StandardCharsets.UTF_8;
+
+// Uses only the HTTPS origin bundled with the app. JS never sees an access token.
+final class Home {
+    final Account account;
+    final String origin;
+    volatile String credential;
+
+    Home(Account a){
+        account=a;
+        String s=null;
+        try(BufferedReader r=new BufferedReader(new InputStreamReader(a.app.getAssets().open("ui/home-origin.txt"),UTF_8))){
+            String value=r.readLine().trim();
+            if(value.matches("https://[a-z0-9][a-z0-9.-]*[a-z0-9](:[0-9]{1,5})?")&&new URL(value).getPort()<=65535)s=value;
+        }catch(Exception ignored){}
+        origin=s;
+    }
+    HttpsURLConnection request(String path,String method,String token)throws Exception{
+        HttpsURLConnection c=(HttpsURLConnection)new URL(origin+"/v1/"+path).openConnection();
+        c.setConnectTimeout(15000);c.setReadTimeout(60000);
+        c.setInstanceFollowRedirects(false);c.setUseCaches(false);
+        c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+token);
+        c.setRequestProperty("Accept-Encoding","identity");
+        c.setRequestProperty("User-Agent","Drift/2.0");
+        if("POST".equals(method)){c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();}
+        return c;
+    }
+    static int check(HttpsURLConnection c)throws IOException{
+        int status=c.getResponseCode();
+        if(status==401)throw new IOException("Your session expired. Sign out and sign in again.");
+        if(status==413||status==507)throw new IOException("Drift Home storage or file limit reached.");
+        if(status==409)throw new IOException("Another transfer or a conflicting recording prevented sync.");
+        if(status/100!=2)throw new IOException("Drift Home is unavailable. Try again.");
+        return status;
+    }
+    static JSONObject json(HttpsURLConnection c)throws Exception{
+        try{
+            check(c);
+            try(InputStream in=c.getInputStream();ByteArrayOutputStream data=new ByteArrayOutputStream()){
+                byte[] buffer=new byte[16384];int n;
+                while((n=in.read(buffer))!=-1){
+                    if(n+data.size()>8388608)throw new IOException("Drift Home response is too large.");
+                    data.write(buffer,0,n);
+                }
+                return new JSONObject(new String(data.toByteArray(),UTF_8));
+            }
+        }finally{c.disconnect();}
+    }
+    static String hash(File f)throws Exception{
+        MessageDigest d=MessageDigest.getInstance("SHA-256");
+        try(InputStream stream=new FileInputStream(f)){
+            byte[] buf=new byte[65536];int n;
+            while((n=stream.read(buf))!=-1)d.update(buf,0,n);
+        }
+        return Account.hex(d.digest());
+    }
+    static void validate(JSONObject rec)throws Exception{
+        String file=rec.getString("file");
+        if(!Account.valid(file)||!file.substring(33).equals(rec.getString("format"))||
+          rec.getInt("visual")<0||rec.getInt("visual")>7||rec.getString("name").length()>260||
+          rec.getLong("size")<=0||rec.getLong("size")>4294967296L||
+          !(rec.getDouble("seconds")>0&&rec.getDouble("seconds")<=2500)||
+          !rec.getString("sha256").matches("[a-f0-9]{64}"))throw new IOException("Invalid mix metadata.");
+    }
+    String run(boolean sync)throws Exception{
+        final String auth=credential,owner=account.owner;
+        if(origin==null||owner==null||auth==null)throw new IOException("Sign in with Discord first.");
+        File dir=sync?account.folder():null;
+        String token=json(request("session","POST",auth)).getString("session");
+        if(!token.matches("[a-zA-Z0-9_-]{43}"))throw new IOException("Invalid Drift Home response.");
+        try{
+            if(!sync)return "Account linked to Drift Home.";
+            int sent=0,received=0;
+            JSONObject index=json(request("items","GET",token));
+            JSONArray remote=index.getJSONArray("items"),local=account.list(dir);
+            HashSet<String> existing=new HashSet<>();
+            for(int i=0;i<remote.length();i++){
+                if(!owner.equals(account.owner)||credential!=auth)throw new IOException("Signed out.");
+                JSONObject rec=remote.getJSONObject(i);validate(rec);
+                String name=rec.getString("file"),digest=rec.getString("sha256");
+                if(!existing.add(name))throw new IOException("Duplicate file in index.");
+                File file=new File(dir,name);long size=rec.getLong("size");
+                if(file.exists()){
+                    if(file.length()!=size||!hash(file).equals(digest))throw new IOException("Different mixes share one ID. Both copies were kept.");
+                    if(!new File(file.getPath()+".meta").exists())account.meta(file,rec);
+                    continue;
+                }
+                if(size+16777216L>dir.getUsableSpace())throw new IOException("Not enough storage.");
+                File tmp=new File(dir,Main.uuid()+".download");
+                HttpsURLConnection c=request("items/"+name,"GET",token);
+                try{
+                    check(c);
+                    if(c.getContentLengthLong()!=size)throw new IOException("Size mismatch.");
+                    try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(tmp)){
+                        Account.stream(in,out,size);
+                    }
+                    if(!owner.equals(account.owner)||auth!=credential||!hash(tmp).equals(digest))throw new IOException("Transfer interrupted or corrupt.");
+                    Files.move(tmp.toPath(),file.toPath());account.meta(file,rec);received++;
+                }finally{c.disconnect();tmp.delete();}
+            }
+            for(int i=0;i<local.length();i++){
+                if(!owner.equals(account.owner)||credential!=auth)throw new IOException("Signed out.");
+                JSONObject rec=local.getJSONObject(i);String name=rec.getString("file");
+                if(existing.contains(name))continue;
+                File file=new File(dir,name);
+                if(file.length()>index.getLong("maximum"))throw new IOException("A mix exceeds the Drift Home file limit.");
+                HttpsURLConnection c=request("items/"+name,"PUT",token);
+                try{
+                    c.setDoOutput(true);c.setFixedLengthStreamingMode(file.length());
+                    c.setRequestProperty("Content-Type","application/octet-stream");
+                    c.setRequestProperty("X-Drift-SHA256",hash(file));
+                    c.setRequestProperty("X-Drift-Meta",Base64.encodeToString(rec.toString().getBytes(UTF_8),Base64.NO_WRAP));
+                    try(InputStream in=new FileInputStream(file);OutputStream out=c.getOutputStream()){
+                        Account.stream(in,out,file.length());
+                    }
+                    if(check(c)==201)sent++;
+                }finally{c.disconnect();}
+            }
+            return "Synced · "+received+" received · "+sent+" sent";
+        }finally{
+            try{json(request("session","DELETE",token));}catch(Exception ignored){}
+        }
+    }
+}

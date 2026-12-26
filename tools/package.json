@@ -1,0 +1,12 @@
+{
+  "dependencies": {
+    "@fontsource-variable/inter": "^6.0.0",
+    "@fontsource-variable/manrope": "^6.0.0",
+    "jsqr": "^1.4.0",
+    "lucide-static": "^1.96.0",
+    "playwright-core": "^1.66.1",
+    "prettier": "^3.10.3",
+    "qrcode-generator": "^2.0.4",
+    "signalsmith-stretch": "^1.3.2"
+  }
+}

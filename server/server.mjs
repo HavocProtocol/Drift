@@ -1,0 +1,344 @@
+// Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
+import http from 'node:http';
+import path from 'node:path';
+import {fileURLToPath} from 'node:url';
+import fs from 'node:fs';
+import {createHash, randomBytes, timingSafeEqual} from 'node:crypto';
+import {DatabaseSync} from 'node:sqlite';
+import {pipeline} from 'node:stream/promises';
+import {Transform} from 'node:stream';
+
+const HERE=path.dirname(fileURLToPath(import.meta.url));
+const MiB=1024*1024;
+const hash=text=>createHash('sha256').update(text).digest();
+const newKey=()=>randomBytes(32).toString('base64url');
+const fail=(status,message)=>{throw Object.assign(new Error(message),{status})};
+const filename=/^[a-f0-9]{32}\.(mp3|mp4)$/;
+const idPattern=/^[1-9][0-9]{14,20}$/;
+const check=(value,msg)=>{if(!value)fail(400,msg)};
+const json=(r,obj,status=200)=>{r.writeHead(status,{'Content-Type':'application/json; charset=utf-8'});r.end(JSON.stringify(obj))};
+
+async function verifyDiscord(token) {
+  let response;
+  try{
+    response=await fetch('https://discord.com/api/v10/oauth2/@me',{
+      headers:{Authorization:'Bearer '+token,'User-Agent':'Drift/2.0'},
+      redirect:'error',signal:AbortSignal.timeout(12000)
+    });
+  }catch{fail(503,'Cannot reach Discord. Try again later.')}
+  if(response.status===401||response.status===403)fail(401,'Sign in with Discord again.');
+  if(!response.ok)fail(503,'Discord is temporarily unavailable.');
+  return response.json();
+}
+
+function readMeta(value,file,size){
+  check(value && value.length<4000,'Missing or oversized metadata.');
+  let m;
+  try{m=JSON.parse(Buffer.from(value,'base64').toString('utf8'))}catch{fail(400,'Invalid metadata.')}
+  check(m && m.file===file && m.format===file.slice(-3) && m.size===size,'Inconsistent file information.');
+  check(typeof m.name==='string' && m.name.trim().length && m.name.length<=260 && !/[\u0000-\u001f]/.test(m.name),'Invalid title.');
+  check(Number.isInteger(m.visual)&&m.visual>=0&&m.visual<=7,'Invalid visual.');
+  check(Number.isFinite(m.seconds)&&m.seconds>0&&m.seconds<=2500,'Invalid duration.');
+  check(Number.isSafeInteger(m.created)&&m.created>0,'Invalid timestamp.');
+  return m;
+}
+function looksLikeMedia(data,format){
+  if(format==='mp4')return data.length>=12 && data.toString('ascii',4,8)==='ftyp';
+  return data.toString('ascii',0,3)==='ID3'||(data[0]===255&&(data[1]&224)===224);
+}
+
+function checkStoragePath(directory){
+  if(!path.isAbsolute(directory)||path.resolve(directory)===HERE||path.resolve(directory).startsWith(HERE+path.sep))throw Error('Use an absolute persistent DRIFT_DATA_DIR outside the application.');
+}
+
+// Verify the installed phone runtime before configuring any credentials or opening a real database.
+export function createReadinessServer(directory){
+  checkStoragePath(directory);
+  fs.mkdirSync(directory,{recursive:true,mode:0o700});
+  const testDir=fs.mkdtempSync(path.join(directory,'.drift-check-'));
+  try{
+    const db=new DatabaseSync(path.join(testDir,'probe.sqlite'));
+    try{
+      db.exec('PRAGMA journal_mode=WAL; CREATE TABLE probe (id INTEGER); INSERT INTO probe VALUES (1);');
+      if(db.prepare('SELECT id FROM probe').get()?.id!==1)throw Error('SQLite check failed.');
+    }finally{db.close()}
+    fs.statfsSync(testDir);
+  }finally{fs.rmSync(testDir,{recursive:true})}
+  return http.createServer((req,res)=>{
+    res.setHeader('Cache-Control','no-store');
+    res.setHeader('Connection','close');
+    if(req.method==='GET'&&req.url==='/healthz')return json(res,{status:'setup'});
+    json(res,{error:'Setup in progress.'},503);
+  });
+}
+
+export function createService({directory,adminKey,adminKeySha256,applicationId,origin,quota=2048*MiB,maximum=512*MiB,
+  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false}){
+  if(!idPattern.test(applicationId))throw Error('Set the Drift public application ID.');
+  if(adminKeySha256!==undefined){
+    if(adminKey!==undefined||typeof adminKeySha256!=='string'||!/^[a-f0-9]{64}$/.test(adminKeySha256))
+      throw Error('Provide only DRIFT_ADMIN_KEY_SHA256 as 64 lowercase hexadecimal characters.');
+  }else if(typeof adminKey!=='string'||Buffer.byteLength(adminKey)<32){
+    throw Error('Use at least 32 random characters for DRIFT_ADMIN_KEY or provide DRIFT_ADMIN_KEY_SHA256.');
+  }
+  checkStoragePath(directory);
+  if(![quota,maximum,reserve].every(x=>Number.isSafeInteger(x)&&x>0))throw Error('Invalid storage limits.');
+  const base=new URL(origin);
+  if(base.protocol!=='https:' || base.origin!==origin)throw Error('DRIFT_ORIGIN must be an HTTPS origin without a path or trailing slash.');
+  const adminHash=adminKeySha256===undefined?hash(adminKey):Buffer.from(adminKeySha256,'hex');
+  const content=path.join(directory,'media');
+  fs.mkdirSync(content,{recursive:true,mode:0o700});
+  const db=new DatabaseSync(path.join(directory,'drift.sqlite'));
+  db.exec('PRAGMA foreign_keys=ON; PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL;'+
+    `CREATE TABLE IF NOT EXISTS accounts (owner TEXT PRIMARY KEY, name TEXT NOT NULL, plan TEXT NOT NULL DEFAULT 'free' CHECK(plan IN ('free','premium')), joined INTEGER NOT NULL, seen INTEGER NOT NULL);`+
+    'CREATE TABLE IF NOT EXISTS items (owner TEXT NOT NULL REFERENCES accounts(owner), file TEXT NOT NULL, name TEXT NOT NULL, format TEXT NOT NULL, visual INTEGER NOT NULL, created INTEGER NOT NULL, seconds REAL NOT NULL, size INTEGER NOT NULL, sha256 TEXT NOT NULL, PRIMARY KEY(owner,file));');
+  const query=sql=>db.prepare(sql);
+  const item=query('SELECT file,name,format,visual,created,seconds,size,sha256 FROM items WHERE owner=? AND file=?');
+  const list=query('SELECT file,name,format,visual,created,seconds,size,sha256 FROM items WHERE owner=? ORDER BY created DESC');
+  const usage=query('SELECT coalesce(sum(size),0) AS bytes, count(*) AS count FROM items WHERE owner=?');
+  const register=query('INSERT INTO accounts(owner,name,joined,seen) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET name=excluded.name, seen=excluded.seen');
+  const insert=query('INSERT INTO items(owner,file,name,format,visual,created,seconds,size,sha256) VALUES(?,?,?,?,?,?,?,?,?)');
+  const summary=query('SELECT a.owner AS id,a.name,a.plan,a.joined,a.seen,count(i.file) AS mixes,coalesce(sum(i.size),0) AS bytes FROM accounts a LEFT JOIN items i ON i.owner=a.owner GROUP BY a.owner ORDER BY a.seen DESC');
+  const plan=query('UPDATE accounts SET plan=? WHERE owner=?');
+  // Only one process owns this directory. Remove only abandoned upload fragments.
+  for(const entry of fs.readdirSync(content,{withFileTypes:true})){
+    if(!entry.isDirectory()||!idPattern.test(entry.name))continue;
+    for(const n of fs.readdirSync(path.join(content,entry.name))){
+      if(/^[a-f0-9]{32}\.(mp3|mp4)\.part$/.test(n))fs.rmSync(path.join(content,entry.name,n),{force:true});
+    }
+  }
+  const sessions=new Map(), busy=new Set(), budgets=new Map();
+  let reserved=0;
+  function budget(kind,limit){
+    const t=now();
+    let b=budgets.get(kind);
+    if(!b||t>=b.until){b={n:0,until:t+60000};budgets.set(kind,b)}
+    if(++b.n>limit)fail(429,'Too many attempts. Wait a minute.');
+  }
+  function issue(owner,expires,clientOnly=false){
+    for(const [key,value] of sessions)if(value.expires<=now())sessions.delete(key);
+    if(sessions.size>=2000)fail(503,'Session limit reached.');
+    const key=newKey();
+    sessions.set(hash(key).toString('hex'),{owner,expires,clientOnly});
+    return {session:key,expires};
+  }
+  function authenticate(token,admin,clientOnly){
+    const key=hash(token).toString('hex'),s=sessions.get(key);
+    if(!s||s.expires<=now()||s.clientOnly!==clientOnly||(s.owner===null)!==admin)fail(401,'Sign in again.');
+    return {owner:s.owner,key};
+  }
+  async function save(req,res,owner,file){
+    const size=Number(req.headers['content-length']);
+    check(Number.isSafeInteger(size)&&size>0,'Require Content-Length.');
+    if(size>maximum)fail(413,'Mix exceeds the configured file size limit.');
+    const m=readMeta(req.headers['x-drift-meta'],file,size);
+    const digest=req.headers['x-drift-sha256'];
+    check(/^[a-f0-9]{64}$/.test(digest||''),'Invalid media hash.');
+    if(busy.has(owner)||busy.size>=3)fail(409,'Another transfer is in progress. Retry shortly.');
+    const known=item.get(owner,file);
+    if(known){
+      if(known.sha256!==digest||known.size!==size)fail(409,'This mix already exists with different contents.');
+      req.resume();return json(res,{added:false});
+    }
+    const used=usage.get(owner);
+    if(used.bytes+size>quota||used.count>=5000)fail(413,'Account storage limit reached.');
+    const stat=fs.statfsSync(directory);
+    if(stat.bavail*stat.bsize<reserve+reserved+size)fail(507,'Insufficient free storage on the server.');
+    const folder=path.join(content,owner);
+    fs.mkdirSync(folder,{recursive:true,mode:0o700});
+    const dest=path.join(folder,file),temp=dest+'.part';
+    busy.add(owner);reserved+=size;
+    let length=0,head=Buffer.alloc(0);
+    const sha=createHash('sha256');
+    try{
+      const meter=new Transform({transform(chunk,enc,done){
+        length+=chunk.length;sha.update(chunk);
+        if(head.length<16)head=Buffer.concat([head,chunk.subarray(0,16-head.length)]);
+        done(null,chunk);
+      }});
+      await pipeline(req,meter,fs.createWriteStream(temp,{flags:'wx',mode:0o600,flush:true}));
+      check(length===size&&sha.digest('hex')===digest,'Incomplete or corrupt upload.');
+      check(looksLikeMedia(head,m.format),'Unsupported media.');
+      // A crash after rename but before INSERT can leave one complete orphan. Never replace it.
+      if(fs.existsSync(dest)){
+        const old=createHash('sha256');
+        for await(const chunk of fs.createReadStream(dest))old.update(chunk);
+        if(old.digest('hex')!==digest)fail(409,'Existing file needs administrator review.');
+      }else fs.renameSync(temp,dest);
+      insert.run(owner,file,m.name,m.format,m.visual,m.created,m.seconds,size,digest);
+      json(res,{added:true},201);
+    }finally{
+      reserved-=size;busy.delete(owner);
+      fs.rmSync(temp,{force:true});
+    }
+  }
+
+  const routes=new Map([['/',['index.html','text/html; charset=utf-8']],['/admin.css',['admin.css','text/css']],['/admin.js',['admin.js','text/javascript']],['/manrope.woff2',['manrope.woff2','font/woff2']],['/inter.woff2',['inter.woff2','font/woff2']]]);
+  // Use the listening socket to choose the audience. A client cannot select it using HTTP headers.
+  const listener=clientOnly=>http.createServer({maxHeaderSize:16384,requestTimeout:900000,headersTimeout:15000},async(req,res)=>{
+    try{
+      const method=req.method,uri=req.url;
+      res.setHeader('Cache-Control','no-store');
+      res.setHeader('X-Content-Type-Options','nosniff');
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      res.setHeader('Referrer-Policy','no-referrer');
+      if(clientOnly){
+        const allowed=(uri==='/healthz'&&method==='GET')||
+          (uri==='/v1/session'&&(method==='POST'||method==='DELETE'))||
+          (uri==='/v1/items'&&method==='GET')||
+          ((method==='GET'||method==='PUT')&&uri.startsWith('/v1/items/')&&filename.test(uri.slice(10)));
+        if(!allowed)fail(404,'Unknown route.');
+        // The native clients do not send an Origin. No browser access is required here.
+        if(req.headers.origin!==undefined)fail(403,'Wrong origin.');
+      }else if(req.headers.origin && req.headers.origin!==origin)fail(403,'Wrong origin.');
+      if(method==='GET'&&uri==='/healthz')return json(res,{status:'ok'});
+      if(!clientOnly&&method==='GET'&&routes.has(uri)){
+        const [file,type]=routes.get(uri);
+        const asset=fs.readFileSync(path.join(HERE,'public',file));
+        res.writeHead(200,{'Content-Type':type});return res.end(asset);
+      }
+      if(method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
+      const token=/^Bearer ([^\s]{1,2048})$/.exec(req.headers.authorization||'')?.[1];
+      if(!token)fail(401,'Sign in first.');
+      if(!clientOnly&&method==='POST'&&uri==='/admin/session'){
+        budget('admin',12);
+        if(!timingSafeEqual(hash(token),adminHash))fail(401,'Check the admin key.');
+        return json(res,issue(null,now()+20*60000));
+      }
+      if(method==='POST'&&uri==='/v1/session'){
+        budget(clientOnly?'clientLogin':'login',60);
+        const auth=await authorize(token);
+        if(auth?.application?.id!==applicationId || !Array.isArray(auth.scopes) ||
+            !auth.scopes.includes('identify')||!idPattern.test(auth.user?.id||'')||
+            typeof auth.user.username!=='string'||!Number.isFinite(Date.parse(auth.expires))||
+            Date.parse(auth.expires)<=now())fail(401,'Sign in to Drift with Discord.');
+        const {id,username}=auth.user;
+        register.run(id,username,now(),now());
+        return json(res,issue(id,Math.min(now()+60*60000,Date.parse(auth.expires)),clientOnly));
+      }
+      const admin=uri.startsWith('/admin/');
+      const {owner,key}=authenticate(token,admin,clientOnly);
+      if(method==='DELETE'&&uri===(admin?'/admin/session':'/v1/session')){
+        sessions.delete(key);return json(res,{signedOut:true});
+      }
+      if(admin){
+        if(method==='GET'&&uri==='/admin/accounts')return json(res,{accounts:summary.all(),quota});
+        const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)$/.exec(uri);
+        if(method==='POST'&&edit){
+          if(!plan.run(edit[2],edit[1]).changes)fail(404,'No such account.');
+          return json(res,{plan:edit[2]});
+        }
+        fail(404,'Unknown route.');
+      }
+      if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),quota,maximum});
+      const name=uri.startsWith('/v1/items/')?uri.slice(10):'';
+      if(!filename.test(name))fail(404,'No such mix.');
+      if(method==='PUT')return await save(req,res,owner,name);
+      if(method==='GET'){
+        const record=item.get(owner,name);
+        if(!record)fail(404,'No such mix.');
+        const dest=path.join(content,owner,name);
+        if(fs.statSync(dest).size!==record.size)fail(503,'File requires repair.');
+        res.writeHead(200,{'Content-Length':record.size,'Content-Type':'application/octet-stream',
+          'X-Drift-SHA256':record.sha256,'Content-Disposition':'attachment'});
+        return await pipeline(fs.createReadStream(dest),res);
+      }
+      fail(405,'Unsupported operation.');
+    }catch(err){
+      if(res.headersSent||res.destroyed){res.destroy();return}
+      if(!req.complete)res.setHeader('Connection','close');
+      const expected=Number.isInteger(err.status)&&err.status>=400&&err.status<=599;
+      json(res,{error:expected?err.message:'Service error. Check storage and connectivity.'},expected?err.status:500);
+    }
+  });
+  const server=listener(false);
+  server.maxConnections=32;
+  if(enableClientApi===true){
+    server.clientApi=listener(true);
+    server.clientApi.maxConnections=16;
+  }
+  const finish=()=>{sessions.clear();db.close()};
+  server.on('close',()=>{
+    if(server.clientApi?.listening)server.clientApi.close(finish);
+    else finish();
+  });
+  return server;
+}
+
+// Confirm the native listener cannot serve administrative routes before a proxy is configured.
+export async function checkClientListener(listener){
+  const address=listener.address();
+  if(address?.address!=='127.0.0.1')throw Error('Expected a loopback listener.');
+  for(const [method,route,status] of [
+    ['GET','/healthz',200],['GET','/',404],['GET','/admin/accounts',404],
+    ['POST','/admin/session',404],['GET','/v1/items',401],['POST','/v1/session',401]
+  ]){
+    const result=await fetch('http://127.0.0.1:'+address.port+route,{
+      method,signal:AbortSignal.timeout(5000),redirect:'error'
+    });
+    await result.arrayBuffer();
+    if(result.status!==status)throw Error('Client listener check failed.');
+  }
+}
+
+// Homedroid 0.9.6.8 supplies updated variables at build time but its existing
+// daemon restarts with its first command and environment. Only an explicit
+// activation build can opt into this file. ZIP redeploys replace the directory.
+export function prepareHomedroid(env,dir=HERE){
+  const {DRIFT_ORIGIN:origin,DRIFT_DATA_DIR:directory,DRIFT_ADMIN_KEY_SHA256:verifier,DRIFT_CLIENT_PORT:port}=env;
+  if(env.DRIFT_ADMIN_KEY!==undefined||typeof verifier!=='string'||!/^[a-f0-9]{64}$/.test(verifier))
+    throw Error('Homedroid activation requires only the administrator verifier.');
+  checkStoragePath(directory||'');
+  if(!origin||!origin.startsWith('https://')||new URL(origin).origin!==origin)throw Error('Check the private HTTPS origin.');
+  if(port&&(!/^\d{4,5}$/.test(port)||Number(port)<1024||Number(port)>65535))throw Error('Check the client port.');
+  const dest=path.join(dir,'.drift-runtime.json');
+  const temp=dest+'.'+randomBytes(8).toString('hex');
+  fs.writeFileSync(temp,JSON.stringify({origin,directory,verifier,port:port||''}),{mode:0o600,flag:'wx'});
+  fs.renameSync(temp,dest);
+}
+
+export function runtimeSettings(env,checkHost,dir=HERE){
+  const file=path.join(dir,'.drift-runtime.json');
+  const fallback={env,staging:checkHost};
+  if(!fs.existsSync(file))return fallback;
+  const config=JSON.parse(fs.readFileSync(file,'utf8'));
+  if(config.origin!==env.DRIFT_ORIGIN||config.directory!==env.DRIFT_DATA_DIR)
+    throw Error('Homedroid settings changed. Rebuild the deployment.');
+  if(env.DRIFT_ADMIN_KEY!==undefined||env.DRIFT_ADMIN_KEY_SHA256!==undefined)return fallback;
+  if(!checkHost||env.DRIFT_CLIENT_PORT!==undefined||env.NODE_ENV!=='production')return fallback;
+  return {staging:false,env:{...env,DRIFT_ADMIN_KEY_SHA256:config.verifier,DRIFT_CLIENT_PORT:config.port}};
+}
+
+if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
+  process.umask(0o077);
+  if(process.argv.includes('--activate-homedroid')){
+    prepareHomedroid(process.env);
+    console.log('Homedroid activation settings validated.');
+    process.exit(0);
+  }
+  const {env:e,staging}=runtimeSettings(process.env,process.argv.includes('--check-host'));
+  const cfg=JSON.parse(fs.readFileSync(path.join(HERE,'application.json'),'utf8'));
+  const port=Number(e.PORT||8091);
+  const clientPort=staging||!e.DRIFT_CLIENT_PORT?null:Number(e.DRIFT_CLIENT_PORT);
+  if(clientPort!==null&&(!Number.isInteger(clientPort)||clientPort<1024||clientPort>65535||clientPort===port))
+    throw Error('DRIFT_CLIENT_PORT must be a distinct unprivileged port.');
+  const instance=staging?createReadinessServer(e.DRIFT_DATA_DIR||''):createService({directory:e.DRIFT_DATA_DIR||'',adminKey:e.DRIFT_ADMIN_KEY,adminKeySha256:e.DRIFT_ADMIN_KEY_SHA256,
+    origin:e.DRIFT_ORIGIN,applicationId:cfg.applicationId,enableClientApi:clientPort!==null,
+    quota:Number(e.DRIFT_ACCOUNT_MIB||2048)*MiB,maximum:Number(e.DRIFT_FILE_MIB||512)*MiB,
+    reserve:Number(e.DRIFT_RESERVE_MIB||512)*MiB});
+  instance.listen(port,'127.0.0.1',()=>{
+    console.log(staging?'Drift Home setup only. SQLite and storage checks passed.':'Drift Home ready on loopback.');
+    if(staging)console.log(e.DRIFT_ADMIN_KEY_SHA256||e.DRIFT_ADMIN_KEY?'Setup flag still active with administrator configured.':'Setup mode awaiting administrator configuration.');
+    if(instance.clientApi)instance.clientApi.listen(clientPort,'127.0.0.1',async()=>{
+      try{
+        await checkClientListener(instance.clientApi);
+        console.log('Drift client API ready on separate loopback port. Admin routes excluded and login required.');
+      }catch{
+        console.error('Client check failed. Client listener stopped.');
+        instance.clientApi.close();instance.clientApi.closeAllConnections();
+      }
+    });
+  });
+  for(const signal of ['SIGTERM','SIGINT'])process.once(signal,()=>instance.close());
+}
+

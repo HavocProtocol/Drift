@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#101018"><title>Drift Home</title>
+<link rel="stylesheet" href="/admin.css"><script src="/admin.js" defer></script>
+</head>
+<body>
+<header><div class="brand"><svg width="43" height="38" viewBox="0 0 44 38" aria-hidden="true">
+<defs><linearGradient id="logo" x1="0" y1="0" x2="40" y2="35" gradientUnits="userSpaceOnUse">
+<stop stop-color="#ffabd6"/><stop offset=".55" stop-color="#c6a0ff"/><stop offset="1" stop-color="#8e7aff"/></linearGradient></defs>
+<g stroke="url(#logo)" stroke-width="5.7" stroke-linecap="round">
+<path d="M4 23 11 11"/><path d="M10 32 25 6"/><path d="M22 32 35 10"/><path d="M34 31 40 20"/></g>
+</svg>Drift <span>Home</span></div><button id="logout" hidden>Sign out</button></header>
+<main>
+<section id="login">
+ <div class="record" aria-hidden="true"><i></i></div>
+ <form id="access" autocomplete="off">
+  <small>Private dashboard</small>
+  <h1>Welcome back</h1>
+  <p>Manage linked accounts, plan access and library storage on your server.</p>
+  <label for="key">Admin key</label>
+  <input id="key" type="password" placeholder="Enter your server key" autocomplete="off" required maxlength="512">
+  <button class="primary">Open dashboard <span aria-hidden="true">→</span></button>
+  <div class="message" id="loginError" role="status"></div>
+ </form>
+</section>
+<section id="board" hidden>
+ <div class="title"><div><small>Server overview</small><h1>Accounts</h1></div>
+ <button id="refresh">↻ &nbsp;Refresh</button></div>
+ <div id="totals">
+ <article><span>Linked accounts</span><strong id="people">0</strong></article>
+ <article><span>Premium</span><strong id="premium">0</strong></article>
+ <article><span>Synced mixes</span><strong id="mixes">0</strong></article>
+ <article><span>Media storage</span><strong id="size">0 B</strong></article></div>
+ <div class="tools"><input id="search" type="search" placeholder="Find a username or Discord ID" aria-label="Find a username or Discord ID">
+ <div id="filters"><button data-plan="all" aria-pressed="true">All</button><button data-plan="free" aria-pressed="false">Free</button><button data-plan="premium" aria-pressed="false">Premium</button></div></div>
+ <div class="panel"><div id="columns" class="row"><span>Discord account</span><span>Plan</span><span>Mixes</span><span>Storage</span><span>Last contact</span><span>Access</span></div>
+ <div id="rows"></div></div>
+ <div id="message" role="status"></div><footer>Only accounts linked to this server appear here. Changing a plan records access status without processing a payment.</footer>
+</section>
+</main>
+<dialog id="confirm"><form method="dialog"><h2>Change plan?</h2><p id="change"></p><div class="tools"><button value="cancel" autofocus>Cancel</button><button class="primary" value="ok">Change plan</button></div></form></dialog>
+</body></html>

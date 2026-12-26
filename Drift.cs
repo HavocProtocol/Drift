@@ -1,0 +1,530 @@
+using System;
+using System.Collections.Generic;
+using System.Diagnostics;
+using System.Drawing;
+using System.Globalization;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Reflection;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
+using System.Text;
+using System.Threading.Tasks;
+using System.Web.Script.Serialization;
+using System.Windows.Forms;
+using Microsoft.Web.WebView2.Core;
+using Microsoft.Web.WebView2.WinForms;
+
+[assembly:AssemblyTitle("Drift")]
+[assembly:AssemblyDescription("Drift audio and video remix studio")]
+[assembly:AssemblyProduct("Drift")]
+[assembly:AssemblyVersion("2.1.0.0")]
+// build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
+[assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
+
+static class App {
+    public static string Home, Root;
+    [STAThread] static void Main(string[] args) {
+        try {
+            Updates.WaitForRestart(args);
+#if TEST
+            Home=Path.Combine(Environment.CurrentDirectory,"qa-runtime");
+#else
+            Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift");
+#endif
+            Directory.CreateDirectory(Home);
+            var asm=Assembly.GetExecutingAssembly();
+            Root=Path.Combine(Home,"app-"+asm.ManifestModule.ModuleVersionId.ToString("N").Substring(0,12));
+            if(!Directory.Exists(Root)) {
+                string tmp=Root+"-"+Guid.NewGuid().ToString("N");
+                using(var pack=new ZipArchive(asm.GetManifestResourceStream("Drift.zip"),ZipArchiveMode.Read))
+                    pack.ExtractToDirectory(tmp);
+                try { Directory.Move(tmp,Root); }
+                catch(IOException){ if(!Directory.Exists(Root))throw;Directory.Delete(tmp,true); }
+            }
+            AppDomain.CurrentDomain.AssemblyResolve+=(s,e)=>{
+                var n=new AssemblyName(e.Name).Name;
+                if(n!="Microsoft.Web.WebView2.Core"&&n!="Microsoft.Web.WebView2.WinForms")return null;
+                return Assembly.LoadFrom(Path.Combine(Root,n+".dll"));
+            };
+            Run();
+        }catch(Exception ex){Error(ex);}
+    }
+    public static void Error(Exception ex){
+#if TEST
+        File.AppendAllText("native.log",ex.ToString());
+#else
+        MessageBox.Show("Drift could not start.\r\n"+ex.GetBaseException().Message,"Drift",MessageBoxButtons.OK,MessageBoxIcon.Error);
+#endif
+    }
+    [MethodImpl(MethodImplOptions.NoInlining)] static void Run(){
+        CoreWebView2Environment.SetLoaderDllFolderPath(Root);
+        Application.EnableVisualStyles();
+        Application.SetCompatibleTextRenderingDefault(false);
+        Application.Run(new Studio());
+    }
+}
+
+class MessageData {
+    public string email {get;set;} public string password {get;set;} public string client {get;set;}
+    public string file {get;set;} public string codec {get;set;} public bool create {get;set;}
+    public bool enabled {get;set;} public bool inside {get;set;}
+    public int id {get;set;}
+    public string op {get;set;}
+    public string name {get;set;}
+    public string format {get;set;}
+    public string data {get;set;}
+    public int byteCount {get;set;}
+    public int key {get;set;}
+    public int visual {get;set;}
+    public int height {get;set;}
+    public double seconds {get;set;}
+    public bool spectrum {get;set;}
+}
+partial class Studio:Form {
+    readonly WebView2 view=new WebView2();
+    readonly JavaScriptSerializer json=new JavaScriptSerializer();
+    readonly string session=Path.Combine(Path.GetTempPath(),"Drift-"+Guid.NewGuid().ToString("N"));
+    readonly List<string> paths=new List<string>();
+    const string Origin="https://drift.local/";
+    readonly string[] audioExt=".mp3 .wav .flac .m4a .aac .ogg .opus .wma .aiff .aif .mp4 .webm .mkv .mov .m4v .mka .amr .3gp .alac .wv .m4b".Split(' ');
+    string currentWav,picture,target,kind,completed,part,pcmPath;
+    FileStream pcm;
+    volatile Process encoder;
+    volatile bool aborted;
+    bool closing,ready;
+    readonly Updates updates=new Updates();
+    int edge;
+    [DllImport("dwmapi.dll")] static extern int DwmSetWindowAttribute(IntPtr h,int a,ref int v,int size);
+    [DllImport("user32.dll")] static extern uint GetDpiForSystem();
+    public Studio(){
+        Directory.CreateDirectory(session);
+        Text="Drift";BackColor=Color.FromArgb(14,14,19);
+        Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
+        StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.None;
+        double ratio=GetDpiForSystem()/96.0;
+        var area=Screen.PrimaryScreen.WorkingArea;
+        edge=Math.Max(4,(int)Math.Round(5*ratio));
+        MinimumSize=new Size((int)(900*ratio)+2*edge,(int)(600*ratio)+2*edge);
+        Size=new Size(Math.Min(area.Width,(int)(1390*ratio)),Math.Min(area.Height,(int)(865*ratio)));
+        view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=BackColor;view.AllowExternalDrop=true;
+        Padding=new Padding(edge);
+        Controls.Add(view);InitTray();
+        int dark=1;DwmSetWindowAttribute(Handle,20,ref dark,4);
+        Shown+=async (s,e)=>{try{await OpenWeb();}catch(Exception ex){App.Error(ex);Close();}};
+        Resize+=(s,e)=>{
+            if(WindowState==FormWindowState.Minimized){ if(hideToTray&&!closing)BeginInvoke((Action)Hide);return; }
+            bool max=WindowState==FormWindowState.Maximized;
+            Padding=new Padding(max||isMini?0:edge);
+            if(ready)Send(new{maximized=max});
+        };
+        FormClosing+=(s,e)=>{
+            if(target!=null&&MessageBox.Show(this,"Cancel the current export and close Drift?","Drift",
+               MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;return;}
+            closing=true;updates.Cancel();StopHub();tray.Visible=false;tray.Dispose();Abort();
+        };
+        FormClosed+=(s,e)=>{view.Dispose();if(mediaBuffer!=null)mediaBuffer.Dispose();try{Directory.Delete(session,true);}catch{}};
+    }
+    protected override void WndProc(ref Message m){
+        if(isMini&&m.Msg==0xA3){m.Result=IntPtr.Zero;return;}
+        if(m.Msg==0x83&&m.WParam!=IntPtr.Zero){
+            if(WindowState==FormWindowState.Maximized){
+                var r=Screen.FromHandle(m.HWnd).WorkingArea;
+                Marshal.WriteInt32(m.LParam,0,r.Left);Marshal.WriteInt32(m.LParam,4,r.Top);
+                Marshal.WriteInt32(m.LParam,8,r.Right);Marshal.WriteInt32(m.LParam,12,r.Bottom);
+            }
+            m.Result=IntPtr.Zero;return;
+        }
+        if(m.Msg==0x84&&WindowState==FormWindowState.Normal&&!isMini){
+            var p=PointToClient(new Point((int)m.LParam));int d=edge+1;
+            int x=p.X<d?0:p.X>=ClientSize.Width-d?2:1,y=p.Y<d?0:p.Y>=ClientSize.Height-d?2:1;
+            int[] zones={13,12,14,10,1,11,16,15,17};m.Result=(IntPtr)zones[x+3*y];return;
+        }
+        base.WndProc(ref m);
+    }
+    async Task OpenWeb(){
+        #if TEST
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.CurrentDirectory,"qa-profile"),new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --mute-audio"));
+#else
+        var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(App.Home,"Studio"),new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
+#endif
+        await view.EnsureCoreWebView2Async(env);
+        var web=view.CoreWebView2;
+        foreach(string f in Directory.GetFiles(Path.Combine(App.Root,"ui"))) File.Copy(f,Path.Combine(session,Path.GetFileName(f)));
+        web.SetVirtualHostNameToFolderMapping("drift.local",session,CoreWebView2HostResourceAccessKind.Deny);
+        var settings=web.Settings;
+        settings.AreDevToolsEnabled=false;settings.AreDefaultContextMenusEnabled=false;
+        settings.IsStatusBarEnabled=false;settings.IsZoomControlEnabled=false;
+        settings.AreBrowserAcceleratorKeysEnabled=false;settings.IsNonClientRegionSupportEnabled=true;
+        web.NavigationStarting+=(s,e)=>{if(e.Uri!=Origin+"index.html")e.Cancel=true;};
+        web.NewWindowRequested+=(s,e)=>e.Handled=true;
+        web.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
+        web.WebMessageReceived+=OnMessage;
+#if TEST
+        web.NavigationCompleted+=async (s,e)=>{try{await SelfTest();}catch(Exception ex){App.Error(ex);Abort();Close();}};
+#endif
+        web.Navigate(Origin+"index.html");ready=true;
+    }
+    void Send(object o){if(!closing&&view.CoreWebView2!=null)view.CoreWebView2.PostWebMessageAsJson(json.Serialize(o));}
+    string Expose(string path){
+        return Origin+Path.GetFileName(path);
+    }
+    // Resolve on the media worker, never while opening the studio. Share one validated
+    // encoder between builds, outside the directory served by WebView2.
+    const string EncoderHash="ed8f66cb877087a96f5bbb40a2944f0e764f2ad8870d5cb647360d912e62bc07";
+    static readonly object encoderGate=new object();
+    static DateTime verifiedEncoderWrite;
+    static bool EncoderMatches(string path){
+        if(!File.Exists(path))return false;
+        using(var stream=File.OpenRead(path))
+        using(var sha=System.Security.Cryptography.SHA256.Create())
+            return Hex(sha.ComputeHash(stream))==EncoderHash;
+    }
+    static string BundledFFmpeg(){
+        lock(encoderGate){
+            string folder=Path.Combine(App.Home,"encoders","ffmpeg-"+EncoderHash.Substring(0,16));
+            string exe=Path.Combine(folder,"ffmpeg.exe");
+            try{
+                var file=new FileInfo(exe);
+                if(file.Exists && verifiedEncoderWrite!=default(DateTime) && file.LastWriteTimeUtc==verifiedEncoderWrite)return exe;
+                if(!EncoderMatches(exe)){
+                    Directory.CreateDirectory(folder);
+                    using(var zip=new ZipArchive(Assembly.GetExecutingAssembly().GetManifestResourceStream("Drift.FFmpeg.zip"),ZipArchiveMode.Read)){
+                        foreach(string name in new[]{"LICENSE","README.txt","ffmpeg.exe"}){
+                            var path=Path.Combine(folder,name);
+                            string tmp=Path.Combine(folder,TempName(".tmp"));
+                            try{
+                                zip.GetEntry(name).ExtractToFile(tmp);
+                                if(name=="ffmpeg.exe"&&!EncoderMatches(tmp))throw new InvalidDataException("The bundled encoder failed its integrity check. Get a new copy of Drift.");
+                                // A second instance can finish unpacking while we are writing.
+                                try{
+                                    if(File.Exists(path))File.Replace(tmp,path,null);
+                                    else File.Move(tmp,path);
+                                }catch(IOException){
+                                    if(name=="ffmpeg.exe"?!EncoderMatches(path):!File.Exists(path))throw;
+                                }
+                            }finally{Delete(tmp);}
+                        }
+                    }
+                }
+                verifiedEncoderWrite=File.GetLastWriteTimeUtc(exe);
+                return exe;
+            }catch(UnauthorizedAccessException){
+                throw new IOException("Windows blocked Drift from unpacking its media encoder. Check access to the local Drift folder.");
+            }catch(IOException){
+                throw new IOException("Drift could not prepare its media encoder. Check free disk space and access to the local Drift folder, then retry.");
+            }
+        }
+    }
+    static string Quote(string s){return "\""+s.Replace("\"","")+"\"";}
+    static void Delete(string s){if(s!=null)try{File.Delete(s);}catch{}}
+    static string TempName(string ext){return Guid.NewGuid().ToString("N")+"."+ext;}
+    string RunFF(string args,double seconds){
+        var ffmpeg=BundledFFmpeg();
+        var start=new ProcessStartInfo(ffmpeg,"-hide_banner -loglevel error -nostdin -n -progress pipe:1 "+args);
+        start.CreateNoWindow=true;start.UseShellExecute=false;start.RedirectStandardError=true;start.RedirectStandardOutput=true;
+        start.WorkingDirectory=session;
+        using(var p=new Process{StartInfo=start}){
+            p.Start();encoder=p;
+            if(aborted||closing){try{p.Kill();}catch{}}
+            var errors=p.StandardError.ReadToEndAsync();string line;
+            while((line=p.StandardOutput.ReadLine())!=null){
+                long n;
+                if(seconds>0&&line.StartsWith("out_time_us=")&&long.TryParse(line.Substring(12),out n)&&!closing){
+                    double f=Math.Min(1,Math.Max(0,n/1000000.0/seconds));
+                    BeginInvoke((Action)(()=>Send(new{progress=f})));
+                }
+            }
+            p.WaitForExit();encoder=null;
+            var msg=errors.Result.Trim();
+            if(aborted||closing)throw new Exception("Canceled.");
+            if(p.ExitCode!=0)throw new Exception(msg.Length>0?msg.Substring(0,Math.Min(msg.Length,430)):"FFmpeg could not process this file.");
+            return msg;
+        }
+    }
+    object AddPaths(IEnumerable<string> files){
+        var list=new List<object>();
+        foreach(string src in files){
+            string ext=Path.GetExtension(src).ToLowerInvariant();if(!audioExt.Contains(ext)||!File.Exists(src))continue;
+            var pos=paths.Count;paths.Add(src);
+            list.Add(new {key=pos,name=Path.GetFileNameWithoutExtension(src),format=ext.Substring(1).ToUpperInvariant()});
+        }
+        if(list.Count==0)throw new Exception("Drop a local audio file, such as MP3, WAV, M4A or FLAC.");
+        return list;
+    }
+    object OpenTracks(){
+        using(var dlg=new OpenFileDialog{Title="Open tracks",Multiselect=true,Filter="Audio and video|"+string.Join(";",audioExt.Select(x=>"*"+x))}){
+            if(dlg.ShowDialog(this)==DialogResult.OK)return AddPaths(dlg.FileNames);
+        }
+        return null;
+    }
+    object Picture(){
+        using(var dlg=new OpenFileDialog{Title="Choose a visual",Filter="Images and GIFs|*.jpg;*.jpeg;*.png;*.webp;*.gif"}){
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return null;
+            string ext=Path.GetExtension(dlg.FileName).ToLowerInvariant();
+            if(!new[]{".jpg",".jpeg",".png",".webp",".gif"}.Contains(ext))throw new Exception("Choose a JPG, PNG, WebP or GIF.");
+            var dest=Path.Combine(session,TempName(ext.Substring(1)));File.Copy(dlg.FileName,dest);
+            picture=dest;return new {url=Expose(dest)};
+        }
+    }
+    async Task<string> Decode(int key){
+        var input=paths[key];string dest=Path.Combine(session,TempName("wav"));aborted=false;
+        try{
+            await Task.Run(()=>RunFF("-protocol_whitelist file,pipe -i "+Quote(input)+" -map 0:a:0 -t 1201 -vn -ar 44100 -ac 2 -c:a pcm_s16le "+Quote(dest),0));
+            if(new FileInfo(dest).Length>211681000L)throw new Exception("Choose a track up to 20 minutes long. Longer tracks are not truncated.");
+        }catch{Delete(dest);throw;}
+        Delete(currentWav);currentWav=dest;return Expose(dest);
+    }
+    bool ChooseTarget(string name,string format,bool inside){
+        if(!new[]{"mp3","wav","flac","mp4"}.Contains(format))throw new Exception("Unsupported output format.");
+        if(target!=null)throw new Exception("Another export is running.");
+        string safe=new string(name.Where(c=>!Path.GetInvalidFileNameChars().Contains(c)).Take(115).ToArray());
+        toLibrary=inside;mixName=name;
+        if(inside){
+            if(format!="mp3"&&format!="mp4")throw new Exception("Choose MP3 or MP4.");
+            return SetTarget(Path.Combine(Vault(),TempName(format)),format);
+        }
+        using(var dlg=new SaveFileDialog{Title="Export mix",OverwritePrompt=true,AddExtension=true,DefaultExt=format,
+            Filter=format.ToUpperInvariant()+"|*."+format,FileName=safe+" - Drift."+format}){
+#if TEST
+            var file=Path.GetFullPath((format=="mp4"&&File.Exists("output.mp4")?"extra":"output")+"."+format);
+#else
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return false;
+            var file=dlg.FileName;
+#endif
+            if(!string.Equals(Path.GetExtension(file),"."+format,StringComparison.OrdinalIgnoreCase))throw new Exception("Use the ."+format+" extension for this format.");
+            if(paths.Contains(file,StringComparer.OrdinalIgnoreCase))throw new Exception("Choose another name so your original stays intact.");
+            return SetTarget(file,format);
+        }
+    }
+    bool SetTarget(string file,string format){
+            OfferMediaBuffer();
+            target=file;kind=format;aborted=false;
+            pcmPath=Path.Combine(session,TempName("pcm"));
+            pcm=File.Create(pcmPath);
+            part=Path.Combine(Path.GetDirectoryName(file),".drift-"+TempName(format));
+            return true;
+    }
+    FileStream frames;
+    // One bounded WebView2 transfer area, reused only after the previous write is acknowledged.
+    const int MediaCapacity=512*1024;
+    CoreWebView2SharedBuffer mediaBuffer;
+    byte[] mediaScratch;
+    void OfferMediaBuffer(){
+        if(mediaBuffer!=null)return;
+        try{
+            var web=view.CoreWebView2;
+            mediaBuffer=web.Environment.CreateSharedBuffer(MediaCapacity);
+            mediaScratch=new byte[64*1024];
+            web.PostSharedBufferToScript(mediaBuffer,CoreWebView2SharedBufferAccess.ReadWrite,"{\"purpose\":\"drift-export\"}");
+        }catch(Exception){
+            if(mediaBuffer!=null)mediaBuffer.Dispose();
+            mediaBuffer=null;mediaScratch=null; // Older runtimes retain the encoded message path.
+        }
+    }
+    void WriteMedia(FileStream dest,MessageData m){
+        if(m.byteCount==0){
+            var bytes=Convert.FromBase64String(m.data);
+            dest.Write(bytes,0,bytes.Length);
+            return;
+        }
+        if(mediaBuffer==null||m.byteCount<0||m.byteCount>MediaCapacity)throw new IOException("Invalid export block.");
+        for(int offset=0;offset<m.byteCount;offset+=mediaScratch.Length){
+            int size=Math.Min(mediaScratch.Length,m.byteCount-offset);
+            Marshal.Copy(IntPtr.Add(mediaBuffer.Buffer,offset),mediaScratch,0,size);
+            dest.Write(mediaScratch,0,size);
+        }
+    }
+    string videoPath,videoCodec,mixName;
+    bool toLibrary;
+    void Frame(MessageData m){
+        if(pcm==null||kind!="mp4"||aborted)throw new Exception("No video render in progress.");
+        if(frames==null){
+            videoPath=Path.Combine(session,TempName("raw"));frames=File.Create(videoPath);
+            videoCodec=m.codec=="h264"?"h264":"mjpeg";
+        }
+        WriteMedia(frames,m);
+    }
+    string VideoArgs(MessageData m){
+        if(frames==null)throw new Exception("Missing video frames.");
+        frames.Dispose();frames=null;
+        return "-r 30 -f "+videoCodec+" -i "+Quote(videoPath)+" -map 1:v -map 0:a -c:v "+
+         (videoCodec=="h264"?"copy":"libx264 -threads 4 -preset veryfast -pix_fmt yuv420p -crf 18")+
+         " -c:a aac -b:a 256k -movflags +faststart ";
+    }
+    async Task<string> Finish(MessageData m){
+        if(pcm==null||aborted||m.format!=kind)throw new Exception("The export is no longer active.");
+        double seconds=pcm.Length/176400.0;pcm.Dispose();pcm=null;
+        if(seconds<=0||seconds>2410)throw new Exception("The render length is invalid.");m.seconds=seconds;
+        string args="-f s16le -ar 44100 -ac 2 -i "+Quote(pcmPath)+" ";
+        switch(kind){
+            case "mp3": args+="-c:a libmp3lame -b:a 320k ";break;
+            case "wav": args+="-c:a pcm_s16le ";break;
+            case "flac":args+="-c:a flac ";break;
+            case "mp4":args+=VideoArgs(m);break;
+        }
+        args+=Quote(part);
+        await Task.Run(()=>RunFF(args,kind=="mp4"?seconds:0));
+        if(aborted||closing)throw new Exception("Canceled.");
+        if(File.Exists(target))File.Replace(part,target,null);else File.Move(part,target);
+        completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;Delete(videoPath);videoPath=null;
+        if(toLibrary)WriteMeta(completed,new Entry{file=Path.GetFileName(completed),name=mixName,created=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),seconds=seconds,visual=m.visual,format=kind});
+        return completed;
+    }
+    void Abort(){
+        aborted=true;
+        var p=encoder;if(p!=null)try{p.Kill();p.WaitForExit(1500);}catch{}
+        if(pcm!=null){pcm.Dispose();pcm=null;}
+        if(frames!=null){frames.Dispose();frames=null;}Delete(videoPath);videoPath=null;Delete(pcmPath);Delete(part);pcmPath=part=target=null;
+    }
+    async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
+        if(e.Source!=Origin+"index.html"||closing)return;
+        MessageData m=null;
+        try{
+            m=json.Deserialize<MessageData>(e.WebMessageAsJson);
+            object v=null;
+            if(m.op=="open"||m.op=="picture"||m.op=="target"||m.op=="close"||m.op=="copy")await Task.Yield();
+            switch(m.op){
+                case "min":WindowState=FormWindowState.Minimized;return;
+                case "max":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
+                case "close":Close();return;
+                case "checkUpdate":
+                    v=await Task.Run(()=>updates.Check());break;
+                case "installUpdate":
+                    if(target!=null||encoder!=null||homeWorking||discordCancel!=null)
+                        throw new IOException("Finish the current task before updating.");
+                    await updates.Download(m.name);
+                    if(closing)return;
+                    if(target!=null||encoder!=null||homeWorking||discordCancel!=null){
+                        updates.Cancel();throw new IOException("Finish the current task before restarting.");
+                    }
+                    updates.Restart();
+                    Close();return;
+                case "open":v=OpenTracks();break;
+                case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
+                case "picture":v=Picture();break;
+                case "decode":v=await Decode(m.key);break;
+                case "target":v=ChooseTarget(m.name,m.format,m.inside);break;
+                case "frame":Frame(m);break;
+                case "tray":hideToTray=m.enabled;tray.Visible=hideToTray||isMini;break;
+                case "mini":Mini(true);break;
+                case "restore":Mini(false);break;
+                case "session":v=Logged();break;
+                // Keep local account files intact while email access is paused.
+                case "auth":throw new InvalidOperationException("Email and password sign-in is temporarily unavailable.");
+                case "discord":v=await Discord(m.client);break;
+                case "cancelDiscord":v=discordCancel!=null && discordCancel.TrySetResult(true);break;
+                case "homeLink":case "homeSync":v=await HomeAction(m.op=="homeSync");break;
+                case "logout":if(homeWorking)throw new IOException("Wait for Drift Home to finish.");StopHub();identity=null;username=homeBearer=null;break;
+                case "list":v=ReadList(Vault());break;
+                case "view":v=ViewFile(m.file);break;
+                case "copy":v=CopyFile(m.file,m.name);break;
+                case "hub":v=await ToggleHub(m.enabled);break;
+                case "pcm":
+                    if(pcm==null||aborted)throw new Exception("Export canceled.");
+                    WriteMedia(pcm,m);break;
+                case "finish":v=await Finish(m);break;
+                case "abort":Abort();return;
+                case "reveal":if(completed!=null&&File.Exists(completed))Process.Start("explorer.exe","/select,"+Quote(completed));return;
+            }
+            Send(new{id=m.id,value=v});
+        }catch(Exception ex){if(m!=null)Send(new{id=m.id,error=ex.GetBaseException().Message});}
+    }
+#if TEST
+    async Task WaitForCheck(string expression,string description,int limit=45000){
+        var timer=Stopwatch.StartNew();
+        do{
+            if(await view.CoreWebView2.ExecuteScriptAsync(expression)=="true")return;
+            await Task.Delay(100);
+        }while(timer.ElapsedMilliseconds<limit);
+        throw new Exception("Windows test timed out: "+description);
+    }
+    async Task SelfTest(){
+        if(File.Exists("benchmark.flag")){await Benchmark();return;}
+        if(System.Net.ServicePointManager.SecurityProtocol!=System.Net.SecurityProtocolType.SystemDefault)
+            throw new Exception("Drift must use Windows TLS defaults for Discord HTTPS.");
+        var web=view.CoreWebView2;
+        await Task.Delay(890);
+        using(var f=File.Create("intro.png"))await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
+        await Task.Delay(1960);
+        await WaitForCheck("!loading && deck.length > 1 && !document.getElementById('splash') && beatMap.hits.length>0","studio initialization");
+        using(var f=File.Create("native.png"))await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
+        paths.Add(Path.GetFullPath("sample.wav"));
+        File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.length,inner.innerText,window.innerWidth,window.innerHeight])")+"\n");
+        await web.ExecuteScriptAsync("addTracks([{key:0,name:'Test',format:'WAV'}])");
+        await WaitForCheck("!loading && index===1 && Math.abs(deck.length-5)<0.05","WAV import");
+        if(!BundledFFmpeg().StartsWith(Path.Combine(App.Home,"encoders")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
+            throw new Exception("Unexpected encoder location.");
+        File.AppendAllText("native.log","WAV imported with bundled FFmpeg\n");
+        File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.length,inner.innerText])")+"\n");
+        if(await web.ExecuteScriptAsync("index")!="1"){Close();return;}
+        await web.ExecuteScriptAsync("volume(0);$('play').click()");
+        await WaitForCheck("deck.time>0.2 && deck.ctx.state==='running' && Math.max(...bins)>0","playback and spectrum");
+        File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.time, Math.max(...bins),deck.ctx.state])")+"\n");
+        await web.ExecuteScriptAsync("deck.pause();volume(75);transport()");
+        await Task.Delay(100);
+        picture=Path.GetFullPath("test-visual.gif");
+        await web.ExecuteScriptAsync("window.testCustom=false;useCustom('"+Expose(Stage(picture))+"').then(()=>window.testCustom=true)");
+        await WaitForCheck("window.testCustom && visual===7","GIF import");
+        foreach(var fmt in new[]{"wav","mp3","flac","mp4"}){
+            await web.ExecuteScriptAsync("window.testDone=false;format='"+fmt+"'; exportDialog(); if($('quality'))$('quality').value='1080'; $('render').onclick().then(()=>window.testDone=true)");
+            await WaitForCheck("window.testDone && !!$('done')",fmt+" export",480000);
+            File.AppendAllText("native.log",await web.ExecuteScriptAsync("inner.innerText")+"\n");
+            await web.ExecuteScriptAsync("dialog.close()");
+        }
+        await web.ExecuteScriptAsync("changeArt(2);window.testDone=false;format='mp4';exportDialog();$('render').onclick().then(()=>window.testDone=true)");
+        await WaitForCheck("window.testDone && !!$('done')","720p export",480000);
+        File.AppendAllText("native.log",await web.ExecuteScriptAsync("inner.innerText")+"\n");
+        await web.ExecuteScriptAsync("dialog.close()");
+        await web.ExecuteScriptAsync("window.authPaused=false;request('auth',{}).catch(e=>window.authPaused=e.message.includes('temporarily unavailable'))");
+        await WaitForCheck("window.authPaused","email sign-in pause");
+        // Exercise storage only inside the isolated test build, never via the public bridge.
+        var login=new MessageData{email="qa@example.invalid",password=Url64(RandomBytes(24)),create=true};
+        bool rejected=false;
+        try{ChooseTarget("Guest","mp3",true);}catch(Exception){rejected=true;}
+        if(!rejected)throw new Exception("Guest wrote to Library");
+        await Authenticate(login);
+        identity=username=null;
+        login.create=false;
+        await Authenticate(login);
+        string folder=Vault();
+        await web.ExecuteScriptAsync("window.testDone=false;request('session').then(async user=>{account=user;signed();format='mp3';exportDialog(true);await $('render').onclick();window.testDone=true})");
+        await WaitForCheck("window.testDone && !!document.querySelector('[data-view]')","library save",120000);
+        if(ReadList(folder).Length!=1)throw new Exception("Saving in the Library failed");
+        await web.ExecuteScriptAsync("document.querySelector('[data-view]').click()");
+        await WaitForCheck("!!$('record') && $('record').currentTime>0.15 && !$('record').paused","saved mix playback");
+        await web.ExecuteScriptAsync("navigate('studio');dialog.close();");
+        File.AppendAllText("native.log","Guest blocked, email bridge disabled, isolated account storage and MP3 library save passed\n");
+        var pin=await ToggleHub(true);
+        await web.ExecuteScriptAsync("hub="+json.Serialize(pin)+";pair()");
+        await Task.Delay(600);
+        var scan=await web.ExecuteScriptAsync("(()=>{const img=document.querySelector('.qrBox img');const c=document.createElement('canvas');c.width=img.naturalWidth;c.height=img.naturalHeight;let g=c.getContext('2d');g.drawImage(img,0,0);return jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height)?.data==='DRIFT2 '+hub.host+' '+hub.pin.replaceAll('-','')})()");
+        if(scan!="true")throw new Exception("Pairing QR did not decode.");
+        await web.ExecuteScriptAsync("dialog.close()");
+        File.AppendAllText("native.log","Library and TLS host ready. QR round trip passed\n");
+        Mini(true);
+        await WaitForCheck("mini && document.body.classList.contains('mini')","mini player");
+        if(!TopMost||!tray.Visible)throw new Exception("Mini player window state failed");
+        await Task.Delay(600);
+        using(var f=File.Create("mini.png"))await web.CapturePreviewAsync(CoreWebView2CapturePreviewImageFormat.Png,f);
+        Mini(false);
+        await WaitForCheck("!mini","studio restore");
+        if(TopMost)throw new Exception("Studio stayed on top");
+        await web.ExecuteScriptAsync("request('tray',{enabled:true})");
+        await Task.Delay(300);
+        if(!hideToTray||!tray.Visible)throw new Exception("Tray enable failed");
+        WindowState=FormWindowState.Minimized;
+        await Task.Delay(450);
+        if(Visible)throw new Exception("Tray minimize failed");
+        Reveal();
+        if(!Visible||WindowState==FormWindowState.Minimized)throw new Exception("Tray restore failed");
+        File.AppendAllText("native.log","Library playback, topmost mini player, tray minimize and restore passed\n");
+        if(File.Exists("test.sync"))File.WriteAllText("pair.json",json.Serialize(pin));
+        for(int i=0;File.Exists("test.sync")&&i<750;i++){if(File.Exists("stop.sync"))break;await Task.Delay(1000);}
+        Delete("pair.json");
+        File.AppendAllText("native.log","Windows tests complete\n");
+        Abort();Close();
+    }
+#endif
+}

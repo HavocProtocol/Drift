@@ -1,0 +1,178 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <!-- Shared by the Windows and Android builds. Public Discord Application ID only. -->
+    <meta name="discord-application-id" content="1586352758942998550" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' blob:; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; connect-src 'self' blob:; media-src 'self' blob:; object-src 'none'"
+    />
+    <title>Drift</title>
+    <link rel="stylesheet" href="app.css" />
+    <script defer src="icons.js"></script>
+    <script defer src="stretch.js"></script>
+    <script defer src="sound.js"></script>
+    <link rel="stylesheet" href="studio.css"/>
+<script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="app.js"></script><script defer src="studio.js"></script>
+  </head>
+  <body>
+    <div id="splash" aria-hidden="true">
+      <div id="sig"><div class="brand">
+        <svg viewBox="0 0 44 38" fill="none" aria-hidden="true">
+          <defs><linearGradient id="introGradient" x1="0" y1="0" x2="40" y2="35" gradientUnits="userSpaceOnUse">
+            <stop stop-color="#ffabd6"/><stop offset=".55" stop-color="#c6a0ff"/><stop offset="1" stop-color="#8e7aff"/>
+          </linearGradient></defs>
+          <g stroke="url(#introGradient)" stroke-linecap="round" stroke-width="5.7">
+            <path d="M4 23 11 11"/><path d="M10 32 25 6"/><path d="M22 32 35 10"/><path d="M34 31 40 20"/>
+          </g>
+        </svg>Drift
+      </div></div>
+    </div>
+    <script src="intro.js"></script>
+    <header>
+      <div class="brand">
+        <svg viewBox="0 0 44 38" fill="none" width="43" height="38" aria-hidden="true">
+          <defs>
+            <linearGradient id="lg" x1="0" y1="0" x2="40" y2="35" gradientUnits="userSpaceOnUse">
+              <stop stop-color="#ffabd6" />
+              <stop offset=".55" stop-color="#c6a0ff" />
+              <stop offset="1" stop-color="#8e7aff" />
+            </linearGradient>
+          </defs>
+          <g stroke="url(#lg)" stroke-linecap="round" stroke-width="5.7">
+            <path d="M4 23 11 11M10 32 25 6M22 32 35 10M34 31 40 20" />
+          </g></svg
+        >Drift
+      </div>
+      <div class="sep"></div>
+      <button id="undo" class="iconbtn" title="Undo (Ctrl+Z)" data-icon="undo-2" disabled></button
+      ><button id="redo" class="iconbtn" title="Redo (Ctrl+Y)" data-icon="redo-2" disabled></button>
+      <nav id="navigation"><button id="studioTab" data-icon="audio-waveform" class="here">Studio</button><button id="soundsTab" data-icon="sparkles">Presets</button><button id="shelfTab" data-icon="library-big">Library</button></nav><div class="grow"></div>
+<button id="mini" class="iconbtn" title="Desktop mini player" data-icon="panel-top-open"></button>
+<button id="user" class="iconbtn" title="Account and sync" data-icon="circle-user-round"></button>
+      <button id="prefs" class="iconbtn" title="Settings and shortcuts" data-icon="settings-2"></button>
+      <button id="open" class="secondary" data-icon="folder-open">Open track</button>
+      <button id="store" title="Save to library" class="secondary" data-icon="save">Save</button><button id="export" class="primary" data-icon="download">Export</button>
+      <div class="sep win"></div>
+      <section id="window" class="win">
+        <button title="Minimize" id="min" data-icon="minus"></button
+        ><button title="Maximize" id="max" data-icon="square"></button
+        ><button id="close" title="Close" data-icon="x"></button>
+      </section>
+    </header>
+    <main>
+      <div class="workspace">
+        <article class="player">
+          <section class="scene" id="scene">
+            <div id="back"></div>
+            <canvas id="dust"></canvas>
+            <div class="shade"></div><button id="restore" class="glass" title="Back to studio" data-icon="maximize"></button>
+            <div class="overlay">
+              <button class="glass" id="visuals" data-icon="image">Visuals</button>
+              <button class="glass" id="expand" data-icon="maximize" title="Focus mode (F)"></button>
+            </div>
+            <div class="info">
+              <h1 id="title">Midnight Drive</h1>
+              <div id="meta">
+                <i data-icon="audio-lines"></i><span id="artist">Demo track</span><b></b
+                ><span id="format">MP3</span><b></b><span id="hz">48 kHz</span>
+              </div>
+            </div>
+            <canvas id="meter"></canvas>
+          </section>
+          <div class="timeline">
+            <div
+              id="wave"
+              role="slider"
+              aria-label="Seek"
+              tabindex="0"
+              aria-valuemin="0"
+              aria-valuemax="100"
+              aria-valuenow="0"
+            >
+              <canvas id="peaks"></canvas><canvas id="progress"></canvas>
+              <div class="cursor"></div>
+              <div id="hoverTime"></div>
+            </div>
+            <div class="transport">
+              <div class="times">
+                <strong id="elapsed">0:00</strong><em>/</em><span id="duration">0:50</span>
+              </div>
+              <div class="keys">
+                <button id="loop" class="iconbtn" title="Repeat (L)" data-icon="repeat"></button>
+                <button
+                  id="rew"
+                  class="iconbtn skip"
+                  title="Back 10 seconds (Left)"
+                  data-icon="rotate-ccw"
+                ></button>
+                <button id="play" class="play" title="Play (Space)" data-icon="play" disabled></button>
+                <button
+                  id="fwd"
+                  class="iconbtn skip"
+                  title="Forward 10 seconds (Right)"
+                  data-icon="rotate-cw"
+                ></button>
+                <button
+                  id="queue"
+                  class="iconbtn"
+                  title="Track queue (Q)"
+                  data-icon="list-music"
+                ></button>
+              </div>
+              <div class="volume">
+                <button id="mute" class="iconbtn" title="Mute preview (M)" data-icon="volume-2"></button
+                ><input
+                  type="range"
+                  min="0"
+                  max="100"
+                  step="1"
+                  value="75"
+                  aria-label="Preview volume"
+                  id="vol"
+                />
+              </div>
+            </div>
+          </div>
+        </article>
+        <section class="presets">
+          <div class="sectiontitle">
+            <h2><i data-icon="sparkles"></i>Presets</h2>
+            <div class="grow"></div>
+            <button id="mine" data-icon="list-filter">All presets</button>
+          </div>
+          <div id="cards"></div>
+        </section>
+      </div>
+      <aside>
+        <div class="sectiontitle">
+          <h2><i data-icon="sliders-horizontal"></i>Effects</h2>
+          <div class="grow"></div>
+          <button class="iconbtn" id="reset" title="Reset all effects" data-icon="rotate-ccw"></button
+          ><span class="sep"></span
+          ><button
+            id="enable"
+            class="switch on"
+            role="switch"
+            aria-checked="true"
+            title="Bypass all effects (B)"
+            aria-label="Effects"
+          ></button>
+        </div>
+        <div id="sliders"></div>
+        <button id="save" class="secondary" data-icon="bookmark-plus">Save preset</button>
+      </aside>
+    </main>
+    <section id="page" hidden></section><dialog id="dialog"><div id="inner"></div></dialog>
+    <div id="toast" role="status"></div>
+    <div id="drop"><i data-icon="music-2"></i>Drop tracks to open</div>
+    <input id="files" type="file" accept="audio/*,video/mp4" multiple hidden /><input
+      id="imageFile"
+      type="file"
+      accept="image/png,image/jpeg,image/webp,image/gif"
+      hidden
+    />
+  </body>
+</html>

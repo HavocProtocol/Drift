@@ -1,0 +1,305 @@
+package studio.drift.remix;
+import android.app.*;
+import android.content.*;
+import android.database.Cursor;
+import android.net.Uri;
+import android.os.*;
+import android.provider.OpenableColumns;
+import android.view.*;
+import android.webkit.*;
+import android.util.Base64;
+import android.widget.FrameLayout;
+import com.arthenica.ffmpegkit.*;
+import java.io.*;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.util.*;
+import java.util.concurrent.*;
+import org.json.*;
+
+public class Main extends Activity {
+    static final String ORIGIN="https://drift.local/";
+    WebView web;
+    ExecutorService worker=Executors.newSingleThreadExecutor(),jobs=Executors.newSingleThreadExecutor();
+    final Map<String,File> exposed=new ConcurrentHashMap<>();
+    File tmp,pcm,frames,mixed;
+    FileOutputStream pcmStream,frameStream;
+    String vcodec;
+    Uri saveAs; JSONObject pending,render;
+    final List<Uri> queue=new ArrayList<>();
+    volatile boolean cancel;
+    Account account;
+    RecentTrack recent;
+    boolean resumed;
+    private Updates updates;
+    private JSONObject deferredLogin;
+    public void onCreate(Bundle state){
+        super.onCreate(state);tmp=new File(getCacheDir(),"mix");tmp.mkdirs();
+        File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();
+        account=new Account(this);recent=new RecentTrack(this);updates=new Updates(this);web=new WebView(this);
+        FrameLayout root=new FrameLayout(this);
+        root.setBackgroundColor(0xff101017);root.addView(web);
+        // Keep the native mark visible while the first WebView surface is being prepared.
+        android.widget.ImageView logo=new android.widget.ImageView(this);
+        logo.setScaleType(android.widget.ImageView.ScaleType.CENTER);
+        logo.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+        logo.setBackgroundColor(0xff101017);
+        root.addView(logo,new FrameLayout.LayoutParams(-1,-1));
+        root.setOnApplyWindowInsetsListener((v,insets)->{
+            if(Build.VERSION.SDK_INT>=30){android.graphics.Insets i=insets.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(i.left,i.top,i.right,i.bottom);}
+            return insets;
+        });
+        setContentView(root);web.setBackgroundColor(0xff101017);
+        WebSettings cfg=web.getSettings();
+        cfg.setJavaScriptEnabled(true);cfg.setDomStorageEnabled(true);cfg.setAllowContentAccess(false);
+        cfg.setAllowFileAccess(false);cfg.setMediaPlaybackRequiresUserGesture(false);
+        cfg.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        web.setWebViewClient(new WebViewClient(){
+            @Override public void onPageCommitVisible(WebView view,String url){
+                logo.animate().alpha(0f).setDuration(180).withEndAction(()->root.removeView(logo)).start();
+            }
+            @Override public boolean shouldOverrideUrlLoading(WebView v,WebResourceRequest r){return true;}
+            @Override public WebResourceResponse shouldInterceptRequest(WebView v,WebResourceRequest r){
+                Uri u=r.getUrl();String path=u.getLastPathSegment();
+                try{
+                    if(!u.toString().startsWith(ORIGIN)||path==null||!path.matches("[a-zA-Z0-9._-]+"))throw new IOException();
+                    File f=exposed.get(path);
+                    InputStream stream=f==null?getAssets().open("ui/"+path):new FileInputStream(f);
+                    String ext=path.substring(path.lastIndexOf('.')+1);
+                    String type=MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext);
+                    if(ext.equals("js"))type="application/javascript";
+                    if(ext.equals("woff2"))type="font/woff2";
+                    if(ext.equals("wav"))type="audio/wav";
+                    if(type==null)type="application/octet-stream";
+                    Map<String,String> headers=new HashMap<>();headers.put("Cache-Control","no-store");
+                    int status=200;
+                    if(f!=null){
+                        long start=0,len=f.length();String range=r.getRequestHeaders().get("Range");
+                        if(range!=null&&range.matches("bytes=[0-9]+-")){
+                            start=Long.parseLong(range.substring(6,range.length()-1));
+                            ((FileInputStream)stream).getChannel().position(start);status=206;
+                            headers.put("Content-Range","bytes "+start+"-"+(len-1)+"/"+len);
+                        }
+                        headers.put("Content-Length",Long.toString(len-start));headers.put("Accept-Ranges","bytes");
+                    }
+                    return new WebResourceResponse(type,type.startsWith("text")||ext.equals("js")?"UTF-8":null,status,status==200?"OK":"Partial Content",headers,stream);
+                }catch(Exception e){return new WebResourceResponse("text/plain","utf-8",404,"Not found",null,new ByteArrayInputStream(new byte[0]));}
+            }
+        });
+        web.addJavascriptInterface(new Bridge(),"DriftHost");web.setWebChromeClient(new WebChromeClient());
+        logo.postDelayed(()->{if(logo.getParent()==root)root.removeView(logo);},12000);
+        web.loadUrl(ORIGIN+"index.html");
+    }
+    @Override public void onBackPressed(){
+        web.evaluateJavascript("(()=>{if(dialog.open){if(!locked)dialog.close();return true}if(viewName!=='studio'){navigate('studio');return true}if(document.body.classList.contains('focus')){$('expand').click();return true}return false})()",r->{if("false".equals(r))moveTaskToBack(true);});
+    }
+    @Override protected void onResume(){
+        super.onResume();resumed=true;
+        // A browser approval can finish while the WebView is backgrounded.
+        if(deferredLogin!=null){
+            web.evaluateJavascript("window.deliver("+deferredLogin+");",null);
+            deferredLogin=null;
+        }
+    }
+    @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onDestroy(){
+        cancel=true;account.cancelDiscord();PlaybackService.detach(this);
+        updates.stop();worker.shutdownNow();jobs.shutdownNow();web.destroy();super.onDestroy();
+    }
+    void media(String action,long position){
+        if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.driftTransport?.("+JSONObject.quote(action)+","+position+")",null);
+    }
+    void reply(JSONObject m,Object value,String error){
+        try{
+            JSONObject data=new JSONObject().put("id",m.optInt("id")).put("value",value==null?JSONObject.NULL:value).put("error",error);
+            runOnUiThread(()->{
+                if(isDestroyed()||isFinishing())return;
+                if(!resumed&&"discord".equals(m.optString("op")))deferredLogin=data;
+                else web.evaluateJavascript("window.deliver("+data+");",null);
+            });
+        }catch(Exception ignored){}
+    }
+    String expose(File f){
+        String key=uuid()+f.getName().substring(f.getName().lastIndexOf('.'));exposed.put(key,f);return ORIGIN+key;
+    }
+    static String uuid(){return UUID.randomUUID().toString().replace("-","");}
+    static String suffix(String f){return f.substring(f.lastIndexOf('.')+1).toLowerCase(Locale.ROOT);}
+    File temp(String ext){return new File(tmp,uuid()+"."+ext);}
+    String label(Uri u){
+        try(Cursor c=getContentResolver().query(u,new String[]{OpenableColumns.DISPLAY_NAME},null,null,null)){if(c!=null&&c.moveToFirst()&&c.getString(0)!=null)return c.getString(0);}
+        return "Audio";
+    }
+    void copyUri(Uri src,File dest)throws Exception{
+        try(InputStream stream=getContentResolver().openInputStream(src)){Files.copy(stream,dest.toPath());}
+    }
+    void export(File from,Uri to)throws Exception{
+        try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
+    }
+    void camera(JSONObject m){
+        runOnUiThread(()->{
+            if(pending!=null){reply(m,null,"Another picker is open.");return;}
+            pending=m;
+            try{startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),5);}
+            catch(Exception e){pending=null;reply(m,null,"No camera app. Enter your code manually.");}
+        });
+    }
+    void picker(JSONObject m,int kind){
+        runOnUiThread(()->{
+            if(pending!=null){reply(m,null,"A picker is already open.");return;}
+            pending=m;
+            Intent it=new Intent(kind<3?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+            it.addCategory(Intent.CATEGORY_OPENABLE);
+            if(kind==1){
+                it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
+                it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            }
+            else if(kind==2)it.setType("image/*");
+            else {
+                String ext=kind==4?suffix(m.optString("file")):m.optString("format");
+                it.setType(ext.equals("mp4")?"video/mp4":ext.equals("mp3")?"audio/mpeg":"audio/"+ext);
+                it.putExtra(Intent.EXTRA_TITLE,m.optString("name")+" - Drift."+ext);
+            }
+            try{startActivityForResult(it,kind);}catch(Exception e){pending=null;reply(m,null,"No file manager available.");}
+        });
+    }
+    JSONObject enqueue(Uri uri)throws Exception{
+        if(uri==null||!"content".equals(uri.getScheme()))throw new IOException("Choose a readable audio or video file.");
+        String n=label(uri);
+        JSONObject item=new JSONObject().put("name",n.replaceFirst("\\.[^.]*$",""))
+            .put("format",n.contains(".")?suffix(n).toUpperCase(Locale.ROOT):"Audio").put("key",queue.size());
+        queue.add(uri);return item;
+    }
+    @Override protected void onActivityResult(int k,int status,Intent intent){
+        super.onActivityResult(k,status,intent);
+        if(k==Updates.PERMISSION){updates.permissionResult();return;}
+        JSONObject m=pending;pending=null;if(m==null)return;
+        if(status!=RESULT_OK||intent==null){reply(m,null,null);return;}
+        worker.execute(()->{
+            try{
+                Uri u=intent.getData();
+                if(k==5){
+                    android.graphics.Bitmap b=(android.graphics.Bitmap)intent.getExtras().get("data");
+                    ByteArrayOutputStream jpg=new ByteArrayOutputStream();
+                    b.compress(android.graphics.Bitmap.CompressFormat.JPEG,98,jpg);
+                    reply(m,"data:image/jpeg;base64,"+Base64.encodeToString(jpg.toByteArray(),Base64.NO_WRAP),null);
+                }else if(k==1){
+                    JSONArray list=new JSONArray();ClipData clip=intent.getClipData();
+                    for(int i=0;i<(clip==null?1:clip.getItemCount());i++){
+                        list.put(enqueue(clip==null?u:clip.getItemAt(i).getUri()));
+                    }
+                    reply(m,list,null);
+                }else if(k==2){
+                    String e=suffix(label(u));if(!e.matches("png|gif|jpe?g|webp"))throw new IOException("Choose a PNG, JPG, GIF or WebP.");
+                    File f=temp(e);copyUri(u,f);reply(m,new JSONObject().put("url",expose(f)),null);
+                }else if(k==3){startMix(m,u);reply(m,true,null);}
+                else{export(account.file(m.getString("file")),u);reply(m,true,null);}
+            }catch(Exception e){reply(m,null,e.toString());}
+        });
+    }
+    void ff(String... args)throws IOException{
+        List<String> cmd=new ArrayList<>(Arrays.asList("-hide_banner","-loglevel","error","-nostdin","-n"));
+        cmd.addAll(Arrays.asList(args));
+        FFmpegSession s=FFmpegKit.executeWithArguments(cmd.toArray(new String[0]));
+        if(!ReturnCode.isSuccess(s.getReturnCode())){
+            String msg=s.getAllLogsAsString();throw new IOException("Could not process this file. "+msg.substring(0,Math.min(290,msg.length())));
+        }
+    }
+    void startMix(JSONObject m,Uri destination)throws Exception{
+        if(m.optBoolean("inside"))account.folder();
+        if(!m.getString("format").matches("mp3|mp4|flac|wav"))throw new IOException("Invalid format");
+        cancel=false;render=m;saveAs=destination;
+        pcm=temp("pcm");pcmStream=new FileOutputStream(pcm);frames=null;frameStream=null;
+        runOnUiThread(()->web.setKeepScreenOn(true));
+    }
+    void cleanup(){
+        try{if(pcmStream!=null)pcmStream.close();if(frameStream!=null)frameStream.close();}catch(Exception ignored){}
+        if(frames!=null)frames.delete();if(pcm!=null)pcm.delete();if(mixed!=null)mixed.delete();
+        pcmStream=null;frameStream=null;pcm=null;frames=null;mixed=null;render=null;
+        runOnUiThread(()->web.setKeepScreenOn(false));
+    }
+    String finish(JSONObject m)throws Exception{
+        if(cancel||render==null)throw new IOException("Canceled");
+        String ext=render.getString("format");
+        pcmStream.close();if(frameStream!=null)frameStream.close();mixed=temp(ext);
+        List<String> args=new ArrayList<>(Arrays.asList("-f","s16le","-ar","44100","-ac","2","-i",pcm.getPath()));
+        if(ext.equals("mp4")){
+            if(frames==null)throw new IOException("Video is missing.");
+            Collections.addAll(args,"-r","30","-f",vcodec,"-i",frames.getPath(),"-map","1:v","-map","0:a","-c:v");
+            if(vcodec.equals("h264"))args.add("copy");
+            else Collections.addAll(args,"libx264","-preset","ultrafast","-crf","19","-pix_fmt","yuv420p");
+            Collections.addAll(args,"-c:a","aac","-b:a","256k","-movflags","+faststart");
+        }else if(ext.equals("mp3"))Collections.addAll(args,"-c:a","libmp3lame","-b:a","320k");
+        else Collections.addAll(args,"-c:a",ext.equals("wav")?"pcm_s16le":"flac");
+        args.add(mixed.getPath());ff(args.toArray(new String[0]));
+        if(cancel)throw new IOException("Canceled");
+        if(saveAs!=null)export(mixed,saveAs);
+        else{
+            File out=new File(account.folder(),uuid()+"."+ext);
+            Files.move(mixed.toPath(),out.toPath());
+            account.meta(out,new JSONObject().put("name",render.getString("name")).put("file",out.getName()).put("visual",m.optInt("visual")).put("size",out.length()).put("seconds",pcm.length()/176400.0).put("format",ext).put("created",System.currentTimeMillis()));
+        }
+        cleanup();return "Saved";
+    }
+    class Bridge{
+        @JavascriptInterface public void send(String s){
+            final JSONObject m;try{m=new JSONObject(s);}catch(Exception e){return;}
+            final String op=m.optString("op");
+            if(op.equals("checkUpdate") || op.equals("installUpdate")){runOnUiThread(()->updates.request(m));return;}
+            if(op.equals("mediaState")){runOnUiThread(()->PlaybackService.update(Main.this,m));return;}
+            if(op.equals("mediaStateClear")){runOnUiThread(()->PlaybackService.detach(Main.this));return;}
+            if(op.equals("cancelDiscord")){reply(m,account.cancelDiscord(),null);return;}
+            if(op.equals("abort")){cancel=true;try{FFmpegKit.cancel();}catch(Throwable ignored){}}
+            (op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
+                try{
+                    Object v=null;
+                    switch(op){
+                        case "camera":camera(m);return;
+                        case "open":picker(m,1);return;
+                        case "picture":picker(m,2);return;
+                        case "copy":picker(m,4);return;
+                        case "lastTrack":
+                            Uri saved=recent.read();
+                            if(saved!=null){
+                                try{v=enqueue(saved);}
+                                catch(Exception inaccessible){recent.select(null);throw new IOException("The last track is unavailable.");}
+                            }
+                            break;
+                        case "rememberTrack":
+                            int key=m.optInt("key",-1);
+                            v=recent.select(key<0?null:queue.get(key));break;
+                        case "decode":
+                            Uri u=queue.get(m.getInt("key"));
+                            File src=temp("src"),wav=temp("wav");
+                            try{copyUri(u,src);ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());}
+                            finally{src.delete();}
+                            if(wav.length()>105841000L){wav.delete();throw new IOException("Choose a track up to 10 minutes for mobile.");}
+                            v=expose(wav);break;
+                        case "target":if(!m.optBoolean("inside")){picker(m,3);return;}startMix(m,null);v=true;break;
+                        case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
+                        case "frame":
+                            if(frameStream==null){vcodec="h264".equals(m.optString("codec"))?"h264":"mjpeg";frames=temp("raw");frameStream=new FileOutputStream(frames);}
+                            frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
+                        case "abort":cleanup();break;
+                        case "finish":v=finish(m);break;
+                        case "session":v=account.session();break;
+                        case "auth":throw new IOException("Email and password sign-in is temporarily unavailable.");
+                        case "discord":v=account.discord(m.getString("client"));break;
+                        case "logout":account.logout();exposed.entrySet().removeIf(x->x.getValue().getParentFile().getParentFile().equals(account.root));break;
+                        case "list":v=account.list(account.folder());break;
+                        case "view":v=expose(account.file(m.getString("file")));break;
+                        case "sync":v=account.sync(m);break;
+                        case "homeLink":case "homeSync":v=account.home.run(op.equals("homeSync"));break;
+                        case "forget":account.forget();break;
+                    }
+                    if(m.optInt("id")!=0)reply(m,v,null);
+                }catch(Throwable e){
+                    if(op.equals("finish"))cleanup();
+                    if(op.equals("discord")&&!(e instanceof IOException))reply(m,null,"Discord sign-in was interrupted. Please try again.");
+                    else if(op.equals("decode")&&!(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().startsWith("Choose a track")))
+                        reply(m,null,"Cannot open this track. Check the file and its permissions.");
+                    else reply(m,null,e.getMessage()==null?e.toString():e.getMessage());
+                }
+            });
+        }
+    }
+}

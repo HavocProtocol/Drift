@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Set up Drift Home on your phone</title>
+<style>
+*{box-sizing:border-box}body{margin:0;color:#f3f0fa;background:radial-gradient(ellipse at 90% 0%,#2a223d,transparent 40%),#101017;font:16px/1.6 "Segoe UI",system-ui,sans-serif}main{width:min(91%,820px);margin:2rem auto 4rem}
+header{display:flex;align-items:center;gap:10px;font-size:1.45rem;font-weight:750}header span{font-weight:500;color:#c4bcd6}h1,h2{line-height:1.2;letter-spacing:-.025em}h1{font-size:clamp(2rem,5vw,2.6rem);margin:1.5rem 0 .5rem}h2{margin:0;font-size:1.23rem;display:flex;align-items:center;gap:.85rem}h2 b{font-size:.9rem;border-radius:50%;background:#3f3358;color:#dfc8ff;padding:6px;min-width:32px;text-align:center}p,li,dd{color:#cdc8db}strong{color:#f9f6ff}a,summary{color:#d5bfff}a:hover,summary:hover{color:white}summary{cursor:pointer;font-weight:650}
+section{padding:clamp(17px,4vw,28px);margin:1rem 0;background:#1c1b26;border-radius:18px;border:1px solid #ffffff13}
+section>:last-child{margin-bottom:0}code,pre{color:#e5d6ff;background:#11101b;border-radius:6px;overflow-wrap:anywhere;font-size:.91em}code{padding:.12em .35em}pre{padding:14px;white-space:pre-wrap;line-height:1.55}dt{font-weight:650;margin:.7rem 0 .15rem}dd{margin-left:0}ul,ol{padding-left:1.45rem}li{padding-left:.25rem;margin:.5rem 0}details{margin-top:1rem}footer{font-size:.9em;color:#c4bcd6}@media print{body,section{background:white;color:#111;border:0}p,li,dd,strong,a,code,pre,summary,footer,header span{color:#111;background:white}section{break-inside:avoid;padding:10px}}
+</style></head><body><main>
+<header><svg width="39" height="34" viewBox="0 0 44 38" aria-hidden="true"><defs><linearGradient id="lg"><stop stop-color="#ffabd6"/><stop offset="1" stop-color="#a78aff"/></linearGradient></defs><g stroke="url(#lg)" stroke-width="5.7" stroke-linecap="round"><path d="M4 23 11 11M10 32 25 6M22 32 35 10M34 31 40 20"/></g></svg>Drift <span>Home</span></header>
+<h1>Use your phone as a private sync server</h1>
+<p>Keep the phone on and connected. You can do most of the setup on the laptop. The Homedroid dashboard manages the phone. The separate Drift Home dashboard shows only people who choose to link their accounts.</p>
+<section><h2><b>1</b> Open Homedroid on your laptop</h2>
+<ol><li>Connect both devices to the same trusted Wi-Fi. On the phone, tap <strong>Start server</strong> if needed.</li><li>Open the <strong>dashboard address shown by Homedroid</strong> in your laptop browser. For example, it may look like <code>http://192.168.1.20:8800</code>. Use your phone’s actual address.</li>
+<li>Use the credentials under <strong>Dashboard login</strong> on the phone. Keep that dashboard private. Use the phone itself or an encrypted connection to enter secrets.</li></ol>
+<p>If you only need to move mixes on your home Wi-Fi, the existing <strong>Library → Sync</strong> pairing feature already works without a server. Continue for the account dashboard and storage.</p></section>
+<section><h2><b>2</b> Choose a private HTTPS address</h2>
+<p>Drift needs a trusted HTTPS address dedicated to the app. It will connect at the root of that address. The Homedroid management address and plain HTTP cannot be used as the app address.</p>
+<p>If you have an HTTPS reverse proxy, route the dedicated hostname to <code>http://127.0.0.1:8091</code> on the phone. Use a free local port and the same number below. Configure the proxy to forward authorization, file metadata and request lengths. Keep the host private.</p>
+<details><summary>Optional private route with Tailscale Serve</summary>
+<p>This option requires a Tailscale account. Use it only if you want that service. Enable Tailscale in Homedroid’s modules. Sign the phone host and client devices into the same private network. Enable MagicDNS and HTTPS certificates in the Tailscale DNS settings. On a phone that also runs the Drift client, check that its browser can reach the private address. The server module alone may not route other Android apps.</p>
+<p>Check existing routes first. In the phone shell with access to Homedroid’s Tailscale service, use a free HTTPS port. This example uses 8443 for private access and 8091 for Drift.</p>
+<pre>tailscale serve status
+tailscale serve --bg --https=8443 http://127.0.0.1:8091</pre>
+<p>Use the HTTPS address Tailscale returns, including its port. Avoid replacing other routes. Do not use Funnel or open router ports. Homedroid can reset Serve routes on restart or app installation. Recheck after deploying and restore the route if needed. See <a href="https://github.com/sudiptacmd/homedroid/blob/main/docs/guides/vaultwarden.md">Homedroid’s private HTTPS example</a> and <a href="https://tailscale.com/docs/reference/tailscale-cli/serve">Tailscale Serve</a>.</p></details>
+<p><strong>No HTTPS yet?</strong> Stop here. You can share a screenshot of just the hosting options with passwords and tokens covered. There is no need to publish your home network.</p></section>
+<section><h2><b>3</b> Deploy the server ZIP</h2>
+<p>Look for <strong>Hosting</strong> or <strong>Deployments</strong> in the Homedroid web dashboard. Create an uploaded deployment and select <strong>Drift-Home.zip</strong> from your laptop. Keep the full private Drift project, signing keys and settings off the server.</p>
+<dl><dt>Runtime</dt><dd>Node.js 24 with built-in SQLite. No npm install or build command is needed.</dd>
+<dt>Working directory and start command</dt><dd>Use the folder containing <code>server.mjs</code>. Enter <code>node server.mjs</code> as the start command.</dd>
+<dt>Port</dt><dd>Use <code>8091</code> if available. Homedroid supplies PORT. If it assigns a different port, update your proxy target too. Run one instance.</dd></dl>
+<p>Add three environment variables in the deployment settings.</p>
+<dl><dt><code>DRIFT_ORIGIN</code></dt><dd>Your dedicated HTTPS address from step 2 with no trailing slash, path or credentials. Keep any non-default port.</dd>
+<dt><code>DRIFT_DATA_DIR</code></dt><dd>Absolute path to a persistent, private, writable folder outside the uploaded app. Use Homedroid’s storage settings to choose one. For example, use <code>/srv/drift-home-data</code> only if that directory is writable and persists in your runtime. The server creates the database and media subfolder.</dd>
+<dt><code>DRIFT_ADMIN_KEY_SHA256</code></dt><dd>Generate and save 48 random letters and numbers with a password manager. Use the offline Admin Setup page to prepare the verifier. Enter only its setup line in Homedroid. Use the original random key for HTTPS login. Keep Discord and Homedroid passwords separate.</dd></dl>
+<p>Save and start the deployment. Never send an admin key in chat. The ZIP contains no passwords or accounts.</p>
+<details><summary>If the service won’t start</summary>
+<p>In the same Node environment, check that SQLite loads. If the command fails, select a Node runtime with the built-in SQLite module.</p><pre>node -e "require('node:sqlite')"</pre>
+<p>Check the data directory, port and HTTPS origin. For a 502 error, verify the local port and that the proxy can reach the service on the phone’s loopback interface.</p></details></section>
+<section><h2><b>4</b> Confirm it works and connect the apps</h2>
+<ol><li>Open the HTTPS address with <code>/healthz</code> added. It should show <code>{"status":"ok"}</code> on both devices, with no certificate warning.</li>
+<li>Go back to the same address without <code>/healthz</code>. Sign in with the Drift Home admin key. An empty account list is expected.</li>
+<li>Send only the working HTTPS origin to your Drift developer for the Windows and Android builds. Remote sync stays off until those builds are configured.</li>
+<li>On the connected builds, choose <strong>Account → Continue with Discord</strong>, then <strong>Account → Drift Home → Link account</strong>. Refresh the dashboard. Only explicitly linked or synced accounts appear.</li>
+<li>Save a short test mix. Choose <strong>Sync library</strong> on Windows and then on Android using the same Discord account. Sync copies missing completed MP3s and MP4s. It does not propagate deletions. The server operator can read uploaded files.</li></ol>
+<details><summary>Developer commands after the health check</summary><p>Close the development EXE. In PowerShell 7 from the Drift source folder, replace the example address with the verified one you control.</p>
+<pre>.\tools\configure-home.ps1 -Origin 'https://drift.example.org'
+.\build.ps1
+.\tools\test-android.ps1</pre>
+<p>The APK is an isolated Android test build. Preserve your original installed app and signing files.</p></details></section>
+<footer>Keep a separate backup of your recordings and the stopped server’s whole data folder. Premium is a label only. This build does not bill users. <a href="https://homedroid.seltiv.com/guides/getting-started/">Homedroid guide</a> · <a href="https://github.com/sudiptacmd/homedroid#hosting-and-deploying-from-github">Hosting features</a></footer>
+</main></body></html>

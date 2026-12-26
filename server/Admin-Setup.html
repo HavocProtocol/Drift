@@ -1,0 +1,57 @@
+<!doctype html>
+<html lang="en"><head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'; connect-src 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Drift Home · Prepare your admin key</title>
+<style>
+*{box-sizing:border-box}body{margin:0;min-height:100vh;display:grid;place-items:center;background:radial-gradient(ellipse at 80% 0,#282038,transparent 60%),#101017;color:#f5f3fc;font:16px/1.55 "Segoe UI",system-ui,sans-serif}
+main{width:min(94vw,590px);padding:30px 8px}header{display:flex;align-items:center;gap:10px;font-weight:720;font-size:21px}header span{color:#c0b6d5;font-weight:500}small{color:#cbb7fb;margin-left:auto;font-size:13px}section{margin:20px 0;padding:clamp(18px,5vw,32px);background:#1d1c26;border-radius:23px;border:1px solid #ffffff18;box-shadow:0 22px 75px #0002}
+h1{font-size:clamp(24px,4vw,32px);line-height:1.16;letter-spacing:-.035em;margin:0}p{color:#bdb8cf}label{display:block;font-weight:600;font-size:15px}input,button,textarea{width:100%;font:inherit;padding:13px 15px;border-radius:13px}input,textarea{display:block;margin:8px 0 16px;border:1px solid #484354;background:#13121b;color:#f6f2ff}button{border:0;background:#c7affe;color:#241635;font-weight:680;cursor:pointer}button:hover{background:#d6c4ff}button:focus-visible,input:focus-visible,textarea:focus-visible{outline:3px solid #fcadd4;outline-offset:3px}button.secondary{background:transparent;color:#ccc2df;margin-top:5px}
+#message{color:#efc7e8;margin-bottom:0}#message:empty{display:none}footer{font-size:14px;color:#aba5bd;text-align:center}textarea{font:14px/1.4 Consolas,monospace;word-break:break-all;resize:vertical}strong{color:#f6f0ff}
+</style></head><body><main>
+<header><svg width="39" height="34" viewBox="0 0 44 38" aria-hidden="true"><defs><linearGradient id="lg"><stop stop-color="#ffabd6"/><stop offset="1" stop-color="#a78aff"/></linearGradient></defs><g stroke="url(#lg)" stroke-width="5.7" stroke-linecap="round"><path d="M4 23 11 11M10 32 25 6M22 32 35 10M34 31 40 20"/></g></svg>Drift <span>Home</span><small>Offline setup</small></header>
+<section>
+<div id="entry">
+<h1>Prepare your admin key</h1>
+<p>In your password manager, generate and save a new key with <strong>48 random letters and numbers</strong> for Drift Home. Keep the original for signing in over HTTPS.</p>
+<label for="key">New Drift Home key</label>
+<input type="password" id="key" maxlength="256" autocomplete="off" spellcheck="false" autocapitalize="none" placeholder="Paste the saved key here">
+<button id="make">Prepare verifier</button>
+</div>
+<div id="done" hidden>
+<h1>Verifier ready</h1>
+<p>The key field is clear. Keep the key in your password manager. Only the setup line below goes into the Homedroid environment alongside the origin and storage path.</p>
+<label for="line">Homedroid setup line</label>
+<textarea readonly id="line" rows="4" spellcheck="false"></textarea>
+<button id="copy">Copy setup line</button><button class="secondary" id="reset">Clear and start over</button>
+</div>
+<p role="status" id="message"></p>
+</section>
+<footer>This file works locally. It makes no network requests and saves no keys.</footer></main>
+<script>
+'use strict';
+const by=id=>document.getElementById(id);
+const key=by('key'),msg=by('message'),line=by('line');
+function clearAll(){line.value='';key.value='';msg.textContent='';by('entry').hidden=false;by('done').hidden=true}
+window.addEventListener('pagehide',clearAll);
+by('reset').onclick=()=>{clearAll();key.focus()};
+by('make').onclick=async()=>{
+  if(!/^[A-Za-z0-9_-]{48,256}$/.test(key.value)||new Set(key.value).size<12){
+    msg.textContent='Use a new password manager key of at least 48 random letters and numbers.';return;
+  }
+  const bytes=new TextEncoder().encode(key.value);
+  key.value='';msg.textContent='';
+  try{
+    const data=new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    line.value='DRIFT_ADMIN_KEY_SHA256='+Array.from(data,b=>b.toString(16).padStart(2,'0')).join('');
+    by('entry').hidden=true;by('done').hidden=false;by('copy').focus();
+  }catch{msg.textContent='Open this file locally in a current version of Edge or Chrome and try again.'}
+  finally{bytes.fill(0)}
+};
+key.onkeydown=e=>{if(e.key==='Enter')by('make').click()};
+by('copy').onclick=async()=>{
+  try{await navigator.clipboard.writeText(line.value);msg.textContent='Setup line copied.'}
+  catch{line.select();msg.textContent='Press Ctrl+C to copy the selected setup line.'}
+};
+</script></body></html>

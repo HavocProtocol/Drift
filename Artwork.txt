@@ -1,0 +1,19 @@
+Drift 2.0 | Art and music
+
+The built-in Imagegen tool generated both illustrations. Drift uses the original files in ui/coast.png and ui/scenes.png. The seven visual selections consist of the coast and six regions of the scene atlas. The illustrations and the original Sound demo are bundled in the Windows and Android builds.
+
+Imagegen prompt for ui/coast.png
+
+Use case: stylized-concept. Asset type: widescreen music visualizer background, edge to edge illustration, ultra wide landscape 2.4:1. A breathtaking cinematic hand painted retro Japanese animation background at magenta dusk. Seen from above an empty coastal cliff highway at twilight, with a single small iconic 1980s Japanese coupe seen from behind driving toward the distance on the right third, glowing scarlet tail lights reflecting on purple asphalt. Silhouetted black cables and telephone poles, curved metal guard rail, tiny city and harbor lights stretching across the bay, distant layers of mountains and a dark island, ocean reflecting a luminous coral pink sunset. A large pale luminous peach sun hovering just above the horizon at 60% horizontal and 43% vertical, surrounded by glorious dramatic sweeping peach and pink ribbons of sunlit clouds against indigo and deep purple sky with some stars. Saturated luminous pink and tangerine light on horizon and deep ink blue violet shadows. Layered, rich, wistful 90s hand painted cel animation detail, immaculate composition with strong depth. Bottom left third in dark indigo shadow, main interest on the right. Keep everything important across middle horizontal band so it crops safely into a wide letterbox. No text, labels, people, logos, watermarks, UI, collage, borders or black bars.
+
+Imagegen prompt for ui/scenes.png
+
+Use case: illustration-story. Asset type: a single precise sprite atlas with SIX music visualizer wallpapers, exactly 2 columns and 3 equal height rows, the canvas as a whole landscape 3:2 ratio. NO gutters, NO borders, absolutely NO typography, NO letters or numbers. Each cell is its own edge to edge panoramic 2.25:1 wide illustration. Gorgeous, cinematic, painterly, detailed and vibrant 1990s Japanese anime style backgrounds, nostalgic retro album art. Precise equal size cells. Striking readable compositions for small thumbnails. Foreground at the lower part always dark. Each scene visually distinct. Top left: moody violet and soft lavender towering sunlit billowing cumulus clouds on an indigo sky with tiny shining stars, a bright crescent moon in center, dreamy purple heavens. Top right: first person perspective speeding through a cyberpunk city highway at night, towering skyscrapers, brilliant cyan and electric blue light streaks vanishing to a central point. Middle left: soft pink and hot rose vaporwave sunset with silhouettes of palm trees and a large striped peach sun in center on ocean. Middle right: warm amber-orange rainy late afternoon sunlight streaming into a cozy lofi attic bedroom with a cassette deck on a desk, leafy plants, cat silhouette on windowsill. Bottom left: fiery red vivid mountainous volcanic landscape, an ominous red solar eclipse ring centered above craggy charcoal peaks and lava river, dark crimson. Bottom right: dreamy turquoise-green aurora borealis and stars over dark snowy mountains reflected in a crystal lake, pines. All artworks fill their entire tile with no blank strips, no text, no people.
+
+Midnight Drive | ui/demo.mp3
+
+An original instrumental generated with Sound and encoded to MP3 for use in the player. The demo is 42 seconds long at its original speed.
+
+Startup sound | ui/chime.mp3
+
+A short original Sound effect accompanies the four logo strokes. The dancing cat and the scene effects are original Canvas drawings in ui/motion.js.

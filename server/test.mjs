@@ -1,0 +1,202 @@
+// No connection to Discord, local profiles, or production server.
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createService,createReadinessServer,checkClientListener,prepareHomedroid,runtimeSettings} from './server.mjs';
+import {mkdtempSync,rmSync,readFileSync,existsSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import path from 'node:path';
+import {randomBytes,createHash} from 'node:crypto';
+import {once} from 'node:events';
+const applicationId=/name="discord-application-id" content="(\d+)"/.exec(readFileSync(new URL('../ui/index.html',import.meta.url),'utf8'))[1];
+const media=readFileSync(new URL('../ui/demo.mp3',import.meta.url)).subarray(0,65536);
+const one="100000000000000001",two="100000000000000002";
+const hex=bytes=>createHash('sha256').update(bytes).digest('hex');
+const secret=()=>randomBytes(32).toString('hex');
+
+test('old Homedroid activation is explicit, verifier-only and scoped to one installation',t=>{
+  const dir=mkdtempSync(path.join(tmpdir(),'drift-hd-config-'));
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  const old={DRIFT_ORIGIN:'https://drift.test:8443',DRIFT_DATA_DIR:dir,NODE_ENV:'production'};
+  const admin=secret();
+  const fresh={...old,DRIFT_ADMIN_KEY_SHA256:hex(admin),DRIFT_CLIENT_PORT:'18092',OTHER:secret()};
+  assert.equal(runtimeSettings(old,true,dir).staging,true);
+  assert.throws(()=>prepareHomedroid(old,dir),/verifier/);
+  assert.throws(()=>prepareHomedroid({...fresh,DRIFT_ADMIN_KEY:admin},dir),/verifier/);
+  prepareHomedroid(fresh,dir);
+  const file=readFileSync(path.join(dir,'.drift-runtime.json'),'utf8');
+  assert.ok(!file.includes(admin)&&!file.includes(fresh.OTHER));
+  const cfg=runtimeSettings(old,true,dir);
+  assert.equal(cfg.staging,false);
+  assert.ok(cfg.env.DRIFT_ADMIN_KEY_SHA256===hex(admin));
+  assert.equal(cfg.env.DRIFT_CLIENT_PORT,'18092');
+  assert.equal(runtimeSettings(fresh,true,dir).staging,true);
+  assert.equal(runtimeSettings({...old,NODE_ENV:'test'},true,dir).staging,true);
+  assert.equal(runtimeSettings(old,false,dir).env.DRIFT_ADMIN_KEY_SHA256,undefined);
+  assert.throws(()=>runtimeSettings({...old,DRIFT_ORIGIN:'https://new.test'},true,dir),/settings changed/);
+});
+
+test('separate app listener supports account linking and isolates dashboard routes and sessions',async t=>{
+  const directory=mkdtempSync(path.join(tmpdir(),'drift-home-client-'));
+  const adminKey=secret(),discord=secret(),origin='https://drift.test:8443';
+  const server=createService({directory,adminKey,origin,applicationId,enableClientApi:true,
+    authorize:async value=>value===discord?{application:{id:applicationId},scopes:['identify'],
+      user:{id:one,username:'test'},expires:new Date(Date.now()+600000).toISOString()}:null});
+  const app=server.clientApi;
+  t.after(async()=>{
+    for(const s of [app,server])if(s?.listening){s.close();s.closeAllConnections();await once(s,'close')}
+    rmSync(directory,{recursive:true,force:true});
+  });
+  assert.ok(app);
+  for(const s of [app,server]){s.listen(0,'127.0.0.1');await once(s,'listening')}
+  await checkClientListener(app);
+  await assert.rejects(checkClientListener(server),/Client listener check failed/);
+  const request=async (s,method,route,status,key,from)=>{
+    const headers={};if(key)headers.Authorization='Bearer '+key;if(from)headers.Origin=from;
+    const res=await fetch('http://127.0.0.1:'+s.address().port+route,{method,headers});
+    assert.equal(res.status,status,method+' '+route);return res.json();
+  };
+  const admin=(await request(server,'POST','/admin/session',200,adminKey,origin)).session;
+  for(const path of ['/','/admin.js','/admin.css','/admin/accounts','/admin/session'])
+    await request(app,'GET',path,404,admin);
+  await request(app,'POST','/admin/session',404,adminKey);
+  await request(app,'POST','/admin/accounts/'+one+'/premium',404,admin);
+  await request(app,'GET','/healthz',200);
+  await request(app,'GET','/v1/items',401);
+  await request(app,'POST','/v1/session',403,discord,origin);
+  await request(app,'POST','/v1/session',401,secret());
+  assert.equal((await request(server,'GET','/admin/accounts',200,admin)).accounts.length,0);
+  const session=(await request(app,'POST','/v1/session',200,discord)).session;
+  assert.equal((await request(server,'GET','/admin/accounts',200,admin)).accounts[0].id,one);
+  await request(app,'GET','/v1/items',401,admin);
+  await request(server,'GET','/v1/items',401,session);
+  await request(app,'GET','/v1/items',200,session);
+  const file='1'.repeat(32)+'.mp3', route='/v1/items/'+file;
+  const meta={file,format:'mp3',name:'Small fixture',created:Date.now(),seconds:1,visual:0,size:media.length};
+  const target='http://127.0.0.1:'+app.address().port+route;
+  const headers={Authorization:'Bearer '+session,'X-Drift-SHA256':hex(media),'X-Drift-Meta':Buffer.from(JSON.stringify(meta)).toString('base64')};
+  const put=await fetch(target,{method:'PUT',headers,body:media});
+  assert.equal(put.status,201);await put.arrayBuffer();
+  const download=await fetch(target,{headers:{Authorization:'Bearer '+session}});
+  assert.equal(download.status,200);assert.equal(hex(Buffer.from(await download.arrayBuffer())),hex(media));
+  await request(app,'DELETE','/v1/session',200,session);
+  await request(app,'GET','/v1/items',401,session);
+});
+
+test('readiness mode only answers health checks and leaves production storage untouched',async t=>{
+  const directory=mkdtempSync(path.join(tmpdir(),'drift-home-ready-'));
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  const server=createReadinessServer(directory);
+  try{
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    const base='http://127.0.0.1:'+server.address().port;
+    const check=await fetch(base+'/healthz');
+    assert.equal(check.status,200);assert.deepEqual(await check.json(),{status:'setup'});
+    for(const route of ['/','/admin/accounts','/v1/items','/admin/session','/v1/session']){
+      const response=await fetch(base+route,{method:route.endsWith('session')?'POST':'GET'});
+      assert.equal(response.status,503);await response.text();
+    }
+    assert.equal(existsSync(path.join(directory,'drift.sqlite')),false);
+  }finally{server.close();server.closeAllConnections();await once(server,'close')}
+});
+
+test('offline admin verifier authenticates only the original key',async t=>{
+  const directory=mkdtempSync(path.join(tmpdir(),'drift-home-admin-'));
+  const key=secret(), digest=hex(key), origin='https://drift.test:8443';
+  const opts={directory,origin,applicationId};
+  t.after(()=>rmSync(directory,{recursive:true,force:true}));
+  for(const invalid of [{},{adminKeySha256:'xx'},{adminKeySha256:digest,adminKey:key}]){
+    assert.throws(()=>createService({...opts,...invalid}),/DRIFT_ADMIN/);
+  }
+  const server=createService({...opts,adminKeySha256:digest});
+  assert.equal(server.clientApi,undefined);
+  try{
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    const login=async (token,from=origin)=>{
+      const res=await fetch('http://127.0.0.1:'+server.address().port+'/admin/session',{
+        method:'POST',headers:{Authorization:'Bearer '+token,Origin:from}});
+      await res.arrayBuffer();return res.status;
+    };
+    assert.equal(await login(digest),401);
+    assert.equal(await login(secret()),401);
+    assert.equal(await login(key,'https://wrong.test'),403);
+    assert.equal(await login(key),200);
+  }finally{server.close();server.closeAllConnections();await once(server,'close')}
+});
+
+test('authorized accounts, copy-only sync, quota, plans, isolation and restart',async t=>{
+  const directory=mkdtempSync(path.join(tmpdir(),'drift-home-test-'));
+  const adminKey=secret(),client1=secret(),client2=secret(),bad=secret(),wrongScope=secret(),expired=secret();
+  let time=Date.now(),server,url;
+  const start=async()=>{
+    server=createService({origin:'https://drift.test',directory,adminKey,applicationId,quota:media.length*2,maximum:media.length,now:()=>time,
+      authorize:async token=>({application:{id:token===bad?'0':applicationId},
+        user:{id:token===client1?one:two,username:token===client1?'one':'two'},
+        scopes:[token===wrongScope?'email':'identify'],expires:new Date(time+(token===expired?-1:7200000)).toISOString()})});
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    url='http://127.0.0.1:'+server.address().port;
+  };
+  const close=async()=>{server.close();server.closeAllConnections();await once(server,'close')};
+  t.after(async()=>{if(server?.listening)await close();rmSync(directory,{recursive:true,force:true})});
+  await start();
+  async function req(route,key,code=200,method='GET',body,headers={}){
+    if(key)headers.Authorization='Bearer '+key;
+    const r=await fetch(url+route,{method,headers,body});
+    assert.equal(r.status,code,route+' HTTP '+r.status);
+    return r;
+  }
+  const session=async (token,admin=false)=>(await(await req(admin?'/admin/session':'/v1/session',token,200,'POST')).json()).session;
+  await req('/healthz');
+  await req('/admin/accounts',null,401);
+  await req('/admin/session',secret(),401,'POST');
+  for(const tok of [bad,wrongScope,expired])await req('/v1/session',tok,401,'POST');
+  const key=await session(adminKey,true);
+  const stats=async auth=>(await(await req('/admin/accounts',auth)).json()).accounts;
+  assert.equal((await stats(key)).length,0);
+  const a=await session(client1),b=await session(client2);
+  await req('/admin/accounts',a,401);
+  await req('/v1/items',key,401);
+  await req('/v1/items',a,403,'GET',undefined,{Origin:'https://other.test'});
+  await req('/v1/items/not-a-mix',a,404);
+  const name=n=>String(n).repeat(32)+'.mp3';
+  const items=async auth=>(await(await req('/v1/items',auth)).json()).items;
+  const put=async(auth,id,data,status,digest=hex(data))=>{
+    const meta={file:name(id),format:'mp3',name:'Short QA mix 🎧',created:time,seconds:1,visual:2,size:data.length};
+    const r=await req('/v1/items/'+name(id),auth,status,'PUT',data,{
+      'X-Drift-SHA256':digest,'X-Drift-Meta':Buffer.from(JSON.stringify(meta)).toString('base64')
+    });
+    return r.json();
+  };
+  await put(a,1,media,400,'0'.repeat(64));
+  await put(a,1,Buffer.alloc(12),400);
+  await put(a,1,Buffer.alloc(media.length+1),413);
+  assert.equal((await items(a)).length,0);
+  assert.ok((await put(a,1,media,201)).added);
+  assert.equal((await put(a,1,media,200)).added,false);
+  await put(a,1,media.subarray(0,1500),409);
+  await req('/v1/items/'+name(1),b,404);
+  await put(b,1,media.subarray(0,4000),201);
+  const phone=await session(client1);
+  const down=await req('/v1/items/'+name(1),phone);
+  assert.ok(media.equals(Buffer.from(await down.arrayBuffer())));
+  await put(phone,2,media,201);
+  assert.equal((await items(a)).length,2);
+  assert.equal((await items(b)).length,1);
+  await put(phone,3,media,413);
+  const details=await stats(key);
+  assert.equal(details.length,2);
+  assert.equal(details.find(r=>r.id===one).bytes,media.length*2);
+  assert.ok(!JSON.stringify(details).includes('Short QA'));
+  await req('/admin/accounts/'+one+'/premium',a,401,'POST');
+  await req('/admin/accounts/'+one+'/premium',key,200,'POST');
+  await req('/v1/session',phone,200,'DELETE');
+  await req('/v1/items',phone,401);
+  time+=3600001;
+  await req('/admin/accounts',key,401);
+  await req('/v1/items',a,401);
+  await close();
+  for(const s of [client1,adminKey,a,key])assert.ok(!readFileSync(path.join(directory,'drift.sqlite')).includes(s));
+  assert.ok(!existsSync(path.join(directory,'media',one,name(1)+'.part')));
+  await start();
+  assert.equal((await stats(await session(adminKey,true))).find(r=>r.id===one).plan,'premium');
+  assert.equal((await items(await session(client1))).length,2);
+});
