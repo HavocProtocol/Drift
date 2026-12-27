@@ -17,6 +17,10 @@ Drift uses [FFmpegKit 6.1.4 for 16 KiB pages](https://central.sonatype.com/artif
 
 Use [the Android build script](android/build-android.ps1) for checksums, native architectures, compilation and packaging. The public checkout can build an isolated test APK. Signing keys and live data are excluded.
 
+## iOS
+
+The iPhone host uses Apple’s system frameworks and [LAME 3.100](https://github.com/arthenica/lame/tree/RELEASE__3_100/lame) for MP3 export. The unmodified [source tarball](dependencies/ios/lame-RELEASE__3_100.tar.gz) includes its COPYING file. The package contains the same text in LAME-LICENSE.txt. [Build instructions](ios/README.md) and the encoder configuration and wrapper in ios/ allow rebuilding with a modified library.
+
 ## Shared interface
 
 See [Notices.txt](Notices.txt) and [Artwork.txt](Artwork.txt) for Signalsmith Stretch, fonts, icons and creative assets.

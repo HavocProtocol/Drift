@@ -1,6 +1,6 @@
 # Drift
 
-Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
+Drift is a remix studio for Windows, Android and iPhone. Start with the included track, **Midnight Drive**, or open a song of your own.
 
 Drift's own application and server code is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). Third-party components retain their respective licenses. See [third-party sources and notices](THIRD_PARTY.md) and [artwork credits](Artwork.txt). The software license does not grant trademark rights.
 
@@ -9,6 +9,14 @@ Drift's own application and server code is licensed under the [GNU General Publi
 **[Download the latest Windows EXE](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe)** · **[Download the latest Android APK](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk)** · [Release notes and checksums](https://github.com/HavocProtocol/Drift/releases/latest)
 
 ![Drift studio](previews/Drift-2-Studio.png)
+
+### iPhone preview
+
+The [Drift iOS workflow](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) builds an ARM64 **unsigned** `Drift.ipa` for iOS 17 and newer. Open a successful run and download the **Drift-iOS** artifact. GitHub requires a signed-in account for workflow artifacts. The next complete release will also carry the IPA under [Releases](https://github.com/HavocProtocol/Drift/releases).
+
+Extract the artifact and use an iOS signing and installation tool with your own Apple account. The IPA cannot be installed directly from a browser. Keep the same signing identity and bundle identifier for upgrades and keep your existing installation in place. Drift can open the matching GitHub release in Safari when a newer IPA is available. No Apple login or signing material belongs in the repository.
+
+Open tracks and custom images from Files. Audio import uses the codecs available to AVFoundation. Exporting a guest mix opens the Files destination chooser once encoding finishes. While playing, use Control Center or the Lock Screen for transport. The first time you pair with a Windows PC, allow local network access. Camera access is needed only for QR capture. Entering the pairing details manually also works. See the [iOS build guide](ios/README.md).
 
 ### Updates
 
