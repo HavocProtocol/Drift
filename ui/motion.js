@@ -195,7 +195,7 @@ async function renderVideo(map,seconds,height,check,progress){
     if(used===block.length)flushBlock();
   }
   const config={codec:'avc1.420028',width:W,height:H,bitrate:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
-  if(window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
+  if(!window.webkit?.messageHandlers?.drift&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
     enc=new VideoEncoder({error:e=>error=e,output:packet});enc.configure(config)
   }
   try{

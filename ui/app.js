@@ -26,18 +26,18 @@ const time = (t) => {
   const s = Math.floor(t + 0.001);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 };
-const android=!!window.DriftHost;
+const ios=!!window.webkit?.messageHandlers?.drift, mobile=ios||!!window.DriftHost;
 function controlHint(el,label,shortcut=""){
-  el.title=label+(android?"":shortcut);
+  el.title=label+(mobile?"":shortcut);
   el.setAttribute("aria-label",el.title);
 }
-if(android){
+if(mobile){
   for(const el of document.querySelectorAll("button[title]")){
     if(/\s\([^()]+\)$/.test(el.title))controlHint(el,el.title.replace(/\s\([^()]+\)$/,""));
   }
   controlHint($("prefs"),"Settings and phone controls");
 }
-const native = android?{postMessage:m=>window.DriftHost.send(JSON.stringify(m)),addEventListener:(name,cb)=>window.deliver=m=>cb({data:m})}:window.chrome?.webview,
+const native = mobile?{postMessage:m=>ios?window.webkit.messageHandlers.drift.postMessage(m):window.DriftHost.send(JSON.stringify(m)),addEventListener:(name,cb)=>window.deliver=m=>cb({data:m})}:window.chrome?.webview,
   calls = new Map();
 let serial = 0;
 function request(op, fields = {}, extras) {
@@ -53,7 +53,7 @@ function post(op) {
 }
 // Sequential writes let the host reuse the same shared memory without racing the encoder.
 let mediaBytes = null;
-if (native && !android && typeof native.releaseBuffer === "function") {
+if (native && !mobile && typeof native.releaseBuffer === "function") {
   native.addEventListener("sharedbufferreceived", event => {
     if (event.additionalData?.purpose !== "drift-export") return;
     if (mediaBytes) native.releaseBuffer(mediaBytes.buffer);
@@ -68,7 +68,7 @@ function sendMedia(op, bytes, codec) {
   return request(op, { data:binary64(bytes), codec });
 }
 if (native) {
-  document.body.classList.add(android?"android":"desktop");
+  document.body.classList.add(ios?"ios":mobile?"android":"desktop");
   native.addEventListener("message", ({ data: m }) => {
     if(m.command){if(m.command==='mini')setMini(m.enabled);if(m.command==='toggle'&&!locked)$("play").click();if(m.command==='refresh'){if(m.paired&&hub&&hub.pin){hub.pin=null;if($('hubInfo'))pair()}if(viewName==='shelf'&&account)showShelf(true);}return}
     if (m.progress !== undefined) {
@@ -97,6 +97,7 @@ function get(k, fallback) {
 }
 function put(k, v) {
   localStorage.setItem("drift." + k, JSON.stringify(v));
+  if(ios)native.postMessage({op:"preference",id:0,key:k,value:JSON.stringify(v)});
 }
 let toastTimer;
 function toast(msg, ms = 2600) {
@@ -262,7 +263,7 @@ function update() {
   $("sliders").classList.toggle("off", !enabled);
   deck.set(active());
   position();
-  if(android && deck.buf && !loading)publishMedia();
+  if(mobile && deck.buf && !loading)publishMedia();
 }
 $("sliders").innerHTML = defs
   .map(
@@ -546,7 +547,7 @@ $("prefs").onclick = () => {
     ["react","Beat-reactive backgrounds",reactive],
     ["cat","Dancing headphone cat",dancer],
     ["chime","Startup sound",get("chime",true)],
-    ...(android?[["reopen","Reopen last track",get("reopen",true)]]:[["tray","Minimize to system tray",get("tray",false)]]),
+    ...(mobile?[["reopen","Reopen last track",get("reopen",true)]]:[["tray","Minimize to system tray",get("tray",false)]]),
     ["spectrum", "Audio spectrum", spectrum],
   ];
   popup(
@@ -567,9 +568,10 @@ $("prefs").onclick = () => {
           '"></button></div>',
       )
       .join("") +
-      (android ?
+      (mobile ?
         '<h3>Phone controls</h3><div class="phoneTips">'+
-        '<p><strong>Playback</strong>Swipe down while playing to pause, skip or seek. Tap the player to return to Drift.</p>'+
+        (ios?'<p><strong>Playback</strong>Open Control Center or use the Lock Screen to pause, skip or seek.</p>':
+        '<p><strong>Playback</strong>Swipe down while playing to pause, skip or seek. Tap the player to return to Drift.</p>')+
         '<p><strong>Fine adjustments</strong>Drag the waveform to seek. Tap an effect value to type a number.</p>'+
         '<p><strong>Last track</strong>Reopens paused if the file is still available. Turn this off to forget the file.</p></div>' :
       "<h3>Keyboard shortcuts</h3>" +
@@ -607,7 +609,7 @@ $("prefs").onclick = () => {
   $("about").onclick = () =>
     popup(
       "Drift 2.1.0",
-      '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg for media processing. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
+      '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
 
@@ -663,9 +665,9 @@ function watchLibraryPlayer(el,item){
   }
   dialog.addEventListener("close",closePreview);
 }
-if(android){
+if(mobile){
   window.driftTransport=(op,ms=0)=>{
-    if(op==="unavailable"){toast("Android media controls are unavailable.");return}
+    if(op==="unavailable"){toast("Media controls are unavailable.");return}
     const record=libraryPlayer?.el;
     if(record){
       if(op==="play")record.play().catch(()=>toast("Tap play in Drift to resume."));
@@ -717,7 +719,7 @@ function transport() {
   $("loop").setAttribute("aria-pressed", deck.loop);
   if (document.body.classList.contains("browsing")) refreshPlay();
   position();
-  if(android&&!scrubbing)publishMedia();
+  if(mobile&&!scrubbing)publishMedia();
 }
 function size(canvas, cap = 2) {
   const d = Math.min(cap, devicePixelRatio),
@@ -800,7 +802,7 @@ function skip(seconds) {
   if (loading) return;
   deck.seek(deck.time + seconds * active().speed);
   position();
-  if(android)publishMedia();
+  if(mobile)publishMedia();
 }
 $("rew").onclick = () => skip(-10);
 $("fwd").onclick = () => skip(10);
@@ -829,7 +831,7 @@ function volume(n) {
 $("vol").oninput = (e) => volume(+e.target.value);
 $("mute").onclick = () => volume(+$("vol").value ? 0 : lastVolume);
 volume(lastVolume);
-const limit = android?600:1200;
+const limit = mobile?600:1200;
 let beatMap=null;
 function busy(on) {
   loading = on;
@@ -871,7 +873,7 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
     drawWave();
     if (playAfterLoad) deck.play();
     transport();
-    if(android&&!restoring&&get("reopen",true))rememberTrack(track);
+    if(mobile&&!restoring&&get("reopen",true))rememberTrack(track);
     return true;
   } catch (err) {
     if(!restoring)fail(err);
@@ -936,7 +938,7 @@ function showQueue() {
       .join("") +
       '<button class="secondary full" id="more">' +
       icon("folder-open") +
-      'Open tracks</button><p style="margin-top:12px">'+(android?"Select several files in the file picker to build a queue.":"Drop files anywhere in the player to queue them.")+'</p>',
+      'Open tracks</button><p style="margin-top:12px">'+(mobile?"Select several files in the file picker to build a queue.":"Drop files anywhere in the player to queue them.")+'</p>',
   );
   $("more").onclick = () => $("open").click();
   inner.querySelectorAll("[data-track]").forEach(
@@ -952,7 +954,7 @@ function showQueue() {
         const j = +b.dataset.remove;
         queue.splice(j, 1);
         if (index > j) index--;
-        if(android)publishMedia();
+        if(mobile)publishMedia();
         showQueue();
       }),
   );
@@ -997,7 +999,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 const bins = new Uint8Array(deck.meter.frequencyBinCount);
-const compactMemory = (navigator.deviceMemory || 8) <= 4;
+const compactMemory = ios || (navigator.deviceMemory || 8) <= 4;
 let dust,
   meter,
   last = 0;
@@ -1208,7 +1210,7 @@ function exportDialog(saveInside=false) {
       check();
       locked = false;
       if(saveInside){dialog.close();navigate("shelf");toast("Saved to your library");return}
-      if(android){dialog.close();toast("Export saved");return}
+      if(mobile){dialog.close();toast(ios&&!file?"Export canceled":"Export saved");return}
       popup(
         "Export complete",
         '<p>Your mix was saved to</p><p style="margin-top:8px;color:white;user-select:text">' +
@@ -1244,7 +1246,7 @@ $("export").onclick=()=>exportDialog(false);
 update();
 requestAnimationFrame(frame);
 loadArt();
-if(android)restoreTrack();else loadTrack(0);
+if(mobile)restoreTrack();else loadTrack(0);
 
 let updateOffer=null, checkingUpdate=false;
 function refreshUpdateButton(){
@@ -1279,10 +1281,10 @@ async function checkForUpdate(manual){
 function showUpdate(){
   if(locked||syncing||loading)return toast("Finish the current task before updating.");
   const {version,size}=updateOffer;
-  const action=android?"Update on Android":"Update and restart";
+  const action=ios?"View iOS release":mobile?"Update on Android":"Update and restart";
   popup("Drift "+version+" is available",
     "<p>Download "+Math.ceil(size/1048576)+" MB from GitHub. Save your work before updating.</p>"+
-    "<p>"+(android?"Android will ask you to confirm installation. You may need to allow installs from Drift.":
+    "<p>"+(ios?"Use the same signing and installation method you used for Drift. Keep your existing app installed to preserve its data.":mobile?"Android will ask you to confirm installation. You may need to allow installs from Drift.":
     "Drift will close and reopen. Your library and settings stay on this device.")+"</p>"+
     '<button id="installUpdate" class="primary full">'+action+'</button>'+
     '<button id="laterUpdate" class="subbtn full">Later</button>');

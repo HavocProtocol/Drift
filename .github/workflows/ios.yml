@@ -1,0 +1,51 @@
+name: Drift iOS
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - '.github/workflows/ios.yml'
+      - 'ui/**'
+      - 'dependencies/ios/**'
+      - 'android/AndroidManifest.xml'
+      - 'android/res/drawable/drift.xml'
+      - 'Notices.txt'
+      - 'LICENSE'
+      - 'update-public.txt'
+permissions:
+  contents: read
+concurrency:
+  group: ios-${{ github.sha }}
+  cancel-in-progress: false
+jobs:
+  iphone:
+    if: github.event.repository.private == false
+    runs-on: macos-15
+    timeout-minutes: 28
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            ios
+            ui
+            dependencies/ios
+            android/res/drawable
+      - name: Build the unsigned iPhone package
+        run: bash ios/build.sh iphoneos
+      - name: Build and exercise the app on the iOS Simulator
+        run: |
+          bash ios/build.sh iphonesimulator
+          bash ios/smoke.sh
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Drift-iOS
+          path: |
+            bin/ios/Drift.ipa
+            bin/ios/Drift.ipa.sha256
+            bin/ios/commit.txt
+            bin/ios/studio.png
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 3

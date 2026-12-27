@@ -1,0 +1,342 @@
+import UIKit
+import WebKit
+import MediaPlayer
+import AVFoundation
+import UniformTypeIdentifiers
+
+typealias Message = [String:Any]
+extension Dictionary where Key == String, Value == Any {
+    func text(_ key: String) -> String { self[key] as? String ?? "" }
+    func number(_ key: String) -> Int { (self[key] as? NSNumber)?.intValue ?? 0 }
+    func real(_ key: String) -> Double { (self[key] as? NSNumber)?.doubleValue ?? 0 }
+}
+let files = FileManager.default
+let support = files.urls(for:.applicationSupportDirectory,in:.userDomainMask)[0]
+let temporary = files.temporaryDirectory.appendingPathComponent("DriftImports")
+
+@main final class Drift: UIResponder, UIApplicationDelegate {
+    var window: UIWindow?
+    func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
+        let win = UIWindow(frame:UIScreen.main.bounds)
+        win.rootViewController = Studio()
+        window = win
+        win.makeKeyAndVisible()
+        return true
+    }
+}
+
+final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandler,
+                    UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+    private var server: Loopback!
+    private var web: WKWebView!
+    private var page: URL?
+    private var tracks = [URL]()
+    private var decoded: URL?
+    private var picker: CheckedContinuation<[URL],Error>?
+    private var camera: CheckedContinuation<String?,Error>?
+    private var mix: Mix?
+    private var prefs = UserDefaults.standard.dictionary(forKey:"preferences") as? [String:String] ?? [:]
+    private let account = Account()
+    private let updates = IOSUpdates()
+    private let audio = AVAudioSession.sharedInstance()
+    private var hasPlayed = false
+    private var testMode = false
+
+    override var preferredStatusBarStyle: UIStatusBarStyle { .lightContent }
+    override func viewDidLoad() {
+        super.viewDidLoad()
+        view.backgroundColor = UIColor(red:0.063,green:0.059,blue:0.086,alpha:1)
+        do {
+            try files.createDirectory(at:support,withIntermediateDirectories:true)
+            if files.fileExists(atPath:temporary.path) { try files.removeItem(at:temporary) }
+            try files.createDirectory(at:temporary,withIntermediateDirectories:true)
+            server = try Loopback()
+        } catch { failure(); return }
+        try? audio.setCategory(.playback,mode:.default)
+        installCommands()
+        let config = WKWebViewConfiguration()
+        config.allowsInlineMediaPlayback = true
+        config.mediaTypesRequiringUserActionForPlayback = []
+        config.websiteDataStore = .nonPersistent()
+        config.userContentController.add(self,name:"drift")
+        // Restore only Drift preferences across changes to the ephemeral HTTP port.
+        if let bytes = try? JSONSerialization.data(withJSONObject:prefs),let json = String(data:bytes,encoding:.utf8) {
+            let restore = "for(const [k,v] of Object.entries(\(json)))localStorage.setItem('drift.'+k,v)"
+            config.userContentController.addUserScript(WKUserScript(source:restore,injectionTime:.atDocumentStart,forMainFrameOnly:true))
+        }
+        #if targetEnvironment(simulator)
+        testMode = ProcessInfo.processInfo.arguments.contains("--drift-test")
+        if testMode { configureTest(config) }
+        #endif
+        web = WKWebView(frame:.zero,configuration:config)
+        web.navigationDelegate = self
+        web.isOpaque = false
+        web.backgroundColor = view.backgroundColor
+        web.scrollView.contentInsetAdjustmentBehavior = .never
+        web.scrollView.keyboardDismissMode = .onDrag
+        web.translatesAutoresizingMaskIntoConstraints = false
+        view.addSubview(web)
+        let safe = view.safeAreaLayoutGuide
+        NSLayoutConstraint.activate([web.leadingAnchor.constraint(equalTo:safe.leadingAnchor),
+            web.trailingAnchor.constraint(equalTo:safe.trailingAnchor),web.topAnchor.constraint(equalTo:safe.topAnchor),
+            web.bottomAnchor.constraint(equalTo:safe.bottomAnchor)])
+        server.start { [weak self] url in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                guard let url else { self.failure(); return }
+                self.page = url
+                self.web.load(URLRequest(url:url))
+            }
+        }
+    }
+    private func failure() {
+        let label = UILabel(frame:view.bounds)
+        label.text = "Drift couldn’t open. Please restart the app."
+        label.textColor = .white
+        label.textAlignment = .center
+        label.autoresizingMask = [.flexibleWidth,.flexibleHeight]
+        view.addSubview(label)
+    }
+    func webView(_ webView: WKWebView,decidePolicyFor action: WKNavigationAction,decisionHandler: @escaping (WKNavigationActionPolicy)->Void) {
+        decisionHandler(action.targetFrame?.isMainFrame == true && action.request.url == page ? .allow : .cancel)
+    }
+    func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+        if let running = mix { Task { await running.discard() } }
+        mix = nil
+        UIApplication.shared.isIdleTimerDisabled = false
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        webView.reload()
+    }
+    func userContentController(_ userContentController: WKUserContentController,didReceive message: WKScriptMessage) {
+        guard message.frameInfo.isMainFrame, page != nil, web.url == page, let m = message.body as? Message else { return }
+        let id = m.number("id")
+        Task {
+            var response: Message = ["id":id]
+            do { response["value"] = try await handle(m) ?? NSNull() }
+            catch { response["error"] = (error as? DriftError)?.message ?? "Drift couldn’t complete this action. Check the file, available space and connection." }
+            if id != 0 {
+                web.callAsyncJavaScript("window.deliver(answer)",arguments:["answer":response],in:nil,in:.page,completionHandler:nil)
+            }
+        }
+    }
+
+    private func item(_ file: URL) -> Message {
+        let key = tracks.count
+        tracks.append(file)
+        return ["key":key,"name":file.deletingPathExtension().lastPathComponent,"format":file.pathExtension.uppercased()]
+    }
+    private func selected(_ m: Message) throws -> URL {
+        let key = m.number("key")
+        guard tracks.indices.contains(key) else { throw DriftError("Choose a track again.") }
+        return tracks[key]
+    }
+    private func restore() throws -> Message? {
+        guard let bookmark = UserDefaults.standard.data(forKey:"lastTrack") else { return nil }
+        var stale = false
+        let url = try URL(resolvingBookmarkData:bookmark,options:.withoutUI,relativeTo:nil,bookmarkDataIsStale:&stale)
+        if stale { try remember(url) }
+        return item(url)
+    }
+    private func remember(_ url: URL) throws {
+        let access = url.startAccessingSecurityScopedResource()
+        defer { if access { url.stopAccessingSecurityScopedResource() } }
+        let bookmark = try url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)
+        UserDefaults.standard.set(bookmark,forKey:"lastTrack")
+    }
+    private func handle(_ m: Message) async throws -> Any? {
+        let op = m.text("op")
+        switch op {
+        case "preference":
+            let k = m.text("key"), v = m.text("value")
+            if k.count <= 50, v.utf8.count < 512000 {
+                prefs[k] = v
+                UserDefaults.standard.set(prefs,forKey:"preferences")
+            }
+        case "open":
+            return try await pick([.audio,.movie],multiple:true).map { item($0) }
+        case "picture":
+            guard let file = try await pick([.jpeg,.png,.gif,.heic,.webP],multiple:false).first else { return nil }
+            let access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            let dest = temporary.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
+            try files.copyItem(at:file,to:dest)
+            return ["url":server.expose(dest)]
+        case "lastTrack": return try restore()
+        case "rememberTrack":
+            UserDefaults.standard.removeObject(forKey:"lastTrack")
+            if m.number("key") >= 0 { try remember(selected(m)) }
+            return true
+        case "decode":
+            let input = try selected(m)
+            let access = input.startAccessingSecurityScopedResource()
+            defer { if access { input.stopAccessingSecurityScopedResource() } }
+            let wav = temporary.appendingPathComponent(UUID().uuidString+".wav")
+            do { try await Audio.decode(input,to:wav) }
+            catch { try? files.removeItem(at:wav); throw error }
+            if let old = decoded { try? files.removeItem(at:old) }
+            decoded = wav
+            return server.expose(wav)
+        case "camera": return try await photo()
+        case "mediaState": nowPlaying(m)
+        case "mediaStateClear": MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
+        case "session": return account.session
+        case "auth": throw DriftError("Email and password sign-in is temporarily unavailable.")
+        case "discord": return try await account.login(m.text("client"),host:self)
+        case "cancelDiscord": return account.cancel()
+        case "logout": try account.logout(); server.revoke()
+        case "list": return try account.library().list()
+        case "view": return server.expose(try account.library().file(m.text("file")))
+        case "copy": return try await save(account.library().file(m.text("file")),title:m.text("name"))
+        case "forget": try account.forget()
+        case "sync","homeLink","homeSync": return try await account.sync(m)
+        case "target":
+            guard mix == nil else { throw DriftError("An export is already in progress.") }
+            if m["inside"] as? Bool == true { _ = try account.library() }
+            mix = try Mix(m)
+            UIApplication.shared.isIdleTimerDisabled = true
+            return true
+        case "frame","pcm":
+            guard let mix else { throw DriftError("Export canceled.") }
+            try await mix.chunk(m)
+        case "abort":
+            let previous = mix
+            mix = nil
+            UIApplication.shared.isIdleTimerDisabled = false
+            await previous?.discard()
+        case "finish":
+            guard let current = mix else { throw DriftError("Export canceled.") }
+            defer {
+                if current === mix { mix = nil }
+                UIApplication.shared.isIdleTimerDisabled = false
+                Task { await current.discard() }
+            }
+            let file = try await current.finish()
+            guard current === mix else { throw DriftError("Export canceled.") }
+            #if targetEnvironment(simulator)
+            if testMode { return try await testFile(file) }
+            #endif
+            if current.inside {
+                try account.library().save(file,title:current.name,details:m)
+                return true
+            }
+            return try await save(file)
+        case "checkUpdate":
+            if testMode { return ["disabled":true] }
+            return try await updates.check()
+        case "installUpdate":
+            guard let link = updates.release(m.text("name")),await UIApplication.shared.open(link) else {
+                throw DriftError("Check for updates again or open GitHub Releases in Safari.")
+            }
+            return true
+        #if targetEnvironment(simulator)
+        case "testStep","testDone":
+            if testMode { recordStep(m.text("value"),final:op == "testDone") }
+        #endif
+        default: throw DriftError("Unsupported operation.")
+        }
+        return nil
+    }
+
+    private func choose(_ controller: UIDocumentPickerViewController) async throws -> [URL] {
+        guard picker == nil && presentedViewController == nil else { throw DriftError("Close the current sheet and try again.") }
+        return try await withCheckedThrowingContinuation { continuation in
+            picker = continuation
+            controller.delegate = self
+            controller.modalPresentationStyle = .fullScreen
+            present(controller,animated:true)
+        }
+    }
+    private func pick(_ types: [UTType],multiple: Bool) async throws -> [URL] {
+        let picker = UIDocumentPickerViewController(forOpeningContentTypes:types,asCopy:false)
+        picker.allowsMultipleSelection = multiple
+        return try await choose(picker)
+    }
+    private func save(_ url: URL,title: String? = nil) async throws -> Bool {
+        var source = url
+        if let title {
+            let name = String(title.prefix(45)).replacingOccurrences(of:"/",with:"-").replacingOccurrences(of:":",with:"-")
+            let folder = temporary.appendingPathComponent(UUID().uuidString)
+            try files.createDirectory(at:folder,withIntermediateDirectories:true)
+            source = folder.appendingPathComponent(name+" - Drift."+url.pathExtension)
+            try files.copyItem(at:url,to:source)
+        }
+        defer { if source != url { try? files.removeItem(at:source.deletingLastPathComponent()) } }
+        let saved = try await choose(UIDocumentPickerViewController(forExporting:[source],asCopy:true))
+        return !saved.isEmpty
+    }
+    func documentPicker(_ controller: UIDocumentPickerViewController,didPickDocumentsAt urls: [URL]) {
+        let pending = picker; picker = nil; pending?.resume(returning:urls)
+    }
+    func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
+        let pending = picker; picker = nil; pending?.resume(returning:[])
+    }
+    private func photo() async throws -> String? {
+        guard UIImagePickerController.isSourceTypeAvailable(.camera),presentedViewController == nil,camera == nil else {
+            throw DriftError("Camera unavailable. Enter the pairing details instead.")
+        }
+        guard await AVCaptureDevice.requestAccess(for:.video) else { throw DriftError("Allow camera access or enter the code manually.") }
+        return try await withCheckedThrowingContinuation { continuation in
+            camera = continuation
+            let capture = UIImagePickerController()
+            capture.sourceType = .camera
+            capture.delegate = self
+            present(capture,animated:true)
+        }
+    }
+    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
+        picker.dismiss(animated:true); camera?.resume(returning:nil); camera = nil
+    }
+    func imagePickerController(_ picker: UIImagePickerController,didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey:Any]) {
+        picker.dismiss(animated:true)
+        defer { camera = nil }
+        guard let image = info[.originalImage] as? UIImage else { camera?.resume(returning:nil); return }
+        let scale = min(1,900/max(image.size.width,image.size.height))
+        let size = CGSize(width:image.size.width*scale,height:image.size.height*scale)
+        let options = UIGraphicsImageRendererFormat()
+        options.scale = 1
+        let bytes = UIGraphicsImageRenderer(size:size,format:options).jpegData(withCompressionQuality:0.9) { _ in
+            image.draw(in:CGRect(origin:.zero,size:size))
+        }
+        camera?.resume(returning:"data:image/jpeg;base64,"+bytes.base64EncodedString())
+    }
+
+    private func installCommands() {
+        let center = MPRemoteCommandCenter.shared()
+        for (command,op) in [(center.playCommand,"play"),(center.pauseCommand,"pause"),
+                             (center.nextTrackCommand,"next"),(center.previousTrackCommand,"previous")] {
+            command.addTarget { [weak self] _ in
+                Task { @MainActor in self?.transport(op) }
+                return .success
+            }
+        }
+        center.changePlaybackPositionCommand.addTarget { [weak self] event in
+            guard let event = event as? MPChangePlaybackPositionCommandEvent else { return .commandFailed }
+            Task { @MainActor in self?.transport("seek",event.positionTime*1000) }
+            return .success
+        }
+        NotificationCenter.default.addObserver(self,selector:#selector(interruption(_:)),name:AVAudioSession.interruptionNotification,object:nil)
+        NotificationCenter.default.addObserver(self,selector:#selector(route(_:)),name:AVAudioSession.routeChangeNotification,object:nil)
+    }
+    @objc private func interruption(_ note: Notification) {
+        if note.userInfo?[AVAudioSessionInterruptionTypeKey] as? UInt == AVAudioSession.InterruptionType.began.rawValue { transport("pause") }
+    }
+    @objc private func route(_ note: Notification) {
+        if note.userInfo?[AVAudioSessionRouteChangeReasonKey] as? UInt == AVAudioSession.RouteChangeReason.oldDeviceUnavailable.rawValue { transport("pause") }
+    }
+    private func transport(_ op: String,_ position: Double = 0) {
+        web.callAsyncJavaScript("window.driftTransport?.(op,pos)",arguments:["op":op,"pos":position],in:nil,in:.page,completionHandler:nil)
+    }
+    private func nowPlaying(_ m: Message) {
+        let playing = m["playing"] as? Bool == true
+        if playing { try? audio.setActive(true); hasPlayed = true }
+        if !hasPlayed { return }
+        let center = MPRemoteCommandCenter.shared()
+        center.nextTrackCommand.isEnabled = m["next"] as? Bool == true
+        center.previousTrackCommand.isEnabled = m["previous"] as? Bool == true
+        MPNowPlayingInfoCenter.default().nowPlayingInfo = [
+            MPMediaItemPropertyTitle:m.text("title"),MPMediaItemPropertyArtist:"Drift",
+            MPMediaItemPropertyPlaybackDuration:m.real("duration")/1000,
+            MPNowPlayingInfoPropertyElapsedPlaybackTime:m.real("position")/1000,
+            MPNowPlayingInfoPropertyPlaybackRate:playing ? 1.0 : 0.0]
+    }
+}

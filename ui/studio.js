@@ -11,7 +11,7 @@ function setMini(on){
   mini=on;document.body.classList.toggle('mini',on);setTimeout(resize,100)
 }
 $("mini").onclick=()=>post("mini");$("restore").onclick=()=>post("restore");
-if(native&&!android)request("tray",{enabled:get("tray",false)});
+if(native&&!mobile)request("tray",{enabled:get("tray",false)});
 function navigate(name){
   viewName=name;page.hidden=name==="studio";document.body.classList.toggle("browsing",!page.hidden);
   for(const n of ['studio','sounds','shelf'])$(n+"Tab").classList.toggle('here',n===name);
@@ -83,7 +83,7 @@ function login(startDiscord=false){
       }catch{cancel.disabled=false}
     };
   }
-  const waiting=android?'Approve in your browser, then tap Return to Drift. If needed, switch back using Recent apps.':'Finish signing in with Discord in your browser.';
+  const waiting=ios?'Approve access in the sign-in window.':mobile?'Approve in your browser, then tap Return to Drift. If needed, switch back using Recent apps.':'Finish signing in with Discord in your browser.';
   button.disabled=!client||discordPending;
   if(discordPending)$('authError').textContent=waiting;
   const continueWithDiscord=async()=>{
@@ -146,7 +146,7 @@ function homeDialog(){
 $('user').onclick=()=>{afterLogin=null;login()};
 async function pair(){
   if(!account)return login();
-  if(!android){
+  if(!mobile){
     popup('Library sync','<p>Pair only on a trusted private network. While enabled, the PC accepts encrypted transfers from your paired phone. Keep Drift open and signed in on both devices.</p><div id="hubInfo"></div>'+chip("startSync",'monitor-smartphone',hub?'New pairing code':'Enable local sync','primary full')+(hub?chip('stopSync','x','Turn off sync','secondary full'):''));
     function info(){if(!hub)return;if(!hub.pin){$('hubInfo').innerHTML='<h3>Phone paired</h3><p>Sync is active at '+h(hub.host)+'. Pairing another phone will replace the current one.</p>';return}const qr=qrcode(0,'M');qr.addData('DRIFT2 '+hub.host+' '+hub.pin.replaceAll('-',''));qr.make();$('hubInfo').innerHTML='<div class="qrBox">'+qr.createImgTag(6,24)+'</div><h3>PC address</h3><code class="addr">'+h(hub.host)+'</code><h3>Private pairing code</h3><code class="addr">'+h(hub.pin)+'</code><p>On Android, open Library → Sync and scan the QR or enter both values. Use the same account identity. Only share the code with your own phone.</p>'}
     info();$("startSync").onclick=async()=>{$("startSync").disabled=true;hub=await request("hub",{enabled:true});pair()};
@@ -174,13 +174,13 @@ async function pair(){
   }
 }
 async function backgroundSync(){
-  if(!android||!account||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
+  if(!mobile||!account||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
   syncing=true;
   try{await request('sync',{host:get('host',''),pin:''});if(viewName==='shelf')showShelf(true)}
   catch(e){if($('syncStatus'))$('syncStatus').textContent='PC offline or unpaired · Tap Sync to reconnect'}
   finally{syncing=false}
 }
-if(android)setInterval(backgroundSync,60000);
+if(mobile)setInterval(backgroundSync,60000);
 $('store').onclick=()=>{if(!account){afterLogin=()=>exportDialog(true);login()}else exportDialog(true)};
 async function showShelf(quiet=false){
   if(!quiet)toolbar("Library",account?chip("sync","refresh-cw","Sync")+chip("newMix","plus","Save mix","primary"):chip("join","circle-user-round","Sign in","primary"));
@@ -199,7 +199,7 @@ async function showShelf(quiet=false){
     const x=library[+b.dataset.view];deck.pause();transport();refreshPlay();const url=await request('view',{file:x.file});
     const tag=x.format==='mp4'?'video':'audio';
     popup(x.name,'<'+tag+' id="record" controls autoplay playsinline src="'+h(url)+'"></'+tag+'>'+chip("copyOut","download","Export a copy","primary full"));
-    if(android)watchLibraryPlayer($('record'),x);
+    if(mobile)watchLibraryPlayer($('record'),x);
     else dialog.addEventListener('close',()=>{if($('record')){$('record').pause();$('record').removeAttribute('src');$('record').load()}},{once:true});
     $('copyOut').onclick=()=>saveCopy(x)
   });
