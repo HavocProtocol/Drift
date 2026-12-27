@@ -21,7 +21,8 @@ enum Audio {
             throw DriftError("Choose a file with an audio track supported by iOS.")
         }
         let reader = try AVAssetReader(asset:asset)
-        let source = AVAssetReaderTrackOutput(track:track,outputSettings:pcm)
+        // Mixing to the requested format also resamples 48 kHz video and mono recordings.
+        let source = AVAssetReaderAudioMixOutput(audioTracks:[track],audioSettings:pcm)
         guard reader.canAdd(source) else { throw DriftError("Unsupported audio format.") }
         reader.add(source)
         guard reader.startReading() else { throw DriftError("Cannot open this track.") }

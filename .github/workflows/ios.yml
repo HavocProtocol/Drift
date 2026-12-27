@@ -34,18 +34,29 @@ jobs:
             android/res/drawable
       - name: Build the unsigned iPhone package
         run: bash ios/build.sh iphoneos
-      - name: Build and exercise the app on the iOS Simulator
-        run: |
-          bash ios/build.sh iphonesimulator
-          bash ios/smoke.sh
-      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      - name: Save the device IPA before starting the simulator
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:
           name: Drift-iOS
           path: |
             bin/ios/Drift.ipa
             bin/ios/Drift.ipa.sha256
             bin/ios/commit.txt
-            bin/ios/studio.png
           if-no-files-found: error
           compression-level: 0
+          retention-days: 3
+      - name: Compile simulator build
+        run: bash ios/build.sh iphonesimulator
+      - name: Start the iPhone simulator
+        timeout-minutes: 6
+        run: bash ios/smoke.sh boot
+      - name: Check the studio and all export formats
+        timeout-minutes: 12
+        run: bash ios/smoke.sh test
+      - name: Save the simulator screenshot
+        if: always() && hashFiles('bin/ios/studio.png') != ''
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: Drift-Simulator
+          path: bin/ios/studio.png
           retention-days: 3

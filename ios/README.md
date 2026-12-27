@@ -6,7 +6,7 @@ This is the native Swift host for the existing web studio. The minimum deploymen
 
 Open [Drift iOS in GitHub Actions](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) and choose **Run workflow** on main. Changes to the app or workflow on main also start a build. The workflow uses a standard Apple Silicon macOS runner on a public repository, read-only source permissions and no Apple credentials. It will skip private copies to avoid consuming private macOS runner minutes.
 
-After the simulator tests pass, download the **Drift-iOS** archive. It contains an unsigned device IPA, a checksum, the commit ID and a simulator screenshot. Artifacts expire after three days. For a durable download, use the IPA attached to a release that includes iOS. Maintainers on Windows can run `.\tools\add-ios-release.ps1` with GitHub CLI to fetch or request the exact pushed revision. The release preparation script invokes this step for every release.
+Download **Drift-iOS** for the unsigned device IPA, a checksum and the commit ID. **Drift-Simulator** holds the test screenshot separately. An IPA is saved after compilation even if the simulator fails. Only successful runs qualify for releases. Artifacts expire after three days. For a durable download, use the IPA attached to a release that includes iOS. Maintainers on Windows can run `.\tools\add-ios-release.ps1` with GitHub CLI to fetch or request the exact pushed revision. The release preparation script invokes this step for every release.
 
 An IPA is a package. To run this one on a physical phone, you must sign it for that device through a compatible installation method. Do not send Apple credentials to Drift, to a workflow, or to another person. Keep the same identity and app identifier across upgrades. This build is not an App Store or TestFlight upload.
 
@@ -20,7 +20,7 @@ bash ios/build.sh iphonesimulator
 bash ios/smoke.sh
 ```
 
-The build reads AndroidManifest.xml for version and build numbers. It renders the existing four strokes from the Android vector into icon sizes, checks the vendored LAME SHA-256, compiles the encoder sources for the selected SDK and compiles the Swift host with the Xcode toolchain. Device output goes to `bin/ios/Drift.ipa`. The simulator script creates and removes a dedicated temporary iPhone. The simulator-only test uses the bundled demo, applies speed and pitch, and validates short WAV, MP3, FLAC and 720p MP4 exports. No personal library, account or network service is needed.
+The build reads AndroidManifest.xml for version and build numbers. It renders the existing four strokes from the Android vector into icon sizes, checks the vendored LAME SHA-256, compiles the encoder sources for the selected SDK and compiles the Swift host with the Xcode toolchain. Device output goes to `bin/ios/Drift.ipa`. The simulator script uses a dedicated temporary iPhone. The simulator-only test imports the 48 kHz bundled demo through AVFoundation, applies speed and pitch, and validates short WAV, MP3, FLAC and 720p MP4 exports. It also saves and verifies a mix in a temporary Library. No personal library, account or network service is needed.
 
 For bridge tests use `node tools/check-ui.cjs --ios` from the project root after installing the locked packages in tools/. Add `--webkit` only with a Playwright WebKit build that includes Web Audio. The Windows WebKit port tested here lacks AudioContext.
 

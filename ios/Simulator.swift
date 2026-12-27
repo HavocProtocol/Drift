@@ -18,6 +18,16 @@ extension Studio {
             guard let video = try await asset.loadTracks(withMediaType:.video).first,
                   try await video.load(.naturalSize).height == 720 else { throw DriftError("No 720p video.") }
         }
+        if url.pathExtension == "mp3" {
+            let testLibrary = try Library(owner:Data(UUID().uuidString.utf8).hashText)
+            defer { try? files.removeItem(at:testLibrary.folder) }
+            let hash = try url.sha256()
+            try testLibrary.save(url,title:"Simulator mix",details:["visual":1,"seconds":0.5])
+            guard let result = try testLibrary.list().first, result.text("name") == "Simulator mix",
+                  try testLibrary.file(result.text("file")).sha256() == hash else {
+                throw DriftError("The test library mix did not round-trip.")
+            }
+        }
         recordStep("Checked "+url.pathExtension)
         return true
     }
@@ -47,6 +57,10 @@ extension Studio {
             dialog.close();
             report('Playing demo');
             deck.play();await until(()=>deck.ctx.currentTime>0.15);deck.pause();
+            report('Importing 48 kHz MP3 through AVFoundation');
+            queue.push(await request('testImport'));
+            if(!await loadTrack(queue.length-1,false,true) || deck.buf.sampleRate!==44100 || Math.abs(deck.buf.duration-42)>0.15)
+              throw Error('Native audio import');
             const clip=deck.ctx.createBuffer(2,22050,44100);
             for(let i=0;i<2;i++)clip.copyToChannel(deck.buf.getChannelData(i).subarray(0,22050),i);
             await deck.load(clip);
@@ -58,9 +72,9 @@ extension Studio {
               await $('render').onclick();
               await until(()=>!locked&&!dialog.open);
             }
-            await loadTrack(0);
+            queue.pop();await loadTrack(0);
             await sleep(700);
-            report('PASS WebKit studio, demo, effects, phone settings, WAV, FLAC, MP3 and MP4','testDone');
+            report('PASS WebKit studio, demo, native import, effects, settings, WAV, FLAC, MP3, MP4 and isolated Library round trip','testDone');
           }
           window.addEventListener('load',()=>run().catch(failTest),{once:true});
         })()

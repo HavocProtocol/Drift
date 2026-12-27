@@ -229,6 +229,9 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             }
             return true
         #if targetEnvironment(simulator)
+        case "testImport":
+            guard testMode else { return nil }
+            return item(Bundle.main.bundleURL.appendingPathComponent("ui/demo.mp3"))
         case "testStep","testDone":
             if testMode { recordStep(m.text("value"),final:op == "testDone") }
         #endif

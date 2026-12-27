@@ -50,7 +50,7 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     }
 }
 
-@MainActor final class Account: NSObject, SFSafariViewControllerDelegate {
+@MainActor final class Account: NSObject, @preconcurrency SFSafariViewControllerDelegate {
     private var bearer: String?
     private var username = ""
     private var owner = ""
