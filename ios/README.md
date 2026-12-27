@@ -4,13 +4,13 @@ This is the native Swift host for the existing web studio. The minimum deploymen
 
 ## Build from any computer
 
-Open [Drift iOS in GitHub Actions](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) and choose **Run workflow** on main. Changes to the app or workflow on main also start a build. The workflow uses a standard Apple Silicon macOS runner on a public repository, read-only source permissions and no Apple credentials. It will skip private copies to avoid consuming private macOS runner minutes.
+Open [Drift iOS in GitHub Actions](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) and choose **Run workflow** on main. Changes to the app or workflow on main also start a build. The workflow uses a standard Intel macOS runner on a public repository, read-only source permissions and no Apple credentials. If a run expires waiting for capacity, start a new run with **Apple Silicon** selected. Both runner types build the same ARM64 device target and use their native architecture for the simulator. Private copies skip the job to avoid consuming private macOS runner minutes.
 
 Download **Drift-iOS** for the unsigned device IPA, a checksum and the commit ID. **Drift-Simulator** holds the test screenshot separately. An IPA is saved after compilation even if the simulator fails. Only successful runs qualify for releases. Artifacts expire after three days. For a durable download, use the IPA attached to a release that includes iOS. Maintainers on Windows can run `.\tools\add-ios-release.ps1` with GitHub CLI to fetch or request the exact pushed revision. The release preparation script invokes this step for every release.
 
 An IPA is a package. To run this one on a physical phone, you must sign it for that device through a compatible installation method. Do not send Apple credentials to Drift, to a workflow, or to another person. Keep the same identity and app identifier across upgrades. This build is not an App Store or TestFlight upload.
 
-## Local build on Apple Silicon
+## Local build on macOS
 
 Check out the repository and select a full Xcode installation with an iOS Simulator runtime. From the project root, run the following commands.
 

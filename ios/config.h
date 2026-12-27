@@ -1,4 +1,4 @@
-// LAME 3.100, encoder only, arm64 Apple platforms.
+// LAME 3.100, encoder only, 64-bit iPhone and simulator targets.
 #pragma once
 #include <stdint.h>
 #include <stdlib.h>

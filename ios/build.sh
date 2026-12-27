@@ -3,8 +3,8 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 sdk=${1:-iphoneos}
 case "$sdk" in
-  iphoneos) target=arm64-apple-ios17.0; platform=iPhoneOS ;;
-  iphonesimulator) target=arm64-apple-ios17.0-simulator; platform=iPhoneSimulator ;;
+  iphoneos) arch=arm64; target=arm64-apple-ios17.0; platform=iPhoneOS ;;
+  iphonesimulator) arch=$(uname -m); target="$arch-apple-ios17.0-simulator"; platform=iPhoneSimulator ;;
   *) exit 2 ;;
 esac
 xcodebuild -version
@@ -26,7 +26,7 @@ python3 ios/Bundle.py "$app" "$platform"
 plutil -lint "$app/Info.plist"
 (
  cd "$dir"
- xcrun --sdk "$sdk" clang -O2 -arch arm64 -target "$target" -isysroot "$sdkroot" \
+ xcrun --sdk "$sdk" clang -O2 -arch "$arch" -target "$target" -isysroot "$sdkroot" \
    -DHAVE_CONFIG_H -DNDEBUG -I"$root/ios" -I"$lame/include" -I"$lame/libmp3lame" \
    -c "$lame"/libmp3lame/*.c "$root/ios/MP3.c"
 )
