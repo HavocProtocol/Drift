@@ -33,11 +33,12 @@
  <article><span>Premium</span><strong id="premium">0</strong></article>
  <article><span>Synced mixes</span><strong id="mixes">0</strong></article>
  <article><span>Media storage</span><strong id="size">0 B</strong></article></div>
+ <p id="capacity" role="status"></p>
  <div class="tools"><input id="search" type="search" placeholder="Find a username or Discord ID" aria-label="Find a username or Discord ID">
  <div id="filters"><button data-plan="all" aria-pressed="true">All</button><button data-plan="free" aria-pressed="false">Free</button><button data-plan="premium" aria-pressed="false">Premium</button></div></div>
  <div class="panel"><div id="columns" class="row"><span>Discord account</span><span>Plan</span><span>Mixes</span><span>Storage</span><span>Last contact</span><span>Access</span></div>
  <div id="rows"></div></div>
- <div id="message" role="status"></div><footer>This page checks for new sign-ins every 30 seconds while open. Changing a plan records access status without processing a payment.</footer>
+ <div id="message" role="status"></div><footer>Storage updates when an upload finishes. This page also checks for sign-ins every 30 seconds while open. Changing a plan does not process a payment.</footer>
 </section>
 </main>
 <dialog id="confirm"><form method="dialog"><h2>Change plan?</h2><p id="change"></p><div class="tools"><button value="cancel" autofocus>Cancel</button><button class="primary" value="ok">Change plan</button></div></form></dialog>

@@ -7,15 +7,17 @@ function bytes(n){
   const i=Math.min(4,Math.floor(Math.log(n)/Math.log(1024)));
   return (n/1024**i).toLocaleString(undefined,{maximumFractionDigits:1})+' '+['B','KB','MB','GB','TB'][i];
 }
-async function api(route,method='GET',key=session){
-  const r=await fetch('/admin/'+route,{method,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+key}});
+let watch,revision;
+async function api(route,method='GET',key=session,signal){
+  const r=await fetch('/admin/'+route,{method,signal,redirect:'error',cache:'no-store',headers:{Authorization:'Bearer '+key}});
   if(!r.ok){
-    if(r.status===401&&session){reset();throw Error('Your session expired. Sign in again.')}
+    if(r.status===401&&session&&session===key){reset();throw Error('Your session expired. Sign in again.')}
     throw Error(r.status===401?'Check the admin key.':r.status===429?'Too many attempts. Wait a minute.':'Server unavailable. Please retry.');
   }
   return r.json();
 }
 function reset(){
+  watch?.abort();watch=null;revision=undefined;$('capacity').textContent='';
   clearTimeout(expiry);generation++;session='';accounts=[];filter='all';
   $('search').value='';$('key').value='';$('rows').replaceChildren();
   $('confirm').close();$('change').textContent='';$('message').textContent='';
@@ -46,11 +48,32 @@ function show(){
     $('rows').append(row);
   }
 }
+function watchUploads(){
+  if(watch||!session||!Number.isSafeInteger(revision)||document.hidden||$('confirm').open)return;
+  const current=watch=new AbortController();
+  const key=session;
+  (async()=>{
+    while(session===key&&!current.signal.aborted&&!document.hidden&&!$('confirm').open){
+      const result=await api('storage/'+revision,'GET',key,current.signal);
+      if(current.signal.aborted||session!==key||$('confirm').open||document.hidden)return;
+      if(result.changed)await refresh(true);
+    }
+  })().catch(()=>{/* The regular refresh below restarts a dropped watch. */})
+    .finally(()=>{if(watch===current)watch=null});
+}
 async function refresh(automatic=false){
   const stamp=++generation;
   const data=await api('accounts');
   if(stamp!==generation)return;
-  if(automatic&&($('confirm').open||JSON.stringify(accounts)===JSON.stringify(data.accounts)))return;
+  if(automatic&&$('confirm').open)return;
+  revision=data.revision;
+  if(Number.isFinite(data.free)){
+    const available=Math.max(0,data.free-data.reserve);
+    $('capacity').textContent=bytes(data.free)+' free on server · '+bytes(available)+' available for uploads · '+bytes(data.quota)+' per account';
+    $('capacity').classList.toggle('low',available<data.reserve);
+  }
+  watchUploads();
+  if(automatic&&JSON.stringify(accounts)===JSON.stringify(data.accounts))return;
   accounts=data.accounts;
   $('people').textContent=accounts.length;
   $('premium').textContent=accounts.filter(a=>a.plan==='premium').length;
@@ -64,7 +87,7 @@ function change(account){
   $('change').textContent='Move @'+account.name+' to '+plan+'? This only changes the plan label on your server.';
   dialog.returnValue='';
   dialog.onclose=async()=>{
-    if(dialog.returnValue!=='ok'||!session)return;
+    if(dialog.returnValue!=='ok'||!session){refreshVisible();return}
     try{await api('accounts/'+account.id+'/'+plan,'POST');await refresh()}catch(e){error(e)}
   };
   dialog.showModal();
@@ -85,7 +108,9 @@ function refreshVisible(){
   if(session&&!document.hidden&&!$('board').hidden&&!$('confirm').open)refresh(true).catch(error);
 }
 setInterval(refreshVisible,30000);
-document.addEventListener('visibilitychange',refreshVisible);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden){watch?.abort();watch=null}else refreshVisible();
+});
 $('search').oninput=show;
 for(const button of $('filters').children)button.onclick=()=>{
   filter=button.dataset.plan;

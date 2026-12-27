@@ -86,7 +86,22 @@ public class Main extends Activity {
                 }catch(Exception e){return new WebResourceResponse("text/plain","utf-8",404,"Not found",null,new ByteArrayInputStream(new byte[0]));}
             }
         });
-        web.addJavascriptInterface(new Bridge(),"DriftHost");web.setWebChromeClient(new WebChromeClient());
+        web.addJavascriptInterface(new Bridge(),"DriftHost");web.setWebChromeClient(new WebChromeClient(){
+            @Override public void onPermissionRequest(PermissionRequest request){
+                String[] resources=request.getResources();
+                Uri origin=request.getOrigin();
+                if(!resumed||cameraRequest!=null||!"https".equals(origin.getScheme())||
+                   !"drift.local".equals(origin.getHost())||(origin.getPort()!=-1&&origin.getPort()!=443)||
+                   !(ORIGIN+"index.html").equals(web.getUrl())||resources.length!=1||
+                   !PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resources[0])){request.deny();return;}
+                cameraRequest=request;
+                if(checkSelfPermission(android.Manifest.permission.CAMERA)==android.content.pm.PackageManager.PERMISSION_GRANTED)answerCamera(true);
+                else requestPermissions(new String[]{android.Manifest.permission.CAMERA},CAMERA_PERMISSION);
+            }
+            @Override public void onPermissionRequestCanceled(PermissionRequest request){
+                if(request==cameraRequest)cameraRequest=null;
+            }
+        });
         logo.postDelayed(()->{if(logo.getParent()==root)root.removeView(logo);},12000);
         web.loadUrl(ORIGIN+"index.html");
     }
@@ -103,7 +118,7 @@ public class Main extends Activity {
     }
     @Override protected void onPause(){resumed=false;super.onPause();}
     @Override protected void onDestroy(){
-        cancel=true;account.cancelDiscord();PlaybackService.detach(this);
+        answerCamera(false);cancel=true;account.cancelDiscord();PlaybackService.detach(this);
         updates.stop();worker.shutdownNow();jobs.shutdownNow();web.destroy();super.onDestroy();
     }
     void media(String action,long position){
@@ -135,13 +150,18 @@ public class Main extends Activity {
     void export(File from,Uri to)throws Exception{
         try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
     }
-    void camera(JSONObject m){
-        runOnUiThread(()->{
-            if(pending!=null){reply(m,null,"Another picker is open.");return;}
-            pending=m;
-            try{startActivityForResult(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE),5);}
-            catch(Exception e){pending=null;reply(m,null,"No camera app. Enter your code manually.");}
-        });
+    private static final int CAMERA_PERMISSION=91;
+    private PermissionRequest cameraRequest;
+    private void answerCamera(boolean granted){
+        PermissionRequest request=cameraRequest;cameraRequest=null;
+        if(request==null)return;
+        if(granted&&(ORIGIN+"index.html").equals(web.getUrl())&&!isFinishing())
+            request.grant(new String[]{PermissionRequest.RESOURCE_VIDEO_CAPTURE});
+        else request.deny();
+    }
+    @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
+        super.onRequestPermissionsResult(code,permissions,result);
+        if(code==CAMERA_PERMISSION)answerCamera(result.length==1&&result[0]==android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
     void picker(JSONObject m,int kind){
         runOnUiThread(()->{
@@ -177,12 +197,7 @@ public class Main extends Activity {
         worker.execute(()->{
             try{
                 Uri u=intent.getData();
-                if(k==5){
-                    android.graphics.Bitmap b=(android.graphics.Bitmap)intent.getExtras().get("data");
-                    ByteArrayOutputStream jpg=new ByteArrayOutputStream();
-                    b.compress(android.graphics.Bitmap.CompressFormat.JPEG,98,jpg);
-                    reply(m,"data:image/jpeg;base64,"+Base64.encodeToString(jpg.toByteArray(),Base64.NO_WRAP),null);
-                }else if(k==1){
+                if(k==1){
                     JSONArray list=new JSONArray();ClipData clip=intent.getClipData();
                     for(int i=0;i<(clip==null?1:clip.getItemCount());i++){
                         list.put(enqueue(clip==null?u:clip.getItemAt(i).getUri()));
@@ -249,11 +264,10 @@ public class Main extends Activity {
             if(op.equals("mediaStateClear")){runOnUiThread(()->PlaybackService.detach(Main.this));return;}
             if(op.equals("cancelDiscord")){reply(m,account.cancelDiscord(),null);return;}
             if(op.equals("abort")){cancel=true;try{FFmpegKit.cancel();}catch(Throwable ignored){}}
-            (op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
+            (op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
                 try{
                     Object v=null;
                     switch(op){
-                        case "camera":camera(m);return;
                         case "open":picker(m,1);return;
                         case "picture":picker(m,2);return;
                         case "copy":picker(m,4);return;
@@ -281,7 +295,7 @@ public class Main extends Activity {
                             frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "abort":cleanup();break;
                         case "finish":v=finish(m);break;
-                        case "session":v=account.session();break;
+                        case "session":v=account.restore();break;
                         case "auth":throw new IOException("Email and password sign-in is temporarily unavailable.");
                         case "discord":v=account.discord(m.getString("client"));break;
                         case "logout":account.logout();exposed.entrySet().removeIf(x->x.getValue().getParentFile().getParentFile().equals(account.root));break;

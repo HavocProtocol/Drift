@@ -57,7 +57,7 @@ test('verified sign-ins appear once on the private dashboard without a library r
     assert.equal(res.status,status,method+' '+route);return res.json();
   };
   const admin=(await request(server,'POST','/admin/session',200,adminKey,origin)).session;
-  for(const path of ['/','/admin.js','/admin.css','/admin/accounts','/admin/session'])
+  for(const path of ['/','/admin.js','/admin.css','/admin/accounts','/admin/session','/admin/storage/0'])
     await request(app,'GET',path,404,admin);
   await request(app,'POST','/admin/session',404,adminKey);
   await request(app,'POST','/admin/accounts/'+one+'/premium',404,admin);
@@ -181,8 +181,17 @@ test('authorized accounts, copy-only sync, quota, plans, isolation and restart',
   await put(a,1,Buffer.alloc(12),400);
   await put(a,1,Buffer.alloc(media.length+1),413);
   assert.equal((await items(a)).length,0);
-  assert.ok((await put(a,1,media,201)).added);
+  const before=await (await req('/admin/accounts',key)).json();
+  assert.equal(before.revision,0);assert.ok(before.free>0);
+  await req('/admin/storage/0',a,401);
+  const notice=req('/admin/storage/0',key);
+  const saved=await put(a,1,media,201);
+  assert.ok(saved.added);assert.equal(saved.bytes,media.length);
+  assert.deepEqual(await (await notice).json(),{changed:true});
   assert.equal((await put(a,1,media,200)).added,false);
+  const after=await (await req('/admin/accounts',key)).json();
+  assert.equal(after.revision,1);
+  assert.equal(after.accounts.find(r=>r.id===one).bytes,media.length);
   await put(a,1,media.subarray(0,1500),409);
   await req('/v1/items/'+name(1),b,404);
   await put(b,1,media.subarray(0,4000),201);

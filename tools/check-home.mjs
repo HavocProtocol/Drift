@@ -2,7 +2,7 @@
 import {chromium} from 'playwright-core';
 import {once} from 'node:events';
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {mkdtempSync,rmSync,readFileSync} from 'node:fs';
 import {pathToFileURL} from 'node:url';
@@ -18,19 +18,25 @@ const svr=createService({directory:dir,adminKey:key,origin,applicationId,authori
   application:{id:applicationId},scopes:['identify'],expires:new Date(Date.now()+60000).toISOString(),
   user:{id:'10000000000000000'+index,username:names[Number(index)]}
 })});
-let browser;
+let browser,page;
 try{
   svr.listen(0,'127.0.0.1');await once(svr,'listening');
   const backend='http://127.0.0.1:'+svr.address().port;
   browser=await chromium.launch({headless:true,args:['--mute-audio']});
-  const page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
+  page=await browser.newPage({viewport:{width:1280,height:800},reducedMotion:'reduce'});
   const errors=[];
   page.on('pageerror',()=>errors.push('page error'));
   await page.route('**/*',async r=>{
     const req=r.request();
     if(!req.url().startsWith(origin+'/'))return r.abort();
-    const response=await page.request.fetch(backend+req.url().slice(origin.length),{method:req.method(),headers:req.headers()});
-    await r.fulfill({response});
+    try{
+      const response=await page.request.fetch(backend+req.url().slice(origin.length),{method:req.method(),headers:req.headers()});
+      await r.fulfill({response});
+    }catch{
+      // The browser aborts a pending notification when signing out.
+      if(!req.url().startsWith(origin+'/admin/storage/'))errors.push('Local route failed');
+      await r.abort().catch(()=>{});
+    }
   });
   await page.clock.install();
   await page.goto(origin+'/');
@@ -39,13 +45,29 @@ try{
   await shot('admin-login');
   await page.fill('#key',key);await page.click('#access button');
   await page.getByText('No linked accounts yet').waitFor();
+  let client;
   for(let i=0;i<3;i++){
     const r=await fetch(backend+'/v1/session',{method:'POST',headers:{Authorization:'Bearer '+i}});
     assert.equal(r.status,200);
+    client=(await r.json()).session;
   }
   await page.clock.fastForward(31000);
   await page.waitForSelector('#rows .row');
   assert.equal(await page.locator('#rows .row').count(),3);
+  // No timer advancement or manual refresh between upload and the changed totals.
+  const body=Buffer.concat([Buffer.from('ID3'),Buffer.alloc(4093)]);
+  for(let i=1;i<=2;i++){
+    const file=String(i).repeat(32)+'.mp3';
+    const meta={file,format:'mp3',name:'QA',seconds:1,created:Date.now(),visual:1,size:body.length};
+    const put=await fetch(backend+'/v1/items/'+file,{method:'PUT',body,headers:{
+      Authorization:'Bearer '+client,'X-Drift-Meta':Buffer.from(JSON.stringify(meta)).toString('base64'),
+      'X-Drift-SHA256':createHash('sha256').update(body).digest('hex')}});
+    assert.equal(put.status,201);
+    await page.locator('#size').filter({hasText:(i*4)+' KB'}).waitFor({timeout:5000});
+    assert.equal(await page.innerText('#mixes'),String(i));
+    assert.match(await page.innerText('#capacity'),/free on server/);
+  }
+  console.log('Live storage notifications passed at 4 KB and 8 KB with no refresh click.');
   await page.click('#refresh');
   await page.getByRole('button',{name:'Change plan for violet.demo'}).click();
   await page.locator('dialog .primary').click();
@@ -65,6 +87,7 @@ try{
   assert.equal(errors.length,0);
   console.log('Admin dashboard passed: empty state, automatic sign-in refresh, desktop, phone, search, plan controls, sign out.');
 }finally{
+ if(page)await page.unrouteAll({behavior:'ignoreErrors'});
  if(browser)await browser.close();
  if(svr.listening){svr.close();svr.closeAllConnections();await once(svr,'close')}
  rmSync(dir,{recursive:true,force:true});

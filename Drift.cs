@@ -410,13 +410,13 @@ partial class Studio:Form {
                 case "tray":hideToTray=m.enabled;tray.Visible=hideToTray||isMini;break;
                 case "mini":Mini(true);break;
                 case "restore":Mini(false);break;
-                case "session":v=Logged();break;
+                case "session":RestoreLogin();v=Logged();break;
                 // Keep local account files intact while email access is paused.
                 case "auth":throw new InvalidOperationException("Email and password sign-in is temporarily unavailable.");
                 case "discord":v=await Discord(m.client);break;
                 case "cancelDiscord":v=discordCancel!=null && discordCancel.TrySetResult(true);break;
                 case "homeLink":case "homeSync":v=await HomeAction(m.op=="homeSync");break;
-                case "logout":if(homeWorking)throw new IOException("Wait for Drift Home to finish.");StopHub();identity=null;username=homeBearer=null;break;
+                case "logout":if(homeWorking)throw new IOException("Wait for Drift Home to finish.");ForgetLogin();break;
                 case "list":v=ReadList(Vault());break;
                 case "view":v=ViewFile(m.file);break;
                 case "copy":v=CopyFile(m.file,m.name);break;
@@ -442,6 +442,15 @@ partial class Studio:Form {
     }
     async Task SelfTest(){
         if(File.Exists("benchmark.flag")){await Benchmark();return;}
+        var testState=new Remembered{owner=AccountId("qa-session"),name="QA",client="10000000000000000",origin=HomeOrigin,
+            access=Url64(RandomBytes(32)),until=NowMs()+3600000};
+        Persist(testState);
+        if(Encoding.UTF8.GetString(File.ReadAllBytes(SessionFile)).Contains(testState.access))throw new Exception("Unprotected session");
+        RestoreLogin();
+        if(identity!=testState.owner||loginState.access!=testState.access)throw new Exception("Session restore failed");
+        ForgetLogin();RestoreLogin();
+        if(Logged()!=null||File.Exists(SessionFile))throw new Exception("Logout failed");
+        File.AppendAllText("native.log","Isolated DPAPI session restore and logout passed\n");
         if(System.Net.ServicePointManager.SecurityProtocol!=System.Net.SecurityProtocolType.SystemDefault)
             throw new Exception("Drift must use Windows TLS defaults for Discord HTTPS.");
         var web=view.CoreWebView2;
@@ -492,6 +501,21 @@ partial class Studio:Form {
         await web.ExecuteScriptAsync("window.testDone=false;request('session').then(async user=>{account=user;signed();format='mp3';exportDialog(true);await $('render').onclick();window.testDone=true})");
         await WaitForCheck("window.testDone && !!document.querySelector('[data-view]')","library save",120000);
         if(ReadList(folder).Length!=1)throw new Exception("Saving in the Library failed");
+        string localServer=Environment.GetEnvironmentVariable("DRIFT_QA_HOME");
+        if(localServer!=null){
+            if(!System.Text.RegularExpressions.Regex.IsMatch(localServer,@"\Ahttp://127\.0\.0\.1:[0-9]{4,5}\z"))throw new Exception("Expected a loopback QA service.");
+            var second=Path.Combine(folder,Guid.NewGuid().ToString("N")+".mp3");
+            var rec=ReadList(folder).Single();
+            File.Copy(Path.Combine(folder,rec.file),second);rec.file=Path.GetFileName(second);rec.created++;
+            await Task.Run(()=>RunHome(localServer,"fixture",folder,()=>true));
+            WriteMeta(second,rec);
+            await Task.Run(()=>RunHome(localServer,"fixture",folder,()=>true));
+            string other=Path.Combine(BaseFolder,"other-device");Directory.CreateDirectory(other);
+            await Task.Run(()=>RunHome(localServer,"fixture",other,()=>true));
+            if(ReadList(other).Length!=2||ReadList(other).Any(x=>HomeHash(Path.Combine(other,x.file))!=HomeHash(Path.Combine(folder,x.file))))throw new Exception("Account library transfer failed");
+            homeSession=null;
+            File.AppendAllText("native.log","Two consecutive saves and second-device downloads match\n");
+        }
         await web.ExecuteScriptAsync("document.querySelector('[data-view]').click()");
         await WaitForCheck("!!$('record') && $('record').currentTime>0.15 && !$('record').paused","saved mix playback");
         await web.ExecuteScriptAsync("navigate('studio');dialog.close();");

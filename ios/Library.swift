@@ -12,6 +12,29 @@ extension URL {
     }
 }
 
+// Account serializes Home transfers. Cache verified immutable files for this login only.
+final class HomeConnection {
+    var token: String?
+    var expires: TimeInterval = 0
+    private var revoke: URLRequest?
+    private var verified = [URL:(Date,Int,String)]()
+    func begin(_ key: String, until: TimeInterval, revoke: URLRequest) {
+        token = key; expires = until; self.revoke = revoke
+    }
+    func reset() {
+        if let revoke { PrivateHTTP.session.dataTask(with:revoke).resume() }
+        token = nil; revoke = nil; expires = 0; verified.removeAll()
+    }
+    func hash(_ file: URL) throws -> String {
+        let attrs = try file.resourceValues(forKeys:[.fileSizeKey,.contentModificationDateKey])
+        guard let date = attrs.contentModificationDate,let size = attrs.fileSize else { return try file.sha256() }
+        if let cached = verified[file], cached.0 == date, cached.1 == size { return cached.2 }
+        let result = try file.sha256()
+        verified[file] = (date,size,result)
+        return result
+    }
+}
+
 struct Library {
     let owner: String
     let folder: URL
@@ -57,7 +80,7 @@ struct Library {
             "visual":details.number("visual"),"seconds":details.real("seconds"),"created":Int(Date().timeIntervalSince1970*1000)]
         try accept(source,meta:metadata)
     }
-    func home(_ origin: String,bearer: String,transfer: Bool) async throws -> String {
+    func home(_ origin: String,bearer: String,transfer: Bool,connection: HomeConnection) async throws -> String {
         func request(_ path: String,_ method: String,_ credential: String) -> URLRequest {
             var req = URLRequest(url:URL(string:origin+"/v1/"+path)!)
             if path == "session" { req.timeoutInterval = 15 }
@@ -66,25 +89,41 @@ struct Library {
             req.setValue("identity",forHTTPHeaderField:"Accept-Encoding")
             return req
         }
-        let token = try await PrivateHTTP.json(request("session","POST",bearer)).text("session")
-        guard token.matches("[a-zA-Z0-9_-]{43}") else { throw DriftError("Invalid Drift Home session.") }
-        defer {
-            let revoke = request("session","DELETE",token)
-            PrivateHTTP.session.dataTask(with:revoke).resume()
+        if connection.token == nil || connection.expires <= Date().timeIntervalSince1970 + 60 {
+            connection.reset()
+            let response = try await PrivateHTTP.json(request("session","POST",bearer))
+            let value = response.text("session")
+            guard value.matches("[a-zA-Z0-9_-]{43}") else { throw DriftError("Invalid Drift Home session.") }
+            connection.begin(value,until:response.real("expires") / 1000,revoke:request("session","DELETE",value))
         }
+        guard let token = connection.token else { throw DriftError("No session.") }
         if !transfer { return "Account linked to Drift Home." }
         let index = try await PrivateHTTP.json(request("items","GET",token))
         guard let remote = index["items"] as? [Message] else { throw DriftError("Invalid Drift Home index.") }
         var existing = Set<String>()
         var sent = 0, received = 0
         let local = try list()
+        var tooLarge = false
+        for item in remote {
+            let dest = try validate(item)
+            guard item.text("sha256").matches("[a-f0-9]{64}"),existing.insert(dest.lastPathComponent).inserted else { throw DriftError("Invalid library index.") }
+        }
+        for item in local where !existing.contains(item.text("file")) {
+            let source = try validate(item)
+            guard item.number("size") <= index.number("maximum") else { tooLarge = true; continue }
+            var req = request("items/"+source.lastPathComponent,"PUT",token)
+            req.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
+            req.setValue(try connection.hash(source),forHTTPHeaderField:"X-Drift-SHA256")
+            req.setValue(try JSONSerialization.data(withJSONObject:item).base64EncodedString(),forHTTPHeaderField:"X-Drift-Meta")
+            let (_,response) = try await PrivateHTTP.session.upload(for:req,fromFile:source)
+            if try PrivateHTTP.check(response) == 201 { sent += 1 }
+        }
         for var item in remote {
             let dest = try validate(item), name = dest.lastPathComponent
             let digest = item.text("sha256")
-            guard digest.matches("[a-f0-9]{64}"),existing.insert(name).inserted else { throw DriftError("Invalid library index.") }
             item.removeValue(forKey:"sha256")
             if files.fileExists(atPath:dest.path) {
-                guard try dest.sha256() == digest else { throw DriftError("Conflicting files. Both copies were kept.") }
+                guard try connection.hash(dest) == digest else { throw DriftError("Conflicting files. Both copies were kept.") }
                 continue
             }
             let (download,response) = try await PrivateHTTP.session.download(for:request("items/"+name,"GET",token))
@@ -94,16 +133,7 @@ struct Library {
             try accept(download,meta:item)
             received += 1
         }
-        for item in local where !existing.contains(item.text("file")) {
-            let source = try validate(item)
-            guard item.number("size") <= index.number("maximum") else { throw DriftError("Mix exceeds the server limit.") }
-            var req = request("items/"+source.lastPathComponent,"PUT",token)
-            req.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
-            req.setValue(try source.sha256(),forHTTPHeaderField:"X-Drift-SHA256")
-            req.setValue(try JSONSerialization.data(withJSONObject:item).base64EncodedString(),forHTTPHeaderField:"X-Drift-Meta")
-            let (_,response) = try await PrivateHTTP.session.upload(for:req,fromFile:source)
-            if try PrivateHTTP.check(response) == 201 { sent += 1 }
-        }
+        if tooLarge { throw DriftError("Mix exceeds the server limit.") }
         return "Synced · \(received) received · \(sent) sent"
     }
 }

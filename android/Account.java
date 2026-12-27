@@ -26,6 +26,54 @@ class Account {
     static byte[] digest(byte[] b)throws Exception{return MessageDigest.getInstance("SHA-256").digest(b);}
     static String id(String s)throws Exception{return hex(digest(s.getBytes(UTF_8)));}
     static String url64(byte[] b){return Base64.encodeToString(b,Base64.URL_SAFE|Base64.NO_WRAP|Base64.NO_PADDING);}
+    private JSONObject saved;
+    private static final String SIGNIN="discord-session-v1";
+    private SecretKey deviceKey()throws Exception{
+        KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);
+        if(ks.containsAlias(SIGNIN))return (SecretKey)ks.getKey(SIGNIN,null);
+        KeyGenerator gen=KeyGenerator.getInstance("AES","AndroidKeyStore");
+        gen.init(new android.security.keystore.KeyGenParameterSpec.Builder(SIGNIN,
+            android.security.keystore.KeyProperties.PURPOSE_ENCRYPT|android.security.keystore.KeyProperties.PURPOSE_DECRYPT)
+            .setBlockModes("GCM").setEncryptionPaddings("NoPadding").build());
+        return gen.generateKey();
+    }
+    private void persist(JSONObject state)throws Exception{
+        Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+        cipher.init(Cipher.ENCRYPT_MODE,deviceKey());
+        String record=url64(cipher.getIV())+"."+url64(cipher.doFinal(state.toString().getBytes(UTF_8)));
+        if(!prefs.edit().putString(SIGNIN,record).commit())throw new IOException("Could not remember this sign-in.");
+    }
+    private void activate(JSONObject state)throws Exception{
+        user=state.getString("user");owner=state.getString("owner");saved=state;
+        home.credential=home.origin==null?null:state.getString("access");
+    }
+    JSONObject restore()throws Exception{
+        String value=prefs.getString(SIGNIN,null);
+        if(owner!=null||value==null)return session();
+        try{
+            String[] parts=value.split("\\.");
+            Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE,deviceKey(),new javax.crypto.spec.GCMParameterSpec(128,Base64.decode(parts[0],Base64.URL_SAFE)));
+            JSONObject data=new JSONObject(new String(cipher.doFinal(Base64.decode(parts[1],Base64.URL_SAFE)),UTF_8));
+            if(data.getString("owner").matches("[a-f0-9]{64}")&&data.getString("origin").equals(String.valueOf(home.origin))&&
+               (data.getLong("until")>System.currentTimeMillis()||!data.optString("refresh").isEmpty()))activate(data);
+        }catch(Exception unavailable){return null;}
+        return session();
+    }
+    private void tokens(JSONObject state,JSONObject result)throws Exception{
+        state.put("access",result.getString("access_token")).put("until",System.currentTimeMillis()+1000L*result.getLong("expires_in"));
+        if(result.has("refresh_token"))state.put("refresh",result.getString("refresh_token"));
+        persist(state);activate(state);
+    }
+    // Only the jobs executor refreshes credentials or changes accounts.
+    void renew(boolean force)throws Exception{
+        if(saved==null||(!force&&saved.getLong("until")>System.currentTimeMillis()+60000))return;
+        String refresh=saved.optString("refresh");
+        if(refresh.isEmpty())throw new IOException("Your session expired. Sign in again.");
+        JSONObject result=api("oauth2/token","client_id="+Uri.encode(saved.getString("client"))+
+            "&grant_type=refresh_token&refresh_token="+Uri.encode(refresh),null);
+        tokens(saved,result);home.invalidate();
+    }
     JSONObject session()throws Exception{return owner==null?null:new JSONObject().put("name",user).put("home",home.credential==null?null:home.origin);}
     JSONObject login(JSONObject m)throws Exception{
         String mail=m.getString("email").trim().toLowerCase(Locale.ROOT),pw=m.getString("password");
@@ -40,7 +88,9 @@ class Account {
         else if(!MessageDigest.isEqual(derived,Base64.decode(record.split(":")[1],Base64.URL_SAFE)))throw new IOException("Incorrect email or password.");
         user=mail;owner=key;return session();
     }
-    void logout()throws Exception{home.credential=null;owner=null;user=null;Socket s=active;if(s!=null)s.close();}
+    void logout()throws Exception{
+        if(!prefs.edit().remove(SIGNIN).commit())throw new IOException("Could not clear saved sign-in.");
+        saved=null;home.signOut();home.credential=null;owner=null;user=null;Socket s=active;if(s!=null)s.close();}
     void forget()throws Exception{prefs.edit().remove("link."+owner).apply();Socket s=active;if(s!=null)s.close();}
     File folder()throws IOException{
         String account=owner;if(account==null)throw new IOException("Sign in first.");
@@ -96,13 +146,19 @@ class Account {
                 c.setRequestProperty("Content-Type","application/x-www-form-urlencoded");
                 try(OutputStream os=c.getOutputStream()){os.write(form.getBytes(UTF_8));}
             }
-            if(c.getResponseCode()!=200)throw new IOException();
+            int status=c.getResponseCode();
+            if((status==400||status==401)&&form!=null&&form.contains("grant_type=refresh_token")){
+                prefs.edit().remove(SIGNIN).commit();
+                throw new java.net.ProtocolException("Your session expired. Sign in again.");
+            }
+            if(status!=200)throw new IOException();
             try(BufferedReader r=new BufferedReader(new InputStreamReader(c.getInputStream(),UTF_8))){
                 StringBuilder b=new StringBuilder();String line;
                 while((line=r.readLine())!=null)b.append(line);
                 return new JSONObject(b.toString());
             }
-        }catch(Exception error){
+        }catch(java.net.ProtocolException expired){throw expired;}
+        catch(Exception error){
             checkLogin();throw new IOException("Discord could not finish sign-in. Check your connection and try again.");
         }finally{exchange=null;c.disconnect();}
     }
@@ -143,11 +199,13 @@ class Account {
             listener.close();
             checkLogin();
             String body="client_id="+client+"&code="+Uri.encode(code)+"&grant_type=authorization_code&redirect_uri="+cb+"&code_verifier="+verifier;
-            String token=api("oauth2/token",body,null).getString("access_token");
+            JSONObject result=api("oauth2/token",body,null);
+            String token=result.getString("access_token");
             JSONObject profile=api("v10/users/@me",null,token);
             String username="@"+profile.getString("username"),identity=id("discord:"+profile.getString("id"));
             checkLogin();
-            user=username;owner=identity;home.credential=home.origin==null?null:token;
+            home.invalidate();
+            tokens(new JSONObject().put("client",client).put("origin",String.valueOf(home.origin)).put("user",username).put("owner",identity),result);
             return session();
         }catch(BindException busy){throw new IOException("Another sign-in is active. Close it and try again.");}
         catch(JSONException invalid){throw new IOException("Discord returned an incomplete profile. Please try again.");}

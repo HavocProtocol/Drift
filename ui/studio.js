@@ -65,17 +65,38 @@ let afterLogin=null, discordPending=false;
 let signInServer='';
 if(native)fetch('home-origin.txt',{cache:'no-store'}).then(r=>r.ok?r.text():'')
   .then(value=>{signInServer=value.trim()}).catch(()=>{});
-function signInNotice(){
-  if(signInServer==='disabled'||!discordApplicationId())return '';
-  const host=signInServer.startsWith('https://')?' <small>'+h(signInServer)+'</small>':'';
-  return '<p class="signInNotice">Drift Home uses your Discord access token to verify sign-in. The administrator can see your Discord ID, username and connection dates. Mixes stay local until you sync.'+host+'</p>';
+function signInNotice(id){
+  const sync=signInServer!=='disabled';
+  return '<div class="consent"><div class="consentLine"><input type="checkbox" id="'+id+'">'+
+    '<label for="'+id+'">I agree to the</label> <button type="button" class="termsLink">Terms of Service</button></div>'+
+    (sync?'<small>Drift Home verifies your Discord ID and username and automatically uploads your saved mixes, including existing ones.</small>':'')+'</div>';
+}
+function showTerms(back){
+  popup('Terms of Service','<article class="termsCopy">'+
+    '<p>Drift · Terms and privacy · 27 December 2026</p>'+
+    '<h3>Using Drift</h3><p>Use the studio and export to your device as a guest. Signing in enables your account library. Only use Discord if you meet its age and eligibility requirements. Get a parent or guardian’s permission where required.</p>'+
+    '<h3>Your recordings</h3><p>You keep your rights. Only save, remix or distribute material you have permission to use. This includes music, artwork and recordings. You allow the service to store and transfer your saved mixes to operate your library. This does not grant rights to other people’s work.</p>'+
+    '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, plan and connection dates. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports and ordinary exports stay local.</p>'+
+    (signInServer.startsWith('https://')?'<p>Service address<br>'+h(signInServer)+'</p>':'')+
+    '<h3>Automatic copies</h3><p>Keep Drift open and connected for transfers. It checks on sign-in, opening your library and saving a mix. Copies can use mobile data and device storage. Files may wait when offline or over a limit. A local deletion does not remove server copies. Missing mixes can download again. Keep your own backups.</p>'+
+    '<h3>Private devices</h3><p>Drift remembers your session using device-protected storage. Sign out on shared devices. Signing out clears the saved login and leaves local files on the device. Revoke Discord access in Discord’s Authorized Apps. Optional PC pairing transfers library files directly over a trusted network. Only scan your own PC code. Camera frames are read on the device and discarded.</p>'+
+    '<h3>Storage and requests</h3><p>Account records and mixes stay on the server until removed by the operator. Signing out or revoking Discord does not erase existing copies. For access, correction, removal or copyright concerns, contact the Drift maintainer through the HavocProtocol/Drift project on GitHub to arrange a private request. Never post account details, keys or media publicly.</p>'+
+    '<h3>Responsible use</h3><p>Do not upload unlawful or harmful material, interfere with the service or access another person’s account. Access may be limited for abuse, maintenance or storage constraints. Availability and recovery are not guaranteed. These terms do not limit rights provided by law or the software licenses listed in About Drift.</p></article>'+
+    '<button class="secondary full" id="termsBack">Back</button>');
+  $('termsBack').onclick=back;
+}
+function bindConsent(id,button,back){
+  const box=$(id),update=()=>button.disabled=!box.checked||!discordApplicationId()||discordPending;
+  const link=box.closest('.consent').querySelector('.termsLink');
+  link.onclick=()=>{if(!discordPending)showTerms(back)};
+  box.onchange=update;update();
 }
 const discordMark='<svg width="19" height="16" viewBox="0 0 24 20" fill="#b3baff"><path d="M5 2l4-1 1 2h4l1-2 4 1c3 4 4 9 4 14l-6 3-2-3 2-1a17 17 0 0 1-10 0l2 1-2 3-6-3C1 11 2 6 5 2Z"/><circle cx="8.5" cy="10" r="2" fill="#222131"/><circle cx="15.5" cy="10" r="2" fill="#222131"/></svg>';
 function login(startDiscord=false){
   if(account)return profile();
   const client=discordApplicationId();
   popup('Sign in',
-    '<p>Sign in to save mixes on this device.</p>'+signInNotice()+
+    signInNotice('agreeLogin')+
     '<button id="discord" class="primary full">'+discordMark+(client?'Continue with Discord':'Discord temporarily unavailable')+'</button>'+
     '<p id="authError" role="status"></p>'+
     (native?'<button id="cancelDiscord" class="subbtn full" hidden>Cancel sign-in</button>':'')+
@@ -94,11 +115,15 @@ function login(startDiscord=false){
     };
   }
   const waiting=ios?'Approve access in the sign-in window.':mobile?'Approve in your browser, then tap Return to Drift. If needed, switch back using Recent apps.':'Finish signing in with Discord in your browser.';
-  button.disabled=!client||discordPending;
-  if(discordPending)$('authError').textContent=waiting;
+  bindConsent('agreeLogin',button,()=>login());
+  if(discordPending){
+    // The user accepted before starting this same, still pending request.
+    $('agreeLogin').checked=$('agreeLogin').disabled=true;
+    $('authError').textContent=waiting;
+  }
   const continueWithDiscord=async()=>{
-    if(!client||discordPending)return;
-    discordPending=button.disabled=true;
+    if(!client||discordPending||!$('agreeLogin').checked)return;
+    discordPending=button.disabled=$('agreeLogin').disabled=true;
     if(cancel){cancel.disabled=false;cancel.hidden=false}
     $('authError').textContent=waiting;
     try{
@@ -106,7 +131,7 @@ function login(startDiscord=false){
     }catch(e){
       if(dialog.open && $('discord')){
         $('authError').textContent=e.message;
-        $('discord').disabled=false;
+        $('discord').disabled=$('agreeLogin').disabled=false;
         if($('cancelDiscord'))$('cancelDiscord').hidden=true;
       }
       return;
@@ -123,124 +148,185 @@ function login(startDiscord=false){
     else toast("Signed in as "+account.name);
   };
   button.onclick=continueWithDiscord;
-  if(startDiscord)continueWithDiscord();
+  if(startDiscord){$('agreeLogin').checked=true;continueWithDiscord()}
 }
 function signed(){$("user").classList.toggle("on",!!account);$('user').title=account?account.name:"Sign in"}
 function profile(){
-  popup('Your account','<div class="row">'+icon('circle-user-round',23)+'<strong>'+h(account.name)+'</strong></div><p>Your saved mixes stay on this device when you sign out.</p>'+chip("pair","monitor-smartphone","Library sync","primary full")+(account.home?chip("home","library-big","Drift Home","secondary full"):"")+chip("signOut","log-out","Sign out","secondary full"));
+  popup('Your account','<div class="row">'+icon('circle-user-round',23)+'<strong>'+h(account.name)+'</strong></div>'+
+    '<p id="homeStatus" role="status"></p><p class="hint">Signing out leaves saved mixes on this device.</p>'+
+    chip("pair","monitor-smartphone",mobile?"Pair with Windows":"Pair a phone","secondary full")+
+    chip("signOut","log-out","Sign out","secondary full"));
+  showConnection();
   $('pair').onclick=pair;
-  if($('home'))$('home').onclick=homeDialog;
-  $('signOut').onclick=async()=>{await request('logout');clearTimeout(homeRetry);account=hub=null;library=[];signed();dialog.close();if(viewName==='shelf')showShelf();toast("Signed out")};
-}
-// Registration only opens and closes a verified session. Never start a media
-// transfer here. A late response must not affect a different signed-in user.
-let homeRetry;
-function startAccountServices(){
-  if(account.home)connectHome(account);
-  backgroundSync();
-}
-async function connectHome(user,attempt=0){
-  if(!user?.home||user!==account||user.connection==='pending'||user.connection==='connected')return;
-  clearTimeout(homeRetry);
-  user.connection='pending';
-  showConnection();
-  try{
-    await request('homeLink');
-    if(account!==user)return;
-    user.connection='connected';
-  }catch{
-    if(account!==user)return;
-    user.connection='offline';
-    const delay=[15000,60000,300000][attempt];
-    if(delay)homeRetry=setTimeout(()=>connectHome(user,attempt+1),delay);
-  }
-  showConnection();
-}
-window.addEventListener('online',()=>{if(account?.connection==='offline')connectHome(account)});
-function showConnection(){
-  if(!dialog.open||!$('homeStatus')||!account)return;
-  const state=account.connection;
-  $('homeLink').hidden=state!=='offline';
-  $('homeSync').disabled=state!=='connected';
-  $('homeStatus').textContent=state==='connected'?'Account connected.':
-    state==='offline'?'You’re signed in on this device. Drift Home couldn’t confirm your account.':'Connecting to Drift Home…';
-}
-function homeDialog(){
-  if(!account?.home)return;
-  if(syncing)return toast("Wait for the other sync to finish.");
-  popup('Drift Home','<p><strong>'+h(account.home)+'</strong></p>'+
-    '<p role="status" id="homeStatus"></p>'+
-    chip("homeLink","refresh-cw","Retry connection","secondary full")+
-    '<p>Signing in registers your Discord ID, username and connection dates. The administrator can see your plan, mix count and storage use.</p>'+
-    '<p>Sync library copies missing finished mixes both ways. The server operator can access uploaded files. Deleting a local copy does not remove the server copy.</p>'+
-    chip("homeSync","refresh-cw","Sync library","primary full")+
-    '<button id="homeBack" class="subbtn full">Back</button>');
-  showConnection();
-  $('homeBack').onclick=profile;
-  $('homeLink').onclick=()=>connectHome(account);
-  $('homeSync').onclick=async()=>{
-    if(syncing||locked||account.connection!=='connected')return;
-    const status=$('homeStatus');
-    const controls=inner.querySelectorAll('button');
-    syncing=locked=true;controls.forEach(b=>b.disabled=true);
-    status.textContent='Syncing your library… Keep Drift open.';
+  $('signOut').onclick=async()=>{
+    const user=account;user.leaving=true;clearTimeout(homeRetry);
     try{
-      status.textContent=await request("homeSync");
-      if(viewName==='shelf')await showShelf(true);
-    }catch(e){status.textContent=e.message}
-    finally{syncing=locked=false;controls.forEach(b=>b.disabled=false)}
+      await request('logout');
+      account=hub=null;library=[];signed();dialog.close();
+      if(viewName==='shelf')showShelf();toast("Signed out");
+    }catch(e){user.leaving=false;$('homeStatus').textContent=e.message;queueHome(3000)}
   };
 }
+// The per-account library is the durable queue. Each pass reconciles immutable file IDs.
+// Collapse saves during a transfer into one immediate follow-up pass.
+let homeRetry;
+function startAccountServices(){
+  if(account.home)queueHome();
+  else backgroundSync();
+}
+function showConnection(){
+  if(!account)return;
+  const label=account.status||(account.home?'Connecting to Drift Home…':'Saved on this device');
+  if($('homeStatus'))$('homeStatus').textContent=label;
+  if($('syncStatus'))$('syncStatus').textContent=label;
+}
+function queueHome(delay=0){
+  const user=account;
+  if(!user?.home||user.leaving||user.expired)return;
+  clearTimeout(homeRetry);
+  if(user.busy||syncing){if(!delay)user.queued=true;return}
+  if(delay){homeRetry=setTimeout(()=>{if(user===account&&!document.hidden)queueHome()},delay);return}
+  syncHome(user);
+}
+async function syncHome(user){
+  user.busy=true;user.queued=false;
+  if(!user.ready||user.dirty){user.status='Syncing your library…';showConnection()}
+  let delay=viewName==='shelf'?12000:45000;
+  try{
+    const message=await request('homeSync');
+    if(user!==account)return;
+    user.ready=true;user.failures=0;user.dirty=false;
+    user.status='Library up to date';
+    if(viewName==='shelf'&&!/\b0 received\b/.test(String(message)))await showShelf(true);
+  }catch(e){
+    if(user!==account)return;
+    const problem=String(e.message||'');
+    user.expired=/session expired|sign in again/i.test(problem);
+    user.status=user.expired?'Session expired. Sign out and sign in again.':
+      /limit|storage|conflict|different mixes/i.test(problem)?problem:
+      'Saved on this device · Retrying connection…';
+    user.failures=(user.failures||0)+1;
+    delay=[3000,8000,20000,45000][Math.min(user.failures-1,3)];
+  }finally{
+    user.busy=false;
+    if(user===account&&!user.leaving){
+      showConnection();
+      if(user.queued)queueHome();
+      else {
+        queueHome(delay);
+        if(user.localPending||(!user.ready&&user.failures===1))backgroundSync();
+      }
+    }
+  }
+}
+function librarySaved(){
+  if(!account)return;
+  account.dirty=true;account.localPending=true;
+  if(account.home)queueHome();else backgroundSync();
+}
+function checkLibrary(){
+  if(document.hidden||!account)return;
+  if(account.home)queueHome();else backgroundSync();
+}
+window.addEventListener('online',checkLibrary);
+document.addEventListener('visibilitychange',checkLibrary);
 $('user').onclick=()=>{afterLogin=null;login()};
+let stopScan;
+async function scanPairing(){
+  const scan=$('scan'),video=$('scanFeed'),message=$('authError'),form=$('linkForm');
+  if(stopScan){stopScan();return}
+  let stream,frame,closed=false;
+  const close=()=>{
+    closed=true;clearTimeout(frame);stream?.getTracks().forEach(t=>t.stop());
+    video.srcObject=null;video.hidden=true;form.hidden=false;
+    scan.innerHTML=icon('scan-line',17)+'Scan pairing QR';
+    dialog.removeEventListener('close',close);
+    document.removeEventListener('visibilitychange',hide);
+    if(stopScan===close)stopScan=null;
+  };
+  const hide=()=>{if(document.hidden)close()};
+  stopScan=close;dialog.addEventListener('close',close);
+  document.addEventListener('visibilitychange',hide);
+  message.textContent='Point the camera at the code on your PC.';
+  scan.textContent='Cancel scan';form.hidden=true;
+  try{
+    stream=await navigator.mediaDevices.getUserMedia({audio:false,video:{facingMode:{ideal:'environment'},width:{ideal:960},height:{ideal:720}}});
+    if(closed||!dialog.open||!video.isConnected){close();return}
+    video.srcObject=stream;video.hidden=false;await video.play();
+    const canvas=document.createElement('canvas'),ctx=canvas.getContext('2d',{willReadFrequently:true});
+    function read(){
+      if(closed||!dialog.open||!video.isConnected){close();return}
+      try{
+        if(video.readyState>=2&&video.videoWidth){
+          const side=Math.min(video.videoWidth,video.videoHeight);
+          const size=Math.min(540,side);
+          if(canvas.width!==size)canvas.width=canvas.height=size;
+          ctx.drawImage(video,(video.videoWidth-side)/2,(video.videoHeight-side)/2,side,side,0,0,size,size);
+          const text=jsQR(ctx.getImageData(0,0,size,size).data,size,size,{inversionAttempts:'dontInvert'})?.data||'';
+          const hit=text.match(/^DRIFT2 ((?:[0-9]{1,3}\.){3}[0-9]{1,3}) ([a-f0-9]{40})$/);
+          if(hit){
+            close();$('host').value=hit[1];$('pin').value=hit[2];
+            form.requestSubmit();return;
+          }
+          if(text)message.textContent='Use the pairing QR shown in Drift on Windows.';
+        }
+        frame=setTimeout(read,180);
+      }catch{close();message.textContent='Could not scan. Enter the details below.'}
+    }
+    read();
+  }catch{
+    if(!closed)message.textContent='Allow camera access or enter the details below.';
+    close();
+  }
+}
 async function pair(){
   if(!account)return login();
   if(!mobile){
-    popup('Library sync','<p>Pair only on a trusted private network. While enabled, the PC accepts encrypted transfers from your paired phone. Keep Drift open and signed in on both devices.</p><div id="hubInfo"></div>'+chip("startSync",'monitor-smartphone',hub?'New pairing code':'Enable local sync','primary full')+(hub?chip('stopSync','x','Turn off sync','secondary full'):''));
-    function info(){if(!hub)return;if(!hub.pin){$('hubInfo').innerHTML='<h3>Phone paired</h3><p>Sync is active at '+h(hub.host)+'. Pairing another phone will replace the current one.</p>';return}const qr=qrcode(0,'M');qr.addData('DRIFT2 '+hub.host+' '+hub.pin.replaceAll('-',''));qr.make();$('hubInfo').innerHTML='<div class="qrBox">'+qr.createImgTag(6,24)+'</div><h3>PC address</h3><code class="addr">'+h(hub.host)+'</code><h3>Private pairing code</h3><code class="addr">'+h(hub.pin)+'</code><p>On Android, open Library → Sync and scan the QR or enter both values. Use the same account identity. Only share the code with your own phone.</p>'}
+    popup('Pair a phone','<p>Pair only on a trusted private network. While enabled, the PC accepts encrypted transfers from your paired phone. Keep Drift open and signed in on both devices.</p><div id="hubInfo"></div>'+chip("startSync",'monitor-smartphone',hub?'New pairing code':'Show pairing QR','primary full')+(hub?chip('stopSync','x','Stop pairing','secondary full'):''));
+    function info(){if(!hub)return;if(!hub.pin){$('hubInfo').innerHTML='<h3>Phone paired</h3><p>Sync is active at '+h(hub.host)+'. Pairing another phone will replace the current one.</p>';return}const qr=qrcode(0,'M');qr.addData('DRIFT2 '+hub.host+' '+hub.pin.replaceAll('-',''));qr.make();$('hubInfo').innerHTML='<div class="qrBox">'+qr.createImgTag(6,24)+'</div><h3>PC address</h3><code class="addr">'+h(hub.host)+'</code><h3>Private pairing code</h3><code class="addr">'+h(hub.pin)+'</code><p>On your phone, open Account → Pair with Windows and scan the code. Use the same account identity. Only share the code with your own phone.</p>'}
     info();$("startSync").onclick=async()=>{$("startSync").disabled=true;hub=await request("hub",{enabled:true});pair()};
     if($('stopSync'))$('stopSync').onclick=async()=>{await request("hub",{enabled:false});hub=null;dialog.close();toast('Sync disabled')};
     return;
   }
-  popup('Sync with Windows','<p>Open Library → Sync on your signed-in PC, enable sync and enter the private pairing details shown there.</p>'+chip('scan','scan-line','Scan pairing QR','secondary full')+'<form id="linkForm"><label>PC address<input type="text" id="host" autocomplete="off" required placeholder="192.168.1.20" value="'+h(get('host',''))+'"></label><label>Pairing code<input type="text" id="pin" autocomplete="off" placeholder="'+(get('paired',false)?'Leave blank to reconnect':'Enter the code shown on PC')+'"></label><p id="authError"></p><button class="primary full" id="doSync">Sync now</button></form><p style="margin-top:14px">While open, Drift checks for new mixes every minute. Existing files are kept on both devices.</p>'+ (get('paired',false)?'<button id="forget" class="subbtn full">Forget this PC</button>':''));
-  $('scan').onclick=async()=>{
-    try{
-      const url=await request('camera');if(!url)return;
-      const im=new Image();im.src=url;await im.decode();
-      const c=document.createElement('canvas');c.width=im.width*2;c.height=im.height*2;
-      const g=c.getContext('2d');g.drawImage(im,0,0,c.width,c.height);
-      const data=jsQR(g.getImageData(0,0,c.width,c.height).data,c.width,c.height)?.data||'';
-      const hit=data.match(/^DRIFT2 ([0-9.]+) ([a-f0-9]{40})$/);
-      if(!hit)throw Error('Center the code in the photo and try again, or enter the details below.');
-      $('host').value=hit[1];$('pin').value=hit[2];$('authError').textContent='Check the PC address, then tap Sync now.';
-    }catch(e){$('authError').textContent=e.message}
-  };
+  popup('Pair with Windows','<p>On your PC, open Account → Pair a phone. Scan only your own code on a trusted network.</p>'+chip('scan','scan-line','Scan pairing QR','secondary full')+'<video id="scanFeed" autoplay muted playsinline hidden></video><p id="authError" role="status"></p><form id="linkForm"><label>PC address<input type="text" id="host" autocomplete="off" required placeholder="192.168.1.20" value="'+h(get('host',''))+'"></label><label>Pairing code<input type="text" id="pin" autocomplete="off" placeholder="'+(get('paired',false)?'Leave blank to reconnect':'Enter the code shown on PC')+'"></label><button class="primary full" id="doSync">Connect to PC</button></form><p style="margin-top:14px">Pairing is optional. It copies missing mixes directly between your devices.</p>'+ (get('paired',false)?'<button id="forget" class="subbtn full">Forget this PC</button>':''));
+  $('scan').onclick=scanPairing;
   if($('forget'))$('forget').onclick=async()=>{await request('forget');put('paired',false);dialog.close()};
-  $('linkForm').onsubmit=async e=>{e.preventDefault();if(syncing){$('authError').textContent='Sync is already running. Please wait a moment.';return}syncing=true;const host=$('host').value.trim();$('doSync').disabled=true;$("authError").textContent='Syncing…';
+  $('linkForm').onsubmit=async e=>{e.preventDefault();if(syncing)return;
+    const user=account;syncing=true;stopScan?.();$('scan').disabled=true;
+    if(user.busy){
+      $('authError').textContent='Finishing current transfer…';
+      while(user.busy&&user===account&&dialog.open)await new Promise(resolve=>setTimeout(resolve,150));
+      if(user!==account||!dialog.open||!$('doSync')){syncing=false;queueHome();return}
+    }
+    const host=$('host').value.trim();$('doSync').disabled=true;$("authError").textContent='Syncing…';
     try{const msg=await request("sync",{host,pin:$('pin').value.replace(/[\s-]/g,'').toLowerCase()});put('host',host);put('paired',true);dialog.close();toast(msg);if(viewName==='shelf')showShelf(true)}
     catch(err){if($('authError'))$('authError').textContent=err.message;if($('doSync'))$('doSync').disabled=false}
-    finally{syncing=false}
+    finally{syncing=false;if($('scan'))$('scan').disabled=false;queueHome()}
   }
 }
 async function backgroundSync(){
-  if(!mobile||!account||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
+  if(!mobile||!account||account.busy||account.leaving||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
+  const user=account;user.localPending=false;
   syncing=true;
-  try{await request('sync',{host:get('host',''),pin:''});if(viewName==='shelf')showShelf(true)}
-  catch(e){if($('syncStatus'))$('syncStatus').textContent='PC offline or unpaired · Tap Sync to reconnect'}
-  finally{syncing=false}
+  try{const result=await request('sync',{host:get('host',''),pin:''});if(user===account&&!/\b0 received\b/.test(String(result))){user.queued=true;if(viewName==='shelf')showShelf(true)}}
+  catch(e){if(!user.home&&$('syncStatus'))$('syncStatus').textContent='PC offline or unpaired'}
+  finally{syncing=false;if(account===user&&user.queued)queueHome()}
 }
-if(mobile)setInterval(backgroundSync,60000);
+if(mobile)setInterval(backgroundSync,20000);
 $('store').onclick=()=>{if(!account){afterLogin=()=>exportDialog(true);login()}else exportDialog(true)};
 async function showShelf(quiet=false){
-  if(!quiet)toolbar("Library",account?chip("sync","refresh-cw","Sync")+chip("newMix","plus","Save mix","primary"):chip("join","circle-user-round","Sign in","primary"));
+  if(!quiet)toolbar("Library",account?chip("newMix","plus","Save mix","primary"):chip("join","circle-user-round","Sign in","primary"));
   if(!account){
     $('join').onclick=()=>{afterLogin=null;login()};
-    $('list').innerHTML='<div class="welcome">'+icon("library-big",38)+'<h2>Keep your favorite mixes</h2><p>Sign in to save mixes or export files as a guest.</p>'+signInNotice()+chip("libraryLogin","circle-user-round",discordApplicationId()?"Continue with Discord":"Sign in","primary")+'</div>';
-    $('libraryLogin').onclick=()=>{afterLogin=null;login(true)};return;
+    $('list').innerHTML='<div class="welcome">'+icon("library-big",38)+'<h2>Keep your favorite mixes</h2><p>Sign in to save mixes or export files as a guest.</p>'+signInNotice("agreeShelf")+chip("libraryLogin","circle-user-round",discordApplicationId()?"Continue with Discord":"Sign in","primary")+'</div>';
+    bindConsent('agreeShelf',$('libraryLogin'),()=>dialog.close());
+    $('libraryLogin').onclick=()=>{if($('agreeShelf').checked){afterLogin=null;login(true)}};return;
   }
   if($('newMix'))$('newMix').onclick=()=>{if(deck.buf&&!loading)exportDialog(true)};
-  if($('sync'))$('sync').onclick=pair;
-  const items=await request("list");if(viewName!=='shelf'||!account)return;library=items;
-  $('tools').innerHTML='<div class="row"><strong>'+library.length+' saved '+(library.length===1?'mix':'mixes')+'</strong></div><p id="syncStatus">'+h(account.name)+'</p>';
+  if(!quiet&&!account.busy)queueHome();
+  const owner=account;
+  const items=await request("list");if(viewName!=='shelf'||owner!==account)return;library=items;
+  $('tools').innerHTML='<div class="row"><strong>'+library.length+' saved '+(library.length===1?'mix':'mixes')+'</strong></div><p id="syncStatus">'+h(account.name)+'</p>';showConnection();
   $('list').innerHTML=library.map((x,i)=>'<div class="soundRow"><button class="pick" data-view="'+i+'"><span class="cover" style="background-image:url('+(art[x.visual]||art[0])+')">'+icon(x.format==='mp4'?'film':'play',18)+'</span><span class="details"><strong>'+h(x.name)+'</strong><small>'+h(x.format.toUpperCase())+' · '+time(x.seconds)+' · '+new Date(x.created).toLocaleDateString()+'</small></span></button><button class="iconbtn download" data-out="'+i+'" title="Export a copy">'+icon('download')+'</button></div>').join('')||'<div class="welcome">'+icon('disc-3',38)+'<h2>Your library is ready</h2><p>Choose Save mix to keep the current track here.</p></div>';
   page.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>saveCopy(library[+b.dataset.out]));
   page.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{
@@ -256,6 +342,6 @@ async function saveCopy(x){if(await request("copy",{file:x.file,name:x.name})){i
 if(native)request('session').then(v=>{
   if(!v||account)return;
   account=v;signed();
-  startAccountServices();
+  startAccountServices();if(viewName==="shelf")showShelf();
 });
 

@@ -2,9 +2,10 @@ import Foundation
 import Network
 import Security
 
-enum Pairing {
+typealias Pairing = DeviceVault
+enum DeviceVault {
     private static func key(_ owner: String) -> [String:Any] {
-        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:"studio.drift.remix.pairing",kSecAttrAccount as String:owner]
+        [kSecClass as String:kSecClassGenericPassword,kSecAttrService as String:(owner == "discord-session" ? "studio.drift.remix.auth" : "studio.drift.remix.pairing"),kSecAttrAccount as String:owner]
     }
     static func read(_ owner: String) -> String? {
         var query = key(owner)
@@ -15,7 +16,7 @@ enum Pairing {
     }
     static func remove(_ owner: String) throws {
         let status = SecItemDelete(key(owner) as CFDictionary)
-        guard status == errSecSuccess || status == errSecItemNotFound else { throw DriftError("Unable to remove the pairing.") }
+        guard status == errSecSuccess || status == errSecItemNotFound else { throw DriftError("Unable to remove the stored credential.") }
     }
     static func save(_ owner: String,_ value: String) throws {
         var item = key(owner)
@@ -25,7 +26,7 @@ enum Pairing {
         item[kSecValueData as String] = Data(value.utf8)
         item[kSecAttrAccessible as String] = kSecAttrAccessibleWhenUnlockedThisDeviceOnly
         guard updated == errSecItemNotFound, SecItemAdd(item as CFDictionary,nil) == errSecSuccess else {
-            throw DriftError("Cannot save the pairing to the Keychain.")
+            throw DriftError("Cannot save to the Keychain.")
         }
     }
 }

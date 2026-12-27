@@ -109,7 +109,7 @@ module.exports = async function checkStudio(page, url) {
         dialog.close();
       }
       idTag.content=expected;
-      $("user").click();$("discord").click();$("discord").click();
+      $("user").click();$("agreeLogin").click();$("discord").click();$("discord").click();
       check(attempts.length===1 && $("discord").disabled, "Only one authorization request");
       dialog.close();$("user").click();$("discord").click();
       check(attempts.length===1 && $("discord").disabled, "Reopen pending authorization");
@@ -122,7 +122,7 @@ module.exports = async function checkStudio(page, url) {
       check($("signOut") && !$("conf") && !$("client"), "No user configuration in profile");
       $("signOut").click();await Promise.resolve();
       check(!account, "Discord logout");
-      $("shelfTab").click();$("libraryLogin").click();
+      $("shelfTab").click();$("agreeShelf").click();$("libraryLogin").click();
       check(attempts.length===3 && attempts.every(a=>a.op==="discord" && a.client===expected),
         "Account, retry and Library use one packaged public ID without setup");
       decline(Error("Sign-in canceled"));await Promise.resolve();

@@ -72,7 +72,7 @@ module.exports=async function checkMobile(browser,url){
     await page.evaluate(()=>{localStorage.setItem('drift.reopen','true');localStorage.setItem('test.recent','3')});
     await page.reload();await ready('Midnight Drive');
     assert.ok(await page.evaluate(()=>!dialog.open&&!deck.playing&&localStorage.getItem('test.recent')===null));
-    await page.click('#user');await page.click('#discord');await page.click('#cancelDiscord');
+    await page.click('#user');await page.check('#agreeLogin');await page.click('#discord');await page.click('#cancelDiscord');
     await page.waitForFunction(()=>!discordPending&&!document.querySelector('#discord').disabled);
     assert.match(await page.locator('#authError').innerText(),/canceled/);
     await close();

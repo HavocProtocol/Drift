@@ -66,9 +66,9 @@ partial class Studio{
             try{
                 using(var client=await server.AcceptTcpClientAsync()){
                     connected=client;
-                    await Task.Run(()=>Exchange(client,root,owner,server));
+                    bool received=await Task.Run(()=>Exchange(client,root,owner,server));
+                    if(!closing&&listener==server)Send(new{command="refresh",received,paired=linkSecret==null});
                 }
-                if(!closing&&listener==server)Send(new{command="refresh",paired=linkSecret==null});
             }catch(Exception){if(listener!=server)return;}
             finally{connected=null;}
         }
@@ -88,7 +88,8 @@ partial class Studio{
             return new JavaScriptSerializer().Deserialize<Packet>(Encoding.UTF8.GetString(data.ToArray()));
         }
     }
-    void Exchange(TcpClient client,string folder,string owner,TcpListener server){
+    bool Exchange(TcpClient client,string folder,string owner,TcpListener server){
+        bool received=false;
         client.ReceiveTimeout=12000;client.SendTimeout=20000;
         using(var tls=new SslStream(client.GetStream(),false)){
             tls.AuthenticateAsServer(cert,false,SslProtocols.Tls12,false);
@@ -96,7 +97,7 @@ partial class Studio{
             var keyfile=Path.Combine(folder,"paired.key");
             var fresh=Equal(linkSecret,hello.token);
             if(listener!=server||hello.op!="hello"||!Equal(hello.owner,owner)||(!fresh&&(!File.Exists(keyfile)||!Equal(File.ReadAllText(keyfile),AccountId(hello.token??""))))){
-                WritePacket(tls,new{error="Use the same signed-in identity and a current pairing code."});return;
+                WritePacket(tls,new{error="Use the same signed-in identity and a current pairing code."});return false;
             }
             var token=hello.token;
             if(fresh){
@@ -104,7 +105,7 @@ partial class Studio{
             }
             var items=ReadList(folder);WritePacket(tls,new{items,token});
             while(listener==server){
-                var m=ReadPacket(tls);if(m.op=="end")return;
+                var m=ReadPacket(tls);if(m.op=="end")break;
                 if(m.op=="get"){
                     var item=items.First(x=>x.file==m.file);
                     WritePacket(tls,item);
@@ -117,10 +118,14 @@ partial class Studio{
                     var tmp=Path.Combine(folder,TempName("download"));
                     try{
                         using(var f=new FileStream(tmp,FileMode.CreateNew,FileAccess.Write))PipeBytes(tls,f,item.size);
-                        File.Move(tmp,dest);WriteMeta(dest,item);WritePacket(tls,new{ok=true});
+                        lock(libraryMove){
+                            if(!File.Exists(dest)){File.Move(tmp,dest);WriteMeta(dest,item);received=true;}
+                        }
+                        WritePacket(tls,new{ok=true});
                     }finally{Delete(tmp);}
-                }else return;
+                }else break;
             }
         }
+        return received;
     }
 }

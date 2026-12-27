@@ -62,17 +62,18 @@ To sign in, approve Discord in your browser and tap **Return to Drift**. You can
 
 ## Accounts and two-way sync
 
-In builds connected to Drift Home, **Continue with Discord** automatically registers your account with the server shown on the sign-in screen. Drift Home uses your Discord access token to verify the sign-in and stores your Discord ID, current username, and first and latest connection times. The server administrator can see these details. Signing in again updates the same account and preserves your plan. You can remix and export as a guest.
+This section describes the updated source. The 2.1.1 downloads still use manual library transfers.
 
-Signing in does not upload recordings. **Account → Drift Home → Sync library** is a separate action. The server operator can access uploaded mixes. If the server is unavailable, local sign-in still works and Drift retries automatically while you stay signed in. You can also choose **Retry connection** under Drift Home. Signed-in sessions end when the app exits. Email sign-in is currently unavailable.
+1. Open **Account** or **Library**. Read the **Terms of Service**, check the agreement and choose **Continue with Discord**. Approve the request and return to Drift. Use the same account on each device. Email sign-in remains unavailable. Remixing and exporting files as a guest stays local.
+2. In connected builds, signing in automatically copies existing and new library mixes to Drift Home. Keep Drift open for transfers. **Save to library** queues the finished MP3 or MP4 immediately. The Library shows the current transfer state. Once uploaded, open Drift on another device to receive it. An open Library checks again every 12 seconds. Returning to the foreground or reconnecting also triggers a check.
+3. Copies never replace conflicting files. Missing files can return after local deletion. Settings, presets, source tracks and the queue stay local. Keep separate backups. Connection failures retry automatically. Sign in again if Discord access expires and cannot be renewed.
+4. Drift Home receives the Discord access token over HTTPS for identity verification. The operator can see account details, connection dates, storage use and uploaded media. Read **Settings → Terms of Service** for details. Signing out clears the remembered sign-in and keeps local library files.
 
-1. Select the account icon or open **Library** and choose **Continue with Discord**. Sign in to Discord in your browser if prompted. Approve the identity request and return to Drift. Both builds include the application ID. Use the same Discord account on Windows and Android. **Email and password sign-in and registration are temporarily unavailable.** Existing local accounts and their separate libraries are preserved. Guest remixing and file export remain available.
-2. Connect both devices to the same trusted private network. On the signed-in PC, choose **Library → Sync → Enable local sync**. Keep both apps open. If Windows requests firewall access, allow it only for your private network. Drift listens on the displayed private IPv4 address on TCP port 43829.
-3. On Android, choose **Library → Sync → Scan pairing QR** and take a close, centered photo of the code. Check the PC address and tap **Sync now**. If the camera cannot decode the QR, enter the displayed address and private pairing code manually. Keep the code private. It is valid for one pairing.
-4. Check Library on each device. Drift copies missing MP3s and MP4s in both directions over TLS. While the apps are open, signed in and connected, Android checks roughly once a minute. Existing copies stay in place and deletions do not propagate. Songs in your queue, source tracks, settings and presets stay local.
-5. After restarting Drift, sign in again and re-enable sync on Windows. On a previously paired phone, leave the code blank to reconnect. Update the address if it changed. **New pairing code** lets you replace a phone. One phone can be paired per Windows profile. **Turn off sync** revokes the phone pairing. **Forget this PC** clears it on the phone.
+### Optional direct pairing
 
-If sync fails, check the identity, the PC address and the network first. Guest Wi-Fi may isolate devices. A VPN or other adapter can change the address Drift selects. Avoid exposing the sync port to the internet. A copied library is a convenience, so export important mixes separately before uninstalling the Android app or clearing its data.
+- On a trusted private network, choose **Account → Pair a phone → Show pairing QR** on Windows. Keep both apps open. Windows listens on the displayed private IPv4 address on TCP port 43829. Keep this port private.
+- On Android or iPhone, open **Account → Pair with Windows → Scan pairing QR**. Allow camera access and center your own PC code. Drift decodes it locally and connects automatically. You can also enter the address and one-time code. The devices must use the same account.
+- Previously paired phones check for changes while open. After a PC restart, enable the listener again. **Stop pairing** revokes the stored PC pairing. **Forget this PC** removes the link on the phone. Direct pairing is independent of account storage and works without a configured Home service.
 
 ### Configure Discord
 
@@ -84,7 +85,7 @@ The numeric **Application ID** from **General Information** is stored as text in
 
 Keep Drift open until the browser says to return. A redirect mismatch usually means the scheme, host, port, path or trailing slash is different. A listener error may mean another login is using TCP port 43827.
 
-Drift uses the [Discord OAuth2 authorization code flow with S256 PKCE](https://docs.discord.com/developers/topics/oauth2#pkce) and the identify scope. No bot, client secret, hosting, or token entry is needed. Discord permits this initial code exchange for public and confidential clients. Drift signs in again after restart and does not use a refresh token. Live approval still needs testing with a registered application.
+Drift uses the [Discord OAuth2 authorization code flow with S256 PKCE](https://docs.discord.com/developers/topics/oauth2#pkce) and the identify scope. No bot, client secret, hosting, or token entry is needed. Discord permits this initial code exchange for public and confidential clients. The native clients store the session under Windows DPAPI, Android Keystore encryption or iOS Keychain protection. For renewal without an embedded secret, enable **Public Client** in the Discord application’s OAuth2 settings. See [Discord’s refresh-token instructions](https://docs.discord.com/developers/topics/oauth2#refresh-token-exchange-example). Drift requests renewal from Discord when necessary. Refresh credentials stay on the device.
 
 ## Optional Drift Home server
 
@@ -97,6 +98,7 @@ Windows stores extracted files, settings and account libraries under `%LOCALAPPD
 For developers, extract the source ZIP and run the following in PowerShell 7 on Windows.
 
 - `.\build.ps1` builds `bin\Drift.exe` with the .NET Framework x64 compiler and bundled WebView2 SDK libraries.
+- `node tools/check-transfer.mjs` also checks two saves, downloads and server storage against a temporary loopback service.
 - `.\verify.ps1` builds an isolated test executable. It generates fixtures from the included demo and checks playback, five exports, guest restrictions, account creation and login, Library save, local sync startup and QR decoding. It requires FFmpeg and ffprobe.
 - `.\tools\test-android.ps1` builds a separately signed QA package with SDK Platform 36, Build Tools 36.0.0 and a JDK such as Temurin 21. It uses the bundled encoder archives. Use ANDROID_HOME and JAVA_HOME or pass -SdkDir and -JavaDir.
 - Production releases require the maintainer’s offline Android credentials, reference APK and separate update key. See [Releasing Drift](RELEASING.md).

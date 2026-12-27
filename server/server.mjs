@@ -108,6 +108,26 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     }
   }
   const sessions=new Map(), busy=new Set(), budgets=new Map();
+  // Private, authenticated long polls carry no account data. A committed upload
+  // wakes the dashboard, which then fetches the current totals with its own session.
+  let revision=0;
+  const watchers=new Set();
+  function storageChanged(){
+    revision++;
+    for(const wake of watchers)wake();
+  }
+  function watchStorage(res,last){
+    if(last!==revision)return json(res,{changed:true});
+    if(watchers.size>=8)fail(503,'Too many active dashboards.');
+    const finish=()=>{clearTimeout(timer);watchers.delete(wake)};
+    const wake=()=>{
+      finish();
+      if(!res.destroyed)json(res,{changed:last!==revision});
+    };
+    const timer=setTimeout(wake,18000);
+    res.once('close',finish);
+    watchers.add(wake);
+  }
   let reserved=0;
   function budget(kind,limit){
     const t=now();
@@ -165,8 +185,11 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         for await(const chunk of fs.createReadStream(dest))old.update(chunk);
         if(old.digest('hex')!==digest)fail(409,'Existing file needs administrator review.');
       }else fs.renameSync(temp,dest);
-      insert.run(owner,file,m.name,m.format,m.visual,m.created,m.seconds,size,digest);
-      json(res,{added:true},201);
+      const bytes=fs.statSync(dest).size;
+      check(bytes===length,'Stored file size mismatch.');
+      insert.run(owner,file,m.name,m.format,m.visual,m.created,m.seconds,bytes,digest);
+      storageChanged();
+      json(res,{added:true,bytes},201);
     }finally{
       reserved-=size;busy.delete(owner);
       fs.rmSync(temp,{force:true});
@@ -222,7 +245,12 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         sessions.delete(key);return json(res,{signedOut:true});
       }
       if(admin){
-        if(method==='GET'&&uri==='/admin/accounts')return json(res,{accounts:summary.all(),quota});
+        if(method==='GET'&&uri==='/admin/accounts'){
+          const stat=fs.statfsSync(directory);
+          return json(res,{accounts:summary.all(),quota,revision,free:stat.bavail*stat.bsize,reserve});
+        }
+        const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
+        if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
         const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)$/.exec(uri);
         if(method==='POST'&&edit){
           if(!plan.run(edit[2],edit[1]).changes)fail(404,'No such account.');

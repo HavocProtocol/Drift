@@ -13,7 +13,7 @@ section>:last-child{margin-bottom:0}code,pre{color:#e5d6ff;background:#11101b;bo
 <section><h2><b>1</b> Open Homedroid on your laptop</h2>
 <ol><li>Connect both devices to the same trusted Wi-Fi. On the phone, tap <strong>Start server</strong> if needed.</li><li>Open the <strong>dashboard address shown by Homedroid</strong> in your laptop browser. For example, it may look like <code>http://192.168.1.20:8800</code>. Use your phone’s actual address.</li>
 <li>Use the credentials under <strong>Dashboard login</strong> on the phone. Keep that dashboard private. Use the phone itself or an encrypted connection to enter secrets.</li></ol>
-<p>If you only need to move mixes on your home Wi-Fi, the existing <strong>Library → Sync</strong> pairing feature already works without a server. Continue for the account dashboard and storage.</p></section>
+<p>If you only need to move mixes on your home Wi-Fi, the existing <strong>Account → Pair a phone</strong> pairing feature already works without a server. Continue for the account dashboard and storage.</p></section>
 <section><h2><b>2</b> Choose a private HTTPS address</h2>
 <p>Drift needs a trusted HTTPS address dedicated to the app. It will connect at the root of that address. The Homedroid management address and plain HTTP cannot be used as the app address.</p>
 <p>If you have an HTTPS reverse proxy, route the dedicated hostname to <code>http://127.0.0.1:8091</code> on the phone. Use a free local port and the same number below. Configure the proxy to forward authorization, file metadata and request lengths. Keep the host private.</p>
@@ -41,8 +41,8 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8091</pre>
 <ol><li>Open the HTTPS address with <code>/healthz</code> added. It should show <code>{"status":"ok"}</code> on both devices, with no certificate warning.</li>
 <li>Go back to the same address without <code>/healthz</code>. Sign in with the Drift Home admin key. An empty account list is expected.</li>
 <li>Give your Drift developer the verified HTTPS client origin for Windows, Android and iOS. Keep the dashboard private.</li>
-<li>On the connected builds, choose <strong>Account → Continue with Discord</strong>. The dashboard shows the verified account without transferring any mixes. Choose <strong>Refresh</strong> to check immediately. Earlier app versions still require manual linking.</li>
-<li>Save a short test mix. Choose <strong>Sync library</strong> on Windows and then on Android using the same Discord account. Sync copies missing completed MP3s and MP4s. It does not propagate deletions. The server operator can read uploaded files.</li></ol>
+<li>On a connected build, review the Terms of Service and use <strong>Continue with Discord</strong>. This uploads existing library mixes. The server operator can read uploaded files.</li>
+<li>Save a short test mix and leave Drift open until the transfer finishes. Confirm the private dashboard shows the stored bytes and the other signed-in device receives the mix. The 2.1.1 clients require manual sync.</li></ol>
 <details><summary>Developer commands after the health check</summary><p>Close the development EXE. In PowerShell 7 from the Drift source folder, replace the example address with the verified one you control.</p>
 <pre>.\tools\configure-home.ps1 -Origin 'https://drift.example.org'
 .\build.ps1

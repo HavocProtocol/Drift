@@ -54,6 +54,51 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     private var bearer: String?
     private var username = ""
     private var owner = ""
+    private var refresh = ""
+    private var clientId = ""
+    private var validUntil: TimeInterval = 0
+    private let home = HomeConnection()
+    private static let vaultKey = "discord-session"
+    override init() {
+        super.init()
+        guard let raw = DeviceVault.read(Self.vaultKey),
+              let data = try? JSONSerialization.jsonObject(with:Data(raw.utf8)) as? Message,
+              data.text("origin") == (origin ?? ""), data.text("owner").matches("[a-f0-9]{64}"),
+              data.text("client").matches("[1-9][0-9]{14,20}"), !data.text("access").isEmpty,
+              data.real("expires") > Date().timeIntervalSince1970 || !data.text("refresh").isEmpty else { return }
+        owner = data.text("owner"); username = data.text("name"); bearer = data.text("access")
+        clientId = data.text("client"); refresh = data.text("refresh"); validUntil = data.real("expires")
+    }
+    private func remember(_ data: Message) throws {
+        let access = data.text("access_token")
+        guard !access.isEmpty else { throw DriftError("Discord did not return a session.") }
+        let next = data["refresh_token"] as? String ?? refresh
+        let until = Date().timeIntervalSince1970 + data.real("expires_in")
+        let record: Message = ["owner":owner,"name":username,"origin":origin ?? "","client":clientId,
+                               "access":access,"refresh":next,"expires":until]
+        try DeviceVault.save(Self.vaultKey,String(decoding:try JSONSerialization.data(withJSONObject:record),as:UTF8.self))
+        bearer = access; refresh = next; validUntil = until
+    }
+    private func renew() async throws {
+        guard validUntil <= Date().timeIntervalSince1970 + 60 else { return }
+        guard !refresh.isEmpty else { throw DriftError("Your session expired. Sign in again.") }
+        var form = URLComponents()
+        form.queryItems = [URLQueryItem(name:"grant_type",value:"refresh_token"),
+                           URLQueryItem(name:"client_id",value:clientId),URLQueryItem(name:"refresh_token",value:refresh)]
+        var req = URLRequest(url:URL(string:"https://discord.com/api/oauth2/token")!)
+        req.httpMethod = "POST"
+        req.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
+        req.httpBody = Data((form.percentEncodedQuery ?? "").replacingOccurrences(of:"+",with:"%2B").utf8)
+        let (data,response) = try await PrivateHTTP.session.data(for:req)
+        if let status = (response as? HTTPURLResponse)?.statusCode, [400,401].contains(status) {
+            try DeviceVault.remove(Self.vaultKey)
+            throw DriftError("Your session expired. Sign in again.")
+        }
+        _ = try PrivateHTTP.check(response)
+        guard let payload = try JSONSerialization.jsonObject(with:data) as? Message else { throw DriftError("Invalid response.") }
+        try remember(payload)
+        home.reset()
+    }
     private var syncing = false
     private var signingIn = false
     private var loginServer: Loopback?
@@ -77,7 +122,9 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     }
     func logout() throws {
         guard !syncing else { throw DriftError("Wait for sync to finish.") }
-        username = ""; owner = ""; bearer = nil
+        try DeviceVault.remove(Self.vaultKey)
+        home.reset()
+        username = ""; owner = ""; bearer = nil; refresh = ""; validUntil = 0
     }
     func forget() throws {
         guard !syncing else { throw DriftError("Wait for sync to finish.") }
@@ -156,7 +203,8 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
         post.httpMethod = "POST"
         post.setValue("application/x-www-form-urlencoded",forHTTPHeaderField:"Content-Type")
         post.httpBody = Data((form.percentEncodedQuery ?? "").utf8)
-        let token = try await PrivateHTTP.json(post).text("access_token")
+        let data = try await PrivateHTTP.json(post)
+        let token = data.text("access_token")
         guard !token.isEmpty else { throw DriftError("Discord did not return a session.") }
         var profile = URLRequest(url:URL(string:"https://discord.com/api/v10/users/@me")!)
         profile.setValue("Bearer "+token,forHTTPHeaderField:"Authorization")
@@ -164,16 +212,13 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
         guard user.text("id").matches("[0-9]{1,22}"), !user.text("username").isEmpty else { throw DriftError("Discord profile unavailable.") }
         owner = Data(("discord:"+user.text("id")).utf8).hashText
         username = "@"+user.text("username")
-        bearer = token
+        clientId = client
+        try remember(data)
         return session
     }
     func sync(_ m: Message) async throws -> String {
         let local = try library()
-        // Account registration never touches mixes or blocks logout and LAN sync.
-        if m.text("op") == "homeLink", let origin, let bearer {
-            return try await local.home(origin,bearer:bearer,transfer:false)
-        }
-        guard !syncing,let bearer else { throw DriftError("Another transfer is in progress.") }
+        guard !syncing, bearer != nil else { throw DriftError("Another transfer is in progress.") }
         syncing = true
         defer { syncing = false }
         if m.text("op") == "sync" {
@@ -181,7 +226,15 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
                 try LAN.copy(local,host:m.text("host"),pin:m.text("pin"))
             }.value
         }
-        guard m.text("op") == "homeSync",let origin else { throw DriftError("Drift Home is unavailable.") }
-        return try await local.home(origin,bearer:bearer,transfer:true)
+        guard ["homeLink","homeSync"].contains(m.text("op")),let origin else { throw DriftError("Drift Home is unavailable.") }
+        try await renew()
+        guard let bearer else { throw DriftError("Your session expired. Sign in again.") }
+        let transfer = m.text("op") == "homeSync"
+        do { return try await local.home(origin,bearer:bearer,transfer:transfer,connection:home) }
+        catch let error as DriftError where error.message.contains("session expired") {
+            if home.token == nil { validUntil = 0 }
+            home.reset()
+            throw DriftError("Reconnecting to Drift Home.")
+        }
     }
 }

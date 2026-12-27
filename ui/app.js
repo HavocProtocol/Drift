@@ -70,7 +70,7 @@ function sendMedia(op, bytes, codec) {
 if (native) {
   document.body.classList.add(ios?"ios":mobile?"android":"desktop");
   native.addEventListener("message", ({ data: m }) => {
-    if(m.command){if(m.command==='mini')setMini(m.enabled);if(m.command==='toggle'&&!locked)$("play").click();if(m.command==='refresh'){if(m.paired&&hub&&hub.pin){hub.pin=null;if($('hubInfo'))pair()}if(viewName==='shelf'&&account)showShelf(true);}return}
+    if(m.command){if(m.command==='mini')setMini(m.enabled);if(m.command==='toggle'&&!locked)$("play").click();if(m.command==='refresh'){if(m.received)queueHome();if(m.paired&&hub&&hub.pin){hub.pin=null;if($('hubInfo'))pair()}if(viewName==='shelf'&&account)showShelf(true);}return}
     if (m.progress !== undefined) {
       report("Encoding video", 93 + 6 * m.progress);
       return;
@@ -587,7 +587,7 @@ $("prefs").onclick = () => {
         .join("") +
       '<p style="margin-top:13px">Double-click a slider to reset it, or click a value to type. Preview volume doesn’t change the exported mix.</p>')+
       (native ? '<button class="subbtn full" id="checkUpdate">Check for updates</button>' : '')+
-      '<button class="subbtn full" id="about">About Drift</button>',
+      '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button>',
   );
   for (const [k] of opts)
     $(k).onclick = () => {
@@ -606,6 +606,7 @@ $("prefs").onclick = () => {
     refreshUpdateButton();
     $("checkUpdate").onclick=()=>updateOffer?showUpdate():checkForUpdate(true);
   }
+  $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
       "Drift 2.1.1",
@@ -1209,7 +1210,7 @@ function exportDialog(saveInside=false) {
       let file = await request("finish", { format, visual, height, spectrum, seconds });
       check();
       locked = false;
-      if(saveInside){dialog.close();navigate("shelf");toast("Saved to your library");return}
+      if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
       if(mobile){dialog.close();toast(ios&&!file?"Export canceled":"Export saved");return}
       popup(
         "Export complete",

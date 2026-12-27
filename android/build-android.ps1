@@ -52,7 +52,7 @@ try {
    (Get-Content -Raw "$temp\AndroidManifest.xml").Replace('studio.drift.remix.updates','studio.drift.remix.qa.updates') | Set-Content -Encoding utf8NoBOM "$temp\AndroidManifest.xml"
    if ($env:DRIFT_QA){Copy-Item -LiteralPath "$env:DRIFT_QA\pair.json","$env:DRIFT_QA\sample.wav" -Destination "$temp\assets\ui"; Get-Content "$env:DRIFT_QA\android-test.js" -Raw | Add-Content "$temp\assets\ui\studio.js" -Encoding UTF8}
    (Get-Content -Raw "$temp\AndroidManifest.xml").Replace('package="studio.drift.remix"','package="studio.drift.remix.qa"').Replace('android:scheme="studio.drift.remix"','android:scheme="studio.drift.remix.qa"').Replace('android:name=".Main"','android:name="studio.drift.remix.Main"').Replace('android:allowBackup="false"','android:debuggable="true" android:allowBackup="false"') | Set-Content -Encoding UTF8 "$temp\AndroidManifest.xml"
-   (Get-Content -Raw "$temp\Main.java").Replace('web.loadUrl(ORIGIN','web.setWebChromeClient(new WebChromeClient(){public boolean onConsoleMessage(ConsoleMessage m){android.util.Log.d("DriftQA",m.message()+" L"+m.lineNumber());return true;}});web.loadUrl(ORIGIN') | Set-Content -Encoding utf8NoBOM "$temp\Main.java"
+   (Get-Content -Raw "$temp\Main.java").Replace('web.setWebChromeClient(new WebChromeClient(){','web.setWebChromeClient(new WebChromeClient(){public boolean onConsoleMessage(ConsoleMessage m){android.util.Log.d("DriftQA",m.message()+" L"+m.lineNumber());return true;}') | Set-Content -Encoding utf8NoBOM "$temp\Main.java"
  }
  Invoke-DriftBuild "$bt\aapt2.exe" @('compile','--dir','res','-o',"$temp\res.zip")
  Invoke-DriftBuild "$bt\aapt2.exe" @('link','-o',"$temp\base.apk",'-I',$lib,'--manifest',"$temp\AndroidManifest.xml","$temp\res.zip")

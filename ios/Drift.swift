@@ -26,14 +26,13 @@ let temporary = files.temporaryDirectory.appendingPathComponent("DriftImports")
 }
 
 final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandler,
-                    UIDocumentPickerDelegate, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
+                    UIDocumentPickerDelegate, WKUIDelegate {
     private var server: Loopback!
     private var web: WKWebView!
     private var page: URL?
     private var tracks = [URL]()
     private var decoded: URL?
     private var picker: CheckedContinuation<[URL],Error>?
-    private var camera: CheckedContinuation<String?,Error>?
     private var mix: Mix?
     private var prefs = UserDefaults.standard.dictionary(forKey:"preferences") as? [String:String] ?? [:]
     private let account = Account()
@@ -70,6 +69,7 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
         #endif
         web = WKWebView(frame:.zero,configuration:config)
         web.navigationDelegate = self
+        web.uiDelegate = self
         web.isOpaque = false
         web.backgroundColor = view.backgroundColor
         web.scrollView.contentInsetAdjustmentBehavior = .never
@@ -176,7 +176,6 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             if let old = decoded { try? files.removeItem(at:old) }
             decoded = wav
             return server.expose(wav)
-        case "camera": return try await photo()
         case "mediaState": nowPlaying(m)
         case "mediaStateClear": MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
         case "session": return account.session
@@ -273,34 +272,14 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     func documentPickerWasCancelled(_ controller: UIDocumentPickerViewController) {
         let pending = picker; picker = nil; pending?.resume(returning:[])
     }
-    private func photo() async throws -> String? {
-        guard UIImagePickerController.isSourceTypeAvailable(.camera),presentedViewController == nil,camera == nil else {
-            throw DriftError("Camera unavailable. Enter the pairing details instead.")
+    func webView(_ webView: WKWebView,requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+                 initiatedByFrame frame: WKFrameInfo,type: WKMediaCaptureType,
+                 decisionHandler: @escaping (WKPermissionDecision) -> Void) {
+        guard type == .camera, frame.isMainFrame, let page, webView.url == page,
+              origin.host == page.host, origin.port == page.port, origin.protocol == page.scheme else {
+            decisionHandler(.deny); return
         }
-        guard await AVCaptureDevice.requestAccess(for:.video) else { throw DriftError("Allow camera access or enter the code manually.") }
-        return try await withCheckedThrowingContinuation { continuation in
-            camera = continuation
-            let capture = UIImagePickerController()
-            capture.sourceType = .camera
-            capture.delegate = self
-            present(capture,animated:true)
-        }
-    }
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        picker.dismiss(animated:true); camera?.resume(returning:nil); camera = nil
-    }
-    func imagePickerController(_ picker: UIImagePickerController,didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey:Any]) {
-        picker.dismiss(animated:true)
-        defer { camera = nil }
-        guard let image = info[.originalImage] as? UIImage else { camera?.resume(returning:nil); return }
-        let scale = min(1,900/max(image.size.width,image.size.height))
-        let size = CGSize(width:image.size.width*scale,height:image.size.height*scale)
-        let options = UIGraphicsImageRendererFormat()
-        options.scale = 1
-        let bytes = UIGraphicsImageRenderer(size:size,format:options).jpegData(withCompressionQuality:0.9) { _ in
-            image.draw(in:CGRect(origin:.zero,size:size))
-        }
-        camera?.resume(returning:"data:image/jpeg;base64,"+bytes.base64EncodedString())
+        decisionHandler(.prompt)
     }
 
     private func installCommands() {
