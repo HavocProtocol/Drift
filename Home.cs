@@ -31,7 +31,7 @@ partial class Studio {
         var req=(HttpWebRequest)WebRequest.Create(origin+"/v1/"+route);
         req.Method=method;req.UserAgent="Drift/2.0";
         req.AllowAutoRedirect=false;req.AllowWriteStreamBuffering=false;
-        req.Timeout=45000;req.ReadWriteTimeout=60000;
+        req.Timeout=route=="session"?15000:45000;req.ReadWriteTimeout=route=="session"?15000:60000;
         req.Headers[HttpRequestHeader.Authorization]="Bearer "+credential;
         if(method=="POST"||method=="DELETE")req.ContentLength=0;
         return req;
@@ -62,7 +62,8 @@ partial class Studio {
         if(sync&&listener!=null)throw new IOException("Turn off local sync before syncing with Drift Home.");
         var bearer=homeBearer;
         string folder=sync?Vault():null;
-        homeWorking=true;
+        // Account-only registration has no files to protect and must not block logout.
+        if(sync)homeWorking=true;
         try{
             return await Task.Run(()=>RunHome(HomeOrigin,bearer,folder,()=>homeBearer==bearer));
         }catch(WebException ex){
@@ -73,7 +74,7 @@ partial class Studio {
                 if(status==409)throw new IOException("Another transfer or a conflicting recording prevented sync.");
                 throw new IOException("Cannot reach Drift Home. Check the server and try again.");
             }
-        }finally{homeWorking=false;}
+        }finally{if(sync)homeWorking=false;}
     }
     static string RunHome(string origin,string credential,string folder,Func<bool> current){
         var session=HomeJson<HomeSession>(HomeRequest(origin,"session","POST",credential));

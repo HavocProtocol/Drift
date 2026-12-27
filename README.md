@@ -62,7 +62,9 @@ To sign in, approve Discord in your browser and tap **Return to Drift**. You can
 
 ## Accounts and two-way sync
 
-Library files stay on your devices unless you choose to sync. The optional Drift Home pilot can link your Discord identity and copy recordings to the configured server with your permission. Signed-in sessions end when the app exits. Email sign-in is currently unavailable.
+In builds connected to Drift Home, **Continue with Discord** automatically registers your account with the server shown on the sign-in screen. Drift Home uses your Discord access token to verify the sign-in and stores your Discord ID, current username, and first and latest connection times. The server administrator can see these details. Signing in again updates the same account and preserves your plan. You can remix and export as a guest.
+
+Signing in does not upload recordings. **Account → Drift Home → Sync library** is a separate action. The server operator can access uploaded mixes. If the server is unavailable, local sign-in still works and Drift retries automatically while you stay signed in. You can also choose **Retry connection** under Drift Home. Signed-in sessions end when the app exits. Email sign-in is currently unavailable.
 
 1. Select the account icon or open **Library** and choose **Continue with Discord**. Sign in to Discord in your browser if prompted. Approve the identity request and return to Drift. Both builds include the application ID. Use the same Discord account on Windows and Android. **Email and password sign-in and registration are temporarily unavailable.** Existing local accounts and their separate libraries are preserved. Guest remixing and file export remain available.
 2. Connect both devices to the same trusted private network. On the signed-in PC, choose **Library → Sync → Enable local sync**. Keep both apps open. If Windows requests firewall access, allow it only for your private network. Drift listens on the displayed private IPv4 address on TCP port 43829.

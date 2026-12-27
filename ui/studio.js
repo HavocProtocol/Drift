@@ -60,12 +60,22 @@ function discordApplicationId(){
   return /^[1-9]\d{14,20}$/.test(id) ? id : "";
 }
 let afterLogin=null, discordPending=false;
+// This local asset is for disclosure only. Each native host selects its own bundled
+// server and holds the Discord credential. The UI never supplies an address or token.
+let signInServer='';
+if(native)fetch('home-origin.txt',{cache:'no-store'}).then(r=>r.ok?r.text():'')
+  .then(value=>{signInServer=value.trim()}).catch(()=>{});
+function signInNotice(){
+  if(signInServer==='disabled'||!discordApplicationId())return '';
+  const host=signInServer.startsWith('https://')?' <small>'+h(signInServer)+'</small>':'';
+  return '<p class="signInNotice">Drift Home uses your Discord access token to verify sign-in. The administrator can see your Discord ID, username and connection dates. Mixes stay local until you sync.'+host+'</p>';
+}
 const discordMark='<svg width="19" height="16" viewBox="0 0 24 20" fill="#b3baff"><path d="M5 2l4-1 1 2h4l1-2 4 1c3 4 4 9 4 14l-6 3-2-3 2-1a17 17 0 0 1-10 0l2 1-2 3-6-3C1 11 2 6 5 2Z"/><circle cx="8.5" cy="10" r="2" fill="#222131"/><circle cx="15.5" cy="10" r="2" fill="#222131"/></svg>';
 function login(startDiscord=false){
   if(account)return profile();
   const client=discordApplicationId();
   popup('Sign in',
-    '<p>Sign in to save mixes on this device and sync your library.</p>'+
+    '<p>Sign in to save mixes on this device.</p>'+signInNotice()+
     '<button id="discord" class="primary full">'+discordMark+(client?'Continue with Discord':'Discord temporarily unavailable')+'</button>'+
     '<p id="authError" role="status"></p>'+
     (native?'<button id="cancelDiscord" class="subbtn full" hidden>Cancel sign-in</button>':'')+
@@ -106,7 +116,8 @@ function login(startDiscord=false){
     const resume=dialog.open && $('discord') && afterLogin;
     afterLogin=null;
     if(dialog.open && $('discord'))dialog.close();
-    signed();backgroundSync();
+    signed();
+    startAccountServices();
     if(resume)resume();
     else if(viewName==='shelf')showShelf();
     else toast("Signed in as "+account.name);
@@ -119,26 +130,63 @@ function profile(){
   popup('Your account','<div class="row">'+icon('circle-user-round',23)+'<strong>'+h(account.name)+'</strong></div><p>Your saved mixes stay on this device when you sign out.</p>'+chip("pair","monitor-smartphone","Library sync","primary full")+(account.home?chip("home","library-big","Drift Home","secondary full"):"")+chip("signOut","log-out","Sign out","secondary full"));
   $('pair').onclick=pair;
   if($('home'))$('home').onclick=homeDialog;
-  $('signOut').onclick=async()=>{await request('logout');account=hub=null;library=[];signed();dialog.close();if(viewName==='shelf')showShelf();toast("Signed out")};
+  $('signOut').onclick=async()=>{await request('logout');clearTimeout(homeRetry);account=hub=null;library=[];signed();dialog.close();if(viewName==='shelf')showShelf();toast("Signed out")};
+}
+// Registration only opens and closes a verified session. Never start a media
+// transfer here. A late response must not affect a different signed-in user.
+let homeRetry;
+function startAccountServices(){
+  if(account.home)connectHome(account);
+  backgroundSync();
+}
+async function connectHome(user,attempt=0){
+  if(!user?.home||user!==account||user.connection==='pending'||user.connection==='connected')return;
+  clearTimeout(homeRetry);
+  user.connection='pending';
+  showConnection();
+  try{
+    await request('homeLink');
+    if(account!==user)return;
+    user.connection='connected';
+  }catch{
+    if(account!==user)return;
+    user.connection='offline';
+    const delay=[15000,60000,300000][attempt];
+    if(delay)homeRetry=setTimeout(()=>connectHome(user,attempt+1),delay);
+  }
+  showConnection();
+}
+window.addEventListener('online',()=>{if(account?.connection==='offline')connectHome(account)});
+function showConnection(){
+  if(!dialog.open||!$('homeStatus')||!account)return;
+  const state=account.connection;
+  $('homeLink').hidden=state!=='offline';
+  $('homeSync').disabled=state!=='connected';
+  $('homeStatus').textContent=state==='connected'?'Account connected.':
+    state==='offline'?'You’re signed in on this device. Drift Home couldn’t confirm your account.':'Connecting to Drift Home…';
 }
 function homeDialog(){
   if(!account?.home)return;
   if(syncing)return toast("Wait for the other sync to finish.");
-  popup('Drift Home','<p>Connect to <strong>'+h(account.home)+'</strong> only if you trust its operator.</p>'+
-    '<p>The server checks your Discord sign-in and keeps your Discord ID, username and connection dates. The administrator can see your plan, mix count and storage use.</p>'+
-    '<p>Link account shares no recordings. Sync library also copies missing finished mixes both ways. The server operator can access uploaded files. Deleting a local copy does not remove the server copy.</p>'+
-    chip("homeLink","circle-user-round","Link account","secondary full")+chip("homeSync","refresh-cw","Sync library","primary full")+
-    '<p role="status" id="homeStatus"></p><button id="homeBack" class="subbtn full">Back</button>');
+  popup('Drift Home','<p><strong>'+h(account.home)+'</strong></p>'+
+    '<p role="status" id="homeStatus"></p>'+
+    chip("homeLink","refresh-cw","Retry connection","secondary full")+
+    '<p>Signing in registers your Discord ID, username and connection dates. The administrator can see your plan, mix count and storage use.</p>'+
+    '<p>Sync library copies missing finished mixes both ways. The server operator can access uploaded files. Deleting a local copy does not remove the server copy.</p>'+
+    chip("homeSync","refresh-cw","Sync library","primary full")+
+    '<button id="homeBack" class="subbtn full">Back</button>');
+  showConnection();
   $('homeBack').onclick=profile;
-  for(const op of ['homeLink','homeSync'])$(op).onclick=async()=>{
-    if(syncing||locked)return;
+  $('homeLink').onclick=()=>connectHome(account);
+  $('homeSync').onclick=async()=>{
+    if(syncing||locked||account.connection!=='connected')return;
     const status=$('homeStatus');
     const controls=inner.querySelectorAll('button');
     syncing=locked=true;controls.forEach(b=>b.disabled=true);
-    status.textContent=op==='homeLink'?'Checking your account…':'Syncing your library… Keep Drift open.';
+    status.textContent='Syncing your library… Keep Drift open.';
     try{
-      status.textContent=await request(op);
-      if(op==='homeSync'&&viewName==='shelf')await showShelf(true);
+      status.textContent=await request("homeSync");
+      if(viewName==='shelf')await showShelf(true);
     }catch(e){status.textContent=e.message}
     finally{syncing=locked=false;controls.forEach(b=>b.disabled=false)}
   };
@@ -186,7 +234,7 @@ async function showShelf(quiet=false){
   if(!quiet)toolbar("Library",account?chip("sync","refresh-cw","Sync")+chip("newMix","plus","Save mix","primary"):chip("join","circle-user-round","Sign in","primary"));
   if(!account){
     $('join').onclick=()=>{afterLogin=null;login()};
-    $('list').innerHTML='<div class="welcome">'+icon("library-big",38)+'<h2>Keep your favorite mixes</h2><p>Save MP3s and videos here, then sync them with your other device over Wi-Fi. You can still export files as a guest.</p>'+chip("libraryLogin","circle-user-round",discordApplicationId()?"Continue with Discord":"Sign in","primary")+'</div>';
+    $('list').innerHTML='<div class="welcome">'+icon("library-big",38)+'<h2>Keep your favorite mixes</h2><p>Sign in to save mixes or export files as a guest.</p>'+signInNotice()+chip("libraryLogin","circle-user-round",discordApplicationId()?"Continue with Discord":"Sign in","primary")+'</div>';
     $('libraryLogin').onclick=()=>{afterLogin=null;login(true)};return;
   }
   if($('newMix'))$('newMix').onclick=()=>{if(deck.buf&&!loading)exportDialog(true)};
@@ -205,5 +253,9 @@ async function showShelf(quiet=false){
   });
 }
 async function saveCopy(x){if(await request("copy",{file:x.file,name:x.name})){if(dialog.open)dialog.close();toast("Copy exported")}}
-if(native)request('session').then(v=>{account=v;signed();if(account)backgroundSync()});
+if(native)request('session').then(v=>{
+  if(!v||account)return;
+  account=v;signed();
+  startAccountServices();
+});
 

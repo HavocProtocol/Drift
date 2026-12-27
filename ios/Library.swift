@@ -60,6 +60,7 @@ struct Library {
     func home(_ origin: String,bearer: String,transfer: Bool) async throws -> String {
         func request(_ path: String,_ method: String,_ credential: String) -> URLRequest {
             var req = URLRequest(url:URL(string:origin+"/v1/"+path)!)
+            if path == "session" { req.timeoutInterval = 15 }
             req.httpMethod = method
             req.setValue("Bearer "+credential,forHTTPHeaderField:"Authorization")
             req.setValue("identity",forHTTPHeaderField:"Accept-Encoding")

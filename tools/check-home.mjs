@@ -32,6 +32,7 @@ try{
     const response=await page.request.fetch(backend+req.url().slice(origin.length),{method:req.method(),headers:req.headers()});
     await r.fulfill({response});
   });
+  await page.clock.install();
   await page.goto(origin+'/');
   await page.evaluate(()=>document.fonts.ready);
   const shot=async name=>page.screenshot({path:path.join(process.argv[3],name+'.png'),fullPage:true});
@@ -42,8 +43,10 @@ try{
     const r=await fetch(backend+'/v1/session',{method:'POST',headers:{Authorization:'Bearer '+i}});
     assert.equal(r.status,200);
   }
-  await page.click('#refresh');
+  await page.clock.fastForward(31000);
   await page.waitForSelector('#rows .row');
+  assert.equal(await page.locator('#rows .row').count(),3);
+  await page.click('#refresh');
   await page.getByRole('button',{name:'Change plan for violet.demo'}).click();
   await page.locator('dialog .primary').click();
   await page.waitForSelector('#rows .premium');
@@ -60,7 +63,7 @@ try{
   assert.equal(await page.locator('#rows .row').count(),0);
   assert.equal(await page.evaluate(()=>localStorage.length+sessionStorage.length),0);
   assert.equal(errors.length,0);
-  console.log('Admin dashboard passed: empty state, preview, desktop, phone, search, plan controls, sign out.');
+  console.log('Admin dashboard passed: empty state, automatic sign-in refresh, desktop, phone, search, plan controls, sign out.');
 }finally{
  if(browser)await browser.close();
  if(svr.listening){svr.close();svr.closeAllConnections();await once(svr,'close')}

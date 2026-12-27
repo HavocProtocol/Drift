@@ -24,6 +24,10 @@ body:not(.mini) main{display:flex;flex-direction:column;padding:12px;gap:16px}.w
 .emailPaused{display:flex;justify-content:flex-start;align-items:center;gap:12px;width:100%;margin:16px 0 10px;padding:13px 15px;border:1px solid #ffffff12;border-radius:12px;background:#15141c;color:#c3bdcf;text-align:left;cursor:default;opacity:1}
 .emailPaused small{display:block;margin-top:4px;font-weight:450;font-size:12px;color:#b3acbf}
 #discord{margin-top:8px}
+.signInNotice{font-size:13px;line-height:1.55;color:#c9c3d7}
+#inner .signInNotice{margin-top:8px}
+.signInNotice small{display:block;font-size:12px;overflow-wrap:anywhere;margin-top:4px;color:#b8acce}
+#homeStatus{color:var(--accent);margin:10px 0}
 #cancelDiscord[hidden]{display:none}
 #discord:disabled{opacity:1;background:#423952;color:#e1d7f2;cursor:default}
 #discord svg{fill:currentColor}#discord svg circle{fill:#c6abff}

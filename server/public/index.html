@@ -18,7 +18,7 @@
  <form id="access" autocomplete="off">
   <small>Private dashboard</small>
   <h1>Welcome back</h1>
-  <p>Manage linked accounts, plan access and library storage on your server.</p>
+  <p>Manage Discord accounts, plan access and library storage on your server.</p>
   <label for="key">Admin key</label>
   <input id="key" type="password" placeholder="Enter your server key" autocomplete="off" required maxlength="512">
   <button class="primary">Open dashboard <span aria-hidden="true">→</span></button>
@@ -37,7 +37,7 @@
  <div id="filters"><button data-plan="all" aria-pressed="true">All</button><button data-plan="free" aria-pressed="false">Free</button><button data-plan="premium" aria-pressed="false">Premium</button></div></div>
  <div class="panel"><div id="columns" class="row"><span>Discord account</span><span>Plan</span><span>Mixes</span><span>Storage</span><span>Last contact</span><span>Access</span></div>
  <div id="rows"></div></div>
- <div id="message" role="status"></div><footer>Only accounts linked to this server appear here. Changing a plan records access status without processing a payment.</footer>
+ <div id="message" role="status"></div><footer>This page checks for new sign-ins every 30 seconds while open. Changing a plan records access status without processing a payment.</footer>
 </section>
 </main>
 <dialog id="confirm"><form method="dialog"><h2>Change plan?</h2><p id="change"></p><div class="tools"><button value="cancel" autofocus>Cancel</button><button class="primary" value="ok">Change plan</button></div></form></dialog>

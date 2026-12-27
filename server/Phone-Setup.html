@@ -9,7 +9,7 @@ section>:last-child{margin-bottom:0}code,pre{color:#e5d6ff;background:#11101b;bo
 </style></head><body><main>
 <header><svg width="39" height="34" viewBox="0 0 44 38" aria-hidden="true"><defs><linearGradient id="lg"><stop stop-color="#ffabd6"/><stop offset="1" stop-color="#a78aff"/></linearGradient></defs><g stroke="url(#lg)" stroke-width="5.7" stroke-linecap="round"><path d="M4 23 11 11M10 32 25 6M22 32 35 10M34 31 40 20"/></g></svg>Drift <span>Home</span></header>
 <h1>Use your phone as a private sync server</h1>
-<p>Keep the phone on and connected. You can do most of the setup on the laptop. The Homedroid dashboard manages the phone. The separate Drift Home dashboard shows only people who choose to link their accounts.</p>
+<p>Keep the phone on and connected. You can do most of the setup on the laptop. The Homedroid dashboard manages the phone. The separate Drift Home dashboard lists Discord accounts registered by connected Drift apps.</p>
 <section><h2><b>1</b> Open Homedroid on your laptop</h2>
 <ol><li>Connect both devices to the same trusted Wi-Fi. On the phone, tap <strong>Start server</strong> if needed.</li><li>Open the <strong>dashboard address shown by Homedroid</strong> in your laptop browser. For example, it may look like <code>http://192.168.1.20:8800</code>. Use your phone’s actual address.</li>
 <li>Use the credentials under <strong>Dashboard login</strong> on the phone. Keep that dashboard private. Use the phone itself or an encrypted connection to enter secrets.</li></ol>
@@ -40,8 +40,8 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8091</pre>
 <section><h2><b>4</b> Confirm it works and connect the apps</h2>
 <ol><li>Open the HTTPS address with <code>/healthz</code> added. It should show <code>{"status":"ok"}</code> on both devices, with no certificate warning.</li>
 <li>Go back to the same address without <code>/healthz</code>. Sign in with the Drift Home admin key. An empty account list is expected.</li>
-<li>Send only the working HTTPS origin to your Drift developer for the Windows and Android builds. Remote sync stays off until those builds are configured.</li>
-<li>On the connected builds, choose <strong>Account → Continue with Discord</strong>, then <strong>Account → Drift Home → Link account</strong>. Refresh the dashboard. Only explicitly linked or synced accounts appear.</li>
+<li>Give your Drift developer the verified HTTPS client origin for Windows, Android and iOS. Keep the dashboard private.</li>
+<li>On the connected builds, choose <strong>Account → Continue with Discord</strong>. The dashboard shows the verified account without transferring any mixes. Choose <strong>Refresh</strong> to check immediately. Earlier app versions still require manual linking.</li>
 <li>Save a short test mix. Choose <strong>Sync library</strong> on Windows and then on Android using the same Discord account. Sync copies missing completed MP3s and MP4s. It does not propagate deletions. The server operator can read uploaded files.</li></ol>
 <details><summary>Developer commands after the health check</summary><p>Close the development EXE. In PowerShell 7 from the Drift source folder, replace the example address with the verified one you control.</p>
 <pre>.\tools\configure-home.ps1 -Origin 'https://drift.example.org'

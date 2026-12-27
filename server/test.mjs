@@ -35,12 +35,13 @@ test('old Homedroid activation is explicit, verifier-only and scoped to one inst
   assert.throws(()=>runtimeSettings({...old,DRIFT_ORIGIN:'https://new.test'},true,dir),/settings changed/);
 });
 
-test('separate app listener supports account linking and isolates dashboard routes and sessions',async t=>{
+test('verified sign-ins appear once on the private dashboard without a library request',async t=>{
   const directory=mkdtempSync(path.join(tmpdir(),'drift-home-client-'));
   const adminKey=secret(),discord=secret(),origin='https://drift.test:8443';
-  const server=createService({directory,adminKey,origin,applicationId,enableClientApi:true,
+  let username='test',time=Date.now();
+  const server=createService({directory,adminKey,origin,applicationId,enableClientApi:true,now:()=>time,
     authorize:async value=>value===discord?{application:{id:applicationId},scopes:['identify'],
-      user:{id:one,username:'test'},expires:new Date(Date.now()+600000).toISOString()}:null});
+      user:{id:one,username},expires:new Date(time+600000).toISOString()}:null});
   const app=server.clientApi;
   t.after(async()=>{
     for(const s of [app,server])if(s?.listening){s.close();s.closeAllConnections();await once(s,'close')}
@@ -65,8 +66,18 @@ test('separate app listener supports account linking and isolates dashboard rout
   await request(app,'POST','/v1/session',403,discord,origin);
   await request(app,'POST','/v1/session',401,secret());
   assert.equal((await request(server,'GET','/admin/accounts',200,admin)).accounts.length,0);
+  // A sign-in opens and immediately closes a session, without touching /v1/items.
+  const register=async()=>{
+    const {session}=await request(app,'POST','/v1/session',200,discord);
+    await request(app,'DELETE','/v1/session',200,session);
+    return (await request(server,'GET','/admin/accounts',200,admin)).accounts;
+  };
+  const first={id:one,name:username,plan:'free',joined:time,seen:time,mixes:0,bytes:0};
+  assert.deepEqual(await register(),[first]);
+  await request(server,'POST','/admin/accounts/'+one+'/premium',200,admin,origin);
+  username='renamed';time+=30000;
+  assert.deepEqual(await register(),[{...first,name:username,seen:time,plan:'premium'}]);
   const session=(await request(app,'POST','/v1/session',200,discord)).session;
-  assert.equal((await request(server,'GET','/admin/accounts',200,admin)).accounts[0].id,one);
   await request(app,'GET','/v1/items',401,admin);
   await request(server,'GET','/v1/items',401,session);
   await request(app,'GET','/v1/items',200,session);

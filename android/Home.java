@@ -27,7 +27,7 @@ final class Home {
     }
     HttpsURLConnection request(String path,String method,String token)throws Exception{
         HttpsURLConnection c=(HttpsURLConnection)new URL(origin+"/v1/"+path).openConnection();
-        c.setConnectTimeout(15000);c.setReadTimeout(60000);
+        c.setConnectTimeout(15000);c.setReadTimeout("session".equals(path)?15000:60000);
         c.setInstanceFollowRedirects(false);c.setUseCaches(false);
         c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+token);
         c.setRequestProperty("Accept-Encoding","identity");

@@ -169,6 +169,10 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     }
     func sync(_ m: Message) async throws -> String {
         let local = try library()
+        // Account registration never touches mixes or blocks logout and LAN sync.
+        if m.text("op") == "homeLink", let origin, let bearer {
+            return try await local.home(origin,bearer:bearer,transfer:false)
+        }
         guard !syncing,let bearer else { throw DriftError("Another transfer is in progress.") }
         syncing = true
         defer { syncing = false }
@@ -177,7 +181,7 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
                 try LAN.copy(local,host:m.text("host"),pin:m.text("pin"))
             }.value
         }
-        guard let origin else { throw DriftError("Drift Home is unavailable.") }
-        return try await local.home(origin,bearer:bearer,transfer:m.text("op") == "homeSync")
+        guard m.text("op") == "homeSync",let origin else { throw DriftError("Drift Home is unavailable.") }
+        return try await local.home(origin,bearer:bearer,transfer:true)
     }
 }

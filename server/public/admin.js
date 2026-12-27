@@ -32,7 +32,7 @@ function show(){
   if(!matches.length){
     const empty=make('div','','empty');
     empty.append(make('h2',accounts.length?'No matching accounts':'No linked accounts yet'),
-      make('p',accounts.length?'Try a different name or plan.':'In a connected Drift build, choose Account → Drift Home → Link account.'));
+      make('p',accounts.length?'Try a different name or plan.':'Accounts appear here when someone signs in with Discord in a connected version of Drift.'));
     $('rows').append(empty);
   }
   for(const a of matches){
@@ -46,10 +46,11 @@ function show(){
     $('rows').append(row);
   }
 }
-async function refresh(){
-  const stamp=generation;
+async function refresh(automatic=false){
+  const stamp=++generation;
   const data=await api('accounts');
   if(stamp!==generation)return;
+  if(automatic&&($('confirm').open||JSON.stringify(accounts)===JSON.stringify(data.accounts)))return;
   accounts=data.accounts;
   $('people').textContent=accounts.length;
   $('premium').textContent=accounts.filter(a=>a.plan==='premium').length;
@@ -80,6 +81,11 @@ $('access').onsubmit=async e=>{
 };
 $('logout').onclick=()=>{api('session','DELETE').catch(()=>{});reset()};
 $('refresh').onclick=()=>refresh().catch(error);
+function refreshVisible(){
+  if(session&&!document.hidden&&!$('board').hidden&&!$('confirm').open)refresh(true).catch(error);
+}
+setInterval(refreshVisible,30000);
+document.addEventListener('visibilitychange',refreshVisible);
 $('search').oninput=show;
 for(const button of $('filters').children)button.onclick=()=>{
   filter=button.dataset.plan;
