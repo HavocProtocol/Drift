@@ -6,15 +6,15 @@ Drift's own application and server code is licensed under the [GNU General Publi
 
 ## Install
 
-**[Download the latest Windows EXE](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe)** · **[Download the latest Android APK](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk)** · [Release notes and checksums](https://github.com/HavocProtocol/Drift/releases/latest)
+**[Windows EXE](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe)** · **[Android APK](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk)** · **[iPhone IPA (unsigned)](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.ipa)** · [Release notes and checksums](https://github.com/HavocProtocol/Drift/releases/latest)
 
 ![Drift studio](previews/Drift-2-Studio.png)
 
 ### iPhone preview
 
-The [Drift iOS workflow](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) builds an ARM64 **unsigned** `Drift.ipa` for iOS 17 and newer. Open a successful run and download the **Drift-iOS** artifact. GitHub requires a signed-in account for workflow artifacts. The next complete release will also carry the IPA under [Releases](https://github.com/HavocProtocol/Drift/releases).
+Starting with version 2.1.1, [GitHub Releases](https://github.com/HavocProtocol/Drift/releases) includes an ARM64 **unsigned** `Drift.ipa` for iOS 17 and newer. Development builds are available as the **Drift-iOS** artifact from a successful [iOS workflow](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) run.
 
-Extract the artifact and use an iOS signing and installation tool with your own Apple account. The IPA cannot be installed directly from a browser. Keep the same signing identity and bundle identifier for upgrades and keep your existing installation in place. Drift can open the matching GitHub release in Safari when a newer IPA is available. No Apple login or signing material belongs in the repository.
+Use an iOS signing and installation tool with your own Apple account. The IPA cannot be installed directly from a browser. Keep the same signing identity and bundle identifier for upgrades and keep your existing installation in place. Drift can open the matching GitHub release in Safari when a newer IPA is available. No Apple login or signing material belongs in the repository.
 
 Open tracks and custom images from Files. Audio import uses the codecs available to AVFoundation. Exporting a guest mix opens the Files destination chooser once encoding finishes. While playing, use Control Center or the Lock Screen for transport. The first time you pair with a Windows PC, allow local network access. Camera access is needed only for QR capture. Entering the pairing details manually also works. See the [iOS build guide](ios/README.md).
 

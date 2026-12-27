@@ -608,7 +608,7 @@ $("prefs").onclick = () => {
   }
   $("about").onclick = () =>
     popup(
-      "Drift 2.1.0",
+      "Drift 2.1.1",
       '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
