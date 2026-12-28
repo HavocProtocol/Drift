@@ -1,7 +1,7 @@
 'use strict';
 // Composition timestamps are output seconds. The same compositor serves studio,
 // thumbnail and every exported video frame. Original media stays device-local.
-const v25={layers:[],lyrics:[],style:'none',scenes:[],period:6,fade:1,lyricY:80,lyricSize:5,lyricColor:'#f5b5ef',karaoke:true};
+const v25={layers:[],lyrics:[],style:'none',scenes:[],period:6,fade:1,lyricY:80,lyricSize:5,lyricColor:'#f5b5ef',lyricFont:'Manrope',karaoke:true,wordHighlight:false};
 const sceneImages=new Map();
 const layerKinds={text:'Text',image:'Image',vinyl:'Vinyl',tape:'Cassette'};
 const style25={none:'Off',rings:'Frequency rings',mirror:'Mirror',neon:'Neon wave',scope:'Oscilloscope',pulse:'Radial sparks',water:'Liquid',grid:'Pulse grid',stars:'Starfield'};
@@ -126,6 +126,7 @@ function drawLayers25(c,w,h,t,b){
     if(l.spin)c.rotate(t*.7);
     const zoom=(l.enter==='pop'?.6+.4*entrance:1)*(l.pulse?1+b.kick*.12:1);
     c.scale(zoom,zoom);c.fillStyle=l.color;c.strokeStyle='#130e21';
+    if(l.shadow){c.shadowColor='rgba(8,4,20,.83)';c.shadowBlur=u*.009;c.shadowOffsetY=u*.008}
     if(l.glow){c.shadowColor=l.color;c.shadowBlur=u*.02}
     if(l.kind==='text'){
       c.font='800 '+size+'px '+(Object.hasOwn(typefaces,l.font)?l.font:'Inter');
@@ -158,12 +159,22 @@ function drawLayers25(c,w,h,t,b){
   const cue=v25.lyrics[lo-1];
   if(cue?.text&&cue.end>t){
     const size=u*v25.lyricSize/100,progress=clamp((t-cue.start)/(cue.end-cue.start),0,1);
-    c.save();c.translate(w/2,h*v25.lyricY/100);c.font='800 '+size+'px Manrope';c.textAlign='center';c.textBaseline='middle';
-    const wide=Math.min(w*.9,c.measureText(cue.text).width);
+    c.save();c.translate(w/2,h*v25.lyricY/100);c.font='800 '+size+'px '+(Object.hasOwn(typefaces,v25.lyricFont)?v25.lyricFont:'Manrope');c.textAlign='center';c.textBaseline='middle';
+    const measured=c.measureText(cue.text).width,wide=Math.min(w*.9,measured);
     c.fillStyle='#fff';c.lineWidth=size*.1;c.strokeStyle='#140e26';
     c.globalAlpha=Math.min(1,(t-cue.start)*8,(cue.end-t)*8);c.strokeText(cue.text,0,0,wide);c.fillText(cue.text,0,0,wide);
     if(v25.karaoke){
-      c.beginPath();c.rect(-wide*.5,-size,wide*progress,size*2);c.clip();c.fillStyle=v25.lyricColor;c.fillText(cue.text,0,0,wide);
+      let left=-wide*.5,width=wide*progress;
+      if(v25.wordHighlight&&measured){
+        // LRC and SRT cues give a line interval. Divide it evenly by word.
+        const words=cue.text.match(/\S+\s*/gu)||[],step=progress*words.length;
+        const i=Math.floor(step),before=words.slice(0,i).join(''),ratio=wide/measured;
+        left+=c.measureText(before).width*ratio;
+        width=c.measureText(words[i]||'').width*ratio;
+        c.globalAlpha*=.55+.45*Math.sin(Math.PI*(step-i));
+        c.shadowColor=v25.lyricColor;c.shadowBlur=.25*size;
+      }
+      c.beginPath();c.rect(left,-size,width,size*2);c.clip();c.fillStyle=v25.lyricColor;c.fillText(cue.text,0,0,wide);
     }
     c.restore();
   }
@@ -179,7 +190,7 @@ function videoCreator25(){
     '<div class="creatorGrid"><button id="playCreator" class="secondary">Play</button>'+select25('aspect','Preview',{wide:'16:9',portrait:'9:16',square:'1:1'},'wide')+
     select25('spectrum25','Extra visualizer',style25,v25.style)+'<button id="poster25" class="secondary">Save thumbnail</button></div>'+
     '<p class="hint">Drag the selected layer on the preview. Choose the matching size under Export. Times follow the processed track.</p>'+
-    buttons25({type25:'Add text',logo25:'Add image',vinyl25:'Vinyl',tape25:'Cassette',font25:'Load font'})+
+    buttons25({type25:'Add text',logo25:'Add image',...(coverArt?{cover25:'Album art'}:{}),vinyl25:'Vinyl',tape25:'Cassette',font25:'Load font'})+
     '<div id="layerControls"></div>'+
     '<details><summary>Background playlist</summary><div class="creatorGrid">'+select25('scene25','Scene',scenes,visual)+field25('period25','Seconds per scene',v25.period,1,120)+field25('fade25','Crossfade',v25.fade,0,5)+
     '<button class="secondary" id="sceneAdd">Add scene</button></div><div id="sceneList" class="tools"></div></details>'+
@@ -188,7 +199,9 @@ function videoCreator25(){
     '<label class="field">Line<input id="line25" type="text" maxlength="250"></label><label class="field">Timed text<textarea id="subtitles25" placeholder="[00:04.50] Your line"></textarea></label>'+
     '<div class="creatorGrid">'+field25('lyricY','Position %',v25.lyricY,0,100)+field25('lyricSize','Size %',v25.lyricSize,1,15)+
     '<label class="field">Highlight<input type="color" id="lyricColor" value="'+h(v25.lyricColor)+'"></label></div>'+
-    '<label><input id="karaoke25" type="checkbox" '+(v25.karaoke?'checked':'')+'> Karaoke sweep</label>'+
+    '<div class="editPair">'+select25('lyricFont','Subtitle font',typefaces,v25.lyricFont)+
+    select25('karaoke25','Karaoke',{off:'Off',sweep:'Line sweep',words:'Word glow'},v25.karaoke?(v25.wordHighlight?'words':'sweep'):'off')+'</div>'+
+    '<p class="hint">Word glow gives each word equal time within the line.</p>'+
     '<button id="useText25" class="secondary full">Apply subtitles</button></details>'+
     '<p id="issue25" role="status"></p><p class="hint">Saved locally for this studio. Reopen images and fonts after restarting. Clear the design before using a different track.</p>'+
     '<div class="editPair"><button id="clearDesign" class="secondary">Clear design</button><button class="primary" id="finishCreator">Done</button></div></div>');
@@ -243,6 +256,11 @@ function videoCreator25(){
     panel();save();
   }
   $('type25').onclick=()=>add('text');
+  if($('cover25'))$('cover25').onclick=()=>{
+    if(!coverArt)return issue('This track has no cover image.');
+    if(v25.layers.length>=8)return issue('Use up to eight layers.');
+    add('image',coverArt);v25.layers[selection].pulse=true;panel();save();
+  };
   $('vinyl25').onclick=()=>add('vinyl');$('tape25').onclick=()=>add('tape');
   $('logo25').onclick=async()=>{
     try{
@@ -259,6 +277,9 @@ function videoCreator25(){
       await font.load();
       for(const f of [...document.fonts])if(f.family==='DriftCustom')document.fonts.delete(f);
       document.fonts.add(font);typefaces.DriftCustom='Custom';
+      const options=$('lyricFont');
+      if(!options.querySelector('[value="DriftCustom"]'))options.add(new Option('Custom','DriftCustom'));
+      if(v25.lyricFont==='DriftCustom')options.value='DriftCustom';
       if(v25.layers[selection]?.kind==='text')v25.layers[selection].font='DriftCustom';
       panel();save();issue('Font loaded for this session.');
     }catch(e){issue(e.message)}
@@ -266,7 +287,7 @@ function videoCreator25(){
   function panel(){
     const l=v25.layers[selection],out=$('layerControls');
     if(!l){out.replaceChildren();return}
-    const toggles={pulse:'Beat pulse',spin:'Rotate',outline:'Outline',glow:'Glow'};
+    const toggles={pulse:'Beat pulse',spin:'Rotate',outline:'Outline',shadow:'Shadow',glow:'Glow'};
     out.innerHTML='<div class="creatorGrid">'+select25('layer25','Layer',v25.layers.map((v,i)=>(i+1)+' · '+layerKinds[v.kind]),selection)+
       (l.kind==='text'?'<label class="field">Text<input type="text" maxlength="160" id="word25"></label>'+select25('fontStyle','Font',typefaces,l.font):'')+
       select25('enter25','Entrance',{none:'None',fade:'Fade',rise:'Rise',pop:'Pop'},l.enter)+
@@ -319,7 +340,8 @@ function videoCreator25(){
     const el=$(id);el.onchange=()=>{el.value=v25[k]=clamp(+el.value,+el.min,+el.max);save()};
   }
   $('lyricColor').oninput=e=>{v25.lyricColor=e.target.value;save()};
-  $('karaoke25').onchange=e=>{v25.karaoke=e.target.checked;save()};
+  $('lyricFont').onchange=e=>{v25.lyricFont=e.target.value;save()};
+  $('karaoke25').onchange=e=>{v25.karaoke=e.target.value!=='off';v25.wordHighlight=e.target.value==='words';save()};
   const stamp=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+(x%60).toFixed(3).padStart(6,'0');
   const box=$('subtitles25');
   const asSrt=x=>String(Math.floor(x/3600)).padStart(2,'0')+':'+stamp(x%3600).replace('.',',');

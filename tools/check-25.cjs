@@ -53,11 +53,19 @@ module.exports=async(browser,url)=>{
   await p.click('#apply25');
   await p.waitForFunction(()=>!dialog.open&&!$('layers25'));
   assert.ok(await p.evaluate(()=>Math.abs(deck.length-2.25)<.001&&arrangements.has(queue[index])));
+  await p.evaluate(()=>{coverArt=$('back').lastElementChild});
   await p.click('#visuals');await p.click('#creator25');
+  await p.click('#cover25');
+  assert.ok(await p.evaluate(()=>v25.layers[0].image===coverArt&&v25.layers[0].pulse));
+  await p.click('#removeLayer');
   await p.click('#type25');await p.fill('#word25','Temporary caption');
   await p.selectOption('#spectrum25','mirror');
   await p.evaluate(()=>{
-    $('subtitles25').value='[00:00.10] First\n[00:01.00] Second';$('useText25').click();
+    $('subtitles25').value='[00:00.10] First line\n[00:01.00] Second';$('useText25').click();
+    $('lyricFont').value='Inter';$('lyricFont').dispatchEvent(new Event('change'));
+    $('karaoke25').value='words';$('karaoke25').dispatchEvent(new Event('change'));
+    $('v_shadow').click();
+    if(!v25.wordHighlight||v25.lyricFont!=='Inter'||!v25.layers[0].shadow)throw Error('Typography controls failed');
     $('sceneAdd').click();$('movieHead').value=.6;$('movieHead').dispatchEvent(new Event('input'));
   });
   const checks=await p.evaluate(()=>{

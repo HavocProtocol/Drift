@@ -103,6 +103,33 @@ function split25(a,pos){
 }
 const arrangements=new WeakMap();
 let arrangementBusy=false;
+async function recoverMix25(saved,items){
+  if(!Array.isArray(saved.ids)||!saved.ids.length||saved.ids.length>4||
+    !Array.isArray(saved.clips)||!saved.clips.length||saved.clips.length>32||
+    !Array.isArray(saved.markers)||saved.markers.length>32)throw Error('Invalid arrangement.');
+  const refs=saved.ids.map((id,i)=>items[id]?.name===saved.names[i]?items[id]:null);
+  if(refs[0]!==queue[index]||refs.some(t=>!t))throw Error('Missing source.');
+  if(saved.edit)await applyEdit(saved.edit);
+  const original=deck.buf,source=editSource,buffers=[original];
+  arrangementBusy=true;busy(true);
+  try{
+    let seconds=original.duration;
+    for(const track of refs.slice(1)){
+      const buf=await decodeTrack(track);
+      seconds+=buf.duration;
+      if(seconds>(compactMemory?480:limit*2))throw Error('Too much source audio.');
+      buffers.push(buf);
+    }
+    if(saved.clips.some(a=>!buffers[a.source]||a.to>buffers[a.source].duration+.001||
+      !Number.isInteger(a.lane)||a.lane<0||a.lane>3))throw Error('A source has changed.');
+    const result=await bounce25(saved.clips,buffers);
+    buffers.length=0;
+    await deck.load(result);editSource=audioEdit=null;
+    arrangements.set(refs[0],{refs,original,source,edit:saved.edit,clips:saved.clips,markers:saved.markers});
+    beatMap=analyze(result);drawWave();transport();refreshPlay();
+    $('editAudio').classList.add('edited');
+  }finally{arrangementBusy=false;busy(false)}
+}
 function layers25(){
   if(loading||locked||!deck.buf||arrangementBusy)return;
   deck.pause();transport();
@@ -309,7 +336,7 @@ function layers25(){
       arrangements.set(track,{original:source,edit:originalEdit,source:originalSource,clips:structuredClone(clips),markers:[...markers],refs:[...refs]});
     }
     $('editAudio').classList.toggle('edited',!!audioEdit||!reset);
-    beatMap=analyze(buf);drawWave();transport();refreshPlay();dialog.close();
+    beatMap=analyze(buf);drawWave();transport();refreshPlay();saveListening();dialog.close();
     toast(reset?'Original track restored':'Mix ready. Export or save it to your library.');
   }
   $('apply25').onclick=wrap(async()=>{stop();store();await work(async()=>use(await bounce25(clips,buffers),false))});

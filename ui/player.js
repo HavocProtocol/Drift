@@ -58,6 +58,13 @@ function saveListening(){
   }
   const state={order,selected:items.indexOf(queue[index]),position:Math.floor(deck.time*10)/10,
     p:params,enabled,edit:audioEdit,recent:recently.map(t=>items.indexOf(t)).filter(n=>n>=0)};
+  const mix=arrangements.get(queue[index]);
+  if(mix){
+    const ids=mix.refs.map(t=>items.indexOf(t));
+    if(ids.every(i=>i>=0&&order[i]!==-2)){
+      state.mix={ids,names:mix.refs.map(t=>t.name),clips:mix.clips,markers:mix.markers,edit:mix.edit};
+    }else state.edit=null;
+  }
   const serialized=JSON.stringify(state);
   if(serialized!==lastPosition){
     lastPosition=serialized;
@@ -81,10 +88,18 @@ async function resumeListening(){
           recently=(s.recent||[]).map(i=>items[i]).filter(Boolean);
           if(await loadTrack(queue.indexOf(selected),false,true)){
             try{
-              if(s.edit)await applyEdit(s.edit);
+              let recovered=true;
+              if(s.mix){
+                // If the OS kills the app during a large bounce, do not
+                // re-enter the same render on every subsequent startup.
+                put('listening',{...s,mix:null,position:0,edit:s.mix.edit});
+                try{await recoverMix25(s.mix,items)}
+                catch{recovered=false;toast('Mix could not reopen. Check the original sources in Multitrack.')}
+              }
+              if(recovered&&s.edit)await applyEdit(s.edit);
               setParams(presetFile(JSON.stringify({type:'DriftPreset',version:1,name:'Last',p:s.p})).p);
               enabled=s.enabled!==false;update();
-              if(s.position>0&&s.position<deck.length-.1)deck.seek(s.position);
+              if(recovered&&s.position>0&&s.position<deck.length-.1)deck.seek(s.position);
               transport();
             }catch{toast('Some settings could not be restored')}
             return;

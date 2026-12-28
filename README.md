@@ -13,7 +13,9 @@ The following changes are in development. All editing and export tools remain fr
 - **Visuals → Video creator** previews landscape, portrait and square layouts. Drag text or artwork, set ending positions and sizes, add a record or cassette, load a font, cycle through scenes or pick an extra visualizer. Import LRC or SRT files or add lines at the playhead. Karaoke sweeps across each timed line. Save a thumbnail or choose the matching frame size in Export.
 - **Export** adds clip ranges, size estimates and selectable bitrates. Video supports 24, 30 and 60 fps. AAC audio uses an M4A container. Windows also offers WebM with VP9 and Opus. Pause and resume work between render steps, before final encoding. Device support and available storage affect the largest usable frame size.
 
-With playback restoration enabled, Drift keeps the most recent layer draft, video design and up to ten export settings on this device. Keep the same files in the same queue order. Reopen Multitrack and apply the draft to rebuild the mix. Reopen custom images and fonts after restarting. The design applies across tracks until you clear it. Queued jobs use the current mix and ask for a destination when opened. Interrupted exports restart from the beginning. Save a rendered mix to share the result through your library.
+With playback restoration enabled, Drift rebuilds the last applied mix from the original queue when it reopens. Keep the same files available. Unapplied layer edits, the current video design and up to ten export settings stay on this device. Reopen Multitrack to review the draft. Reopen custom images and fonts after restarting. The design applies across tracks until you clear it. Queued jobs use the current mix and ask for a destination when opened. Interrupted exports restart from the beginning. Save a rendered mix to share the result through your library.
+
+In Video creator, **Album art** appears when a supported track has an embedded cover. **Word glow** divides each subtitle interval evenly between words. Use **Line sweep** for continuous highlighting.
 
 ## 2.4.0 features
 

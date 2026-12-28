@@ -28,11 +28,29 @@ module.exports=async function check24(browser,url,phase){
       await page.reload();
       await page.waitForFunction(()=>!restoringList&&deck.buf);
       assert.ok(await page.evaluate(()=>index===1&&!deck.playing&&deck.time===2.5&&params.chorus===25&&queue[index].key===0));
+      await page.evaluate(async()=>{
+        await applyEdit({start:1,end:2,cuts:[],fadeIn:0,fadeOut:0});
+        layers25();
+        await $('dup25').onclick();
+        await $('apply25').onclick();
+        if(!get('listening',null)?.mix)throw Error('No applied mix saved');
+      });
+      await page.reload();
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      assert.ok(await page.evaluate(()=>index===1&&!deck.playing&&Math.abs(deck.length-2)<.001&&arrangements.get(queue[index])?.clips.length===2));
+      await page.evaluate(()=>{
+        const saved=get('listening',null);
+        saved.mix.names[0]='Unavailable fixture';
+        put('listening',saved);restoringList=true;
+      });
+      await page.reload();
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      assert.ok(await page.evaluate(()=>!arrangements.has(queue[index])&&!get('listening',null).mix&&deck.length>40));
       await page.evaluate(()=>{put('reopen',false);forgetListening()});
       await page.reload();
       await page.waitForFunction(()=>!restoringList&&deck.buf);
       assert.ok(await page.evaluate(()=>index===0&&queue.length===1&&!get('listening',null)));
-      assert.deepEqual(errors,[]);console.log('Queue bookmark remapping, paused resume, effects and opt-out passed');return;
+      assert.deepEqual(errors,[]);console.log('Queue bookmark remapping, paused resume, effects, mix recovery, missing sources and opt-out passed');return;
     }
     await page.waitForFunction(()=>!loading&&deck.buf&&art.length===7&&!$('splash'));
     const result=await page.evaluate(async phase=>{

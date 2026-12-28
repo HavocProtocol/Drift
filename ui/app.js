@@ -483,11 +483,13 @@ async function loadArt() {
   const atlas = new Image();
   atlas.src = "scenes.png";
   await atlas.decode();
+  const c = document.createElement("canvas");
+  c.width = 762;
+  c.height = 334;
+  const ctx = c.getContext("2d");
   for (let i = 0; i < 6; i++) {
-    const c = document.createElement("canvas");
-    c.width = 762;
-    c.height = 334;
-    c.getContext("2d").drawImage(
+    ctx.clearRect(0,0,c.width,c.height);
+    ctx.drawImage(
       atlas,
       3 + 768 * (i % 2),
       4 + 341 * Math.floor(i / 2),
@@ -501,6 +503,8 @@ async function loadArt() {
     const blob = await new Promise((r) => c.toBlob(r, "image/png"));
     art.push(URL.createObjectURL(blob));
   }
+  c.width=1;
+  atlas.removeAttribute("src");
   $("cards").innerHTML = presets.slice(0,6).map(({ name }, i) => tile(name, i, art[i + 1])).join("");
   [...$("cards").children].forEach((b, i) => (b.onclick = () => setParams(presets[i].p)));
   update();
