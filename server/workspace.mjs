@@ -146,6 +146,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     try{cmd=JSON.parse(Buffer.from(input,'base64').toString('utf8'))}catch{check(false)}
     check(cmd&&typeof cmd==='object');
     const {op,kind,id,value}=cmd;
+    if(op==='membership')return {member:membership.status(owner)};
     if(op==='read')return snapshot(owner);
     if(op==='redeem')return membership.redeem(owner,cmd.code,()=>{reauth();allowed(owner)});
     if(op==='avatar'){

@@ -600,7 +600,8 @@ partial class Studio:Form {
         await WaitForCheck("window.testDone","Portrait batch export",120000);
         foreach(var quality in new[]{1440,2160}){
             await web.ExecuteScriptAsync("window.testDone=false;(async()=>{await applyEdit({start:0,end:.1,cuts:[],fadeIn:0,fadeOut:0});format='mp4';exportDialog();$('quality').value='"+quality+"';await $('render').onclick();window.testDone=!!$('done');dialog.close()})()");
-            await WaitForCheck("window.testDone","High resolution export",120000);
+            await WaitForCheck("window.testDone || !!$('ok')","High resolution export "+quality,120000);
+            if(await web.ExecuteScriptAsync("window.testDone")!="true")throw new Exception("High resolution export failed "+quality);
             File.Move("quality.mp4","quality-"+quality+".mp4");
         }
         await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.pop();await applyEdit(null);setParams(presets[0].p);changeArt(2);window.testDone=true})()");
@@ -664,6 +665,9 @@ partial class Studio:Form {
         Reveal();
         if(!Visible||WindowState==FormWindowState.Minimized)throw new Exception("Tray restore failed");
         File.AppendAllText("native.log","Library playback, topmost mini player, tray minimize and restore passed\n");
+        if(!SaveQueue("[-1,0]")||((List<object>)ReadQueue()).Count!=2)throw new Exception("Queue bookmarks");
+        if(!SaveQueue("[]")||File.Exists(QueuePath))throw new Exception("Queue opt-out");
+        File.AppendAllText("native.log","Protected queue round trip and opt-out passed\n");
         if(File.Exists("test.sync"))File.WriteAllText("pair.json",json.Serialize(pin));
         for(int i=0;File.Exists("test.sync")&&i<750;i++){if(File.Exists("stop.sync"))break;await Task.Delay(1000);}
         Delete("pair.json");

@@ -56,7 +56,8 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
     const left=(w-W)/2+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
     const filter=style&&(style.brightness!==100||style.blur||style.saturation!==100)?
       'brightness('+style.brightness+'%) saturate('+style.saturation+'%) blur('+(style.blur*Math.min(w,h)/400)+'px)':'none';
-    if(record){c.save();c.filter=filter;c.drawImage(photo,left,top,W,H);c.restore()}
+    if(record&&filter!=='none'){c.save();c.filter=filter;c.drawImage(photo,left,top,W,H);c.restore()}
+    else if(record)c.drawImage(photo,left,top,W,H);
     else if(photo.style.filter!==filter)photo.style.filter=filter;
     if(!record){photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+z+')';}
     X=left+W*cx;Y=top+H*cy;
@@ -168,11 +169,13 @@ function binary64(bytes){
   if(bytes.toBase64)return bytes.toBase64();
   let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)
 }
-async function renderVideo(map,seconds,height,check,progress,vertical=false,outputSize){
+async function renderVideo(map,seconds,height,check,progress,vertical=false,outputSize,track){
   const canvas=document.createElement('canvas'),[W,H]=outputSize||[vertical?height:height*16/9,vertical?height*16/9:height];
   height=Math.max(Math.min(W,H),Math.max(W,H)*9/16);
-  canvas.width=W;canvas.height=H;const c=canvas.getContext('2d',{alpha:false});
+  const bounded=compactMemory&&W*H>1920*1080;
+  canvas.width=W;canvas.height=H;const c=canvas.getContext('2d',{alpha:false,willReadFrequently:bounded});
   const options=motionOptions(),source=$('back').lastElementChild;
+  if(track)options.track=track;
   if(!source)throw Error('Select a visual before saving a video.');
   const movie=source instanceof HTMLVideoElement,wasAt=source.currentTime;
   if(movie)source.pause();else await source.decode();
@@ -208,7 +211,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
     used+=chunk.byteLength;
     if(used===block.length)flushBlock();
   }
-  const config={codec:height>1440?'avc1.420033':height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
+  const config={codec:W*H>2560*1440||height>1440?'avc1.420033':W*H>1920*1080||height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
   if(!window.webkit?.messageHandlers?.drift&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
     enc=new VideoEncoder({error:e=>error=e,output:packet});enc.configure(config)
   }
@@ -225,7 +228,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
         const item=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
         try{enc.encode(item,{keyFrame:i%60===0})}finally{item.close()}
         if(queueSize>=2)await pending;
-        while(enc.encodeQueueSize>3){
+        while(enc.encodeQueueSize>(bounded?0:3)){
           check();if(error)throw error;
           if(!('ondequeue' in enc)){await new Promise(r=>setTimeout(r,4));continue}
           await new Promise(resolve=>{

@@ -20,6 +20,7 @@ async function api(route,method='GET',key=session,signal,confirmKey){
   return r.json();
 }
 function reset(){
+  clearPremium();
   watch?.abort();watch=null;revision=undefined;$('capacity').textContent='';$('backup').textContent='';
   for(const id of ['people','premium','mixes','size'])$(id).textContent='';
   clearTimeout(expiry);generation++;session='';accounts=[];filter='all';
@@ -46,7 +47,7 @@ function show(){
     const who=make('div','','who'),name=make('div','');
     name.append(make('b','@'+a.name),make('span',a.id));who.append(make('i',a.name.slice(0,1).toUpperCase()),name);
     const button=make('button','Change plan');button.setAttribute('aria-label','Change plan for '+a.name);
-    button.onclick=()=>change(a);
+    button.onclick=()=>openPremium(a);
     const manage=make('button','Manage'),actions=make('div','','actions');
     manage.setAttribute('aria-label','Manage '+a.name);
     manage.onclick=()=>manageAccount(a);actions.append(manage,button);
@@ -148,8 +149,9 @@ async function refresh(automatic=false){
   const dates=new Map((data.grants||[]).map(x=>[x.owner,x.expires]));
   for(const a of data.accounts)if(dates.has(a.id))a.expires=dates.get(a.id);
   watchUploads();
-  if(automatic&&JSON.stringify(accounts)===JSON.stringify(data.accounts))return;
+  if(automatic&&JSON.stringify(accounts)===JSON.stringify(data.accounts)){await loadPremium();return}
   accounts=data.accounts;
+  await loadPremium();
   $('people').textContent=accounts.length;
   $('premium').textContent=accounts.filter(a=>a.plan==='premium').length;
   $('mixes').textContent=accounts.reduce((n,a)=>n+a.mixes,0);
@@ -164,51 +166,36 @@ function clearPlan(){
   $('activeCodes').replaceChildren();$('issued').replaceChildren();$('change').textContent='';
 }
 $('closePlan').onclick=()=>$('confirm').close();
-$('codes').onclick=()=>change(null);
+$('codes').onclick=legacyCodes;
 $('confirm').onclose=()=>{clearPlan();refreshVisible()};
-function change(account){
+async function legacyCodes(){
   clearPlan();
-  const id=planRequest,select=$('duration'),button=$('applyPlan');
-  const showError=e=>{if(id===planRequest)$('planError').textContent=e.message};
-  $('planTitle').textContent=account?'Manage Drift+':'Membership codes';
-  $('change').textContent=account?'@'+account.name+' · '+(account.plan==='free'?'Free':account.expires?'Drift+ until '+fmt.format(account.expires):'Drift+ without expiry')+'. A grant replaces the current term. All features stay free.':
-    'Each code can be used once within 30 days. Membership adds a profile badge. All tools are free and there is no billing.';
-  for(const opt of select.options)opt.hidden=opt.disabled=!account&&['0','free'].includes(opt.value);
-  select.value='30';button.textContent=account?'Apply membership':'Create code';
-  button.disabled=false;
-  $('confirm').showModal();
-  let revoke='';
-  async function list(){
+  const current=planRequest;
+  $('planTitle').textContent='Legacy codes';
+  $('change').textContent='Previously issued codes remain valid until their original expiry.';
+  $('accessForm').hidden=true;$('confirm').showModal();
+  try{
     const {codes}=await api('codes');
-    if(id!==planRequest)return;
+    if(current!==planRequest)return;
     $('activeCodes').replaceChildren(make('h3','Unused codes · '+codes.length));
     for(const code of codes){
       const row=make('div','','recordLine'),remove=make('button','Revoke');
       row.append(make('span',code.id.slice(0,8)+' · '+code.days+' days · use by '+fmt.format(code.validUntil)),remove);
       remove.onclick=()=>{
-        revoke=code.id;button.textContent='Revoke '+revoke.slice(0,8);$('planKey').value='';
-        $('planKey').focus();select.disabled=true;
+        $('applyPlan').textContent='Revoke '+code.id.slice(0,8);
+        $('accessForm').hidden=false;$('planKey').value='';$('planKey').focus();
+        $('accessForm').onsubmit=async e=>{
+          e.preventDefault();
+          const result=api('codes/revoke/'+code.id,'POST',session,undefined,$('planKey').value);$('planKey').value='';
+          try{
+            await result;
+            if(current===planRequest){$('accessForm').hidden=true;row.remove();$('issued').textContent='Code revoked.'}
+          }catch(err){if(current===planRequest)$('planError').textContent=err.message}
+        };
       };
       $('activeCodes').append(row);
     }
-  }
-  select.disabled=false;
-  if(!account)list().catch(showError);
-  $('accessForm').onsubmit=async e=>{
-    e.preventDefault();button.disabled=true;$('planError').textContent='';
-    const path=account?'accounts/'+account.id+'/'+(select.value==='free'?'free':select.value==='0'?'premium':'premium/'+select.value):
-      'codes/'+(revoke?'revoke/'+revoke:select.value);
-    try{
-      const submitted=api(path,'POST',session,undefined,$('planKey').value);$('planKey').value='';
-      const result=await submitted;if(id!==planRequest)return;
-      if(account){$('confirm').close();await refresh();return}
-      if(result.code){
-        $('issued').replaceChildren(make('p','Save this code now. It will only appear once. ID '+result.id.slice(0,8)),make('code',result.code));
-      }else $('issued').textContent='Code revoked.';
-      revoke='';select.disabled=false;button.textContent='Create code';
-      await list();
-    }catch(err){showError(err)}finally{if(id===planRequest)button.disabled=false}
-  };
+  }catch(err){if(current===planRequest)$('planError').textContent=err.message}
 }
 $('access').onsubmit=async e=>{
   e.preventDefault();const btn=e.currentTarget.querySelector('button');btn.disabled=true;
@@ -223,7 +210,7 @@ $('access').onsubmit=async e=>{
 $('logout').onclick=()=>{api('session','DELETE').catch(()=>{});reset()};
 $('refresh').onclick=()=>refresh().catch(error);
 function refreshVisible(){
-  if(session&&!document.hidden&&!$('board').hidden&&!$('confirm').open)refresh(true).catch(error);
+  if(session&&!document.hidden&&(!$('board').hidden||!$('licensePage').hidden)&&!$('confirm').open)refresh(true).catch(error);
 }
 setInterval(refreshVisible,30000);
 document.addEventListener('visibilitychange',()=>{
@@ -236,3 +223,194 @@ for(const button of $('filters').children)button.onclick=()=>{
   show();
 };
 window.addEventListener('pagehide',reset);
+
+// The owner role is enforced by the private listener. Never persist the one-time reveal.
+let pageIndex=0,historyIndex=0,userIndex=0,selectedOwner='',selectedId='',members=[],stamp=0,revealTimer,filterTimer;
+const cap=s=>s.slice(0,1).toUpperCase()+s.slice(1);
+const date=t=>t?fmt.format(t):'—';
+const message=s=>$('premiumMessage').textContent=s;
+function hideIssued(){
+  clearTimeout(revealTimer);
+  $('newKeys').replaceChildren();$('reveal').hidden=true;
+  $('copyKeys').onclick=$('exportKeys').onclick=null;
+  $('generateKeys').disabled=false;
+}
+function clearPremium(){
+  stamp++;hideIssued();clearTimeout(filterTimer);
+  pageIndex=historyIndex=userIndex=0;members=[];selectedOwner=selectedId='';
+  $('keyForm').reset();$('secureAction').close();$('approveForm').reset();$('approveForm').onsubmit=null;
+  $('actionSummary').textContent=$('actionIssue').textContent='';
+  for(const k of ['keySearch','keyTier','keyState','userSearch','userPlan'])$(k).value='';
+  for(const k of ['premiumStats','premiumUsers','premiumEvents','newKeys','trends'])$(k).replaceChildren();
+  $('keyTable').tBodies[0].replaceChildren();
+  $('licensePage').hidden=true;message('');
+}
+async function clipboard(text){
+  try{await navigator.clipboard.writeText(text);message('Copied. Clear your clipboard after delivering the key.')}
+  catch{message('Clipboard access denied. Select the key to copy it manually.')}
+}
+function revealKeys(keys){
+  hideIssued();
+  $('generateKeys').disabled=true;$('reveal').hidden=false;
+  for(const key of keys){
+    const line=make('div','','licenseTools'),copy=make('button','Copy');
+    copy.onclick=()=>clipboard(key.code);
+    line.append(make('code',key.code),make('span',cap(key.tier)+' · '+key.id.slice(0,10)),copy);
+    $('newKeys').append(line);
+  }
+  $('copyKeys').onclick=()=>clipboard(keys.map(k=>k.code).join('\n'));
+  $('exportKeys').onclick=()=>{
+    const csv=['identifier,tier,key',...keys.map(k=>[k.id,k.tier,k.code].join(','))].join('\r\n');
+    const url=URL.createObjectURL(new Blob([csv],{type:'text/csv;charset=utf-8'}));
+    const a=make('a','');a.href=url;a.download='Drift-keys.csv';a.click();setTimeout(()=>URL.revokeObjectURL(url),5000);
+  };
+  revealTimer=setTimeout(hideIssued,120000);
+  $('reveal').scrollIntoView({block:'nearest'});
+}
+async function premiumApi(body,key){
+  const current=session;
+  const response=await fetch('/admin/premium',{method:'POST',cache:'no-store',redirect:'error',body:JSON.stringify(body),
+    headers:{Authorization:'Bearer '+current,'Content-Type':'application/json',...(key?{'X-Drift-Confirm':key}:{})}});
+  const data=await response.json();
+  if(response.status===401&&current===session)reset();
+  if(!response.ok)throw Error(data.error||'Request failed. Check your connection.');
+  if(!session||current!==session||$('licensePage').hidden)throw Error('Account changed.');
+  return data;
+}
+function approvePremium(body,summary){
+  const dialog=$('secureAction'),btn=$('approvePremium'),input=$('approveKey');
+  body.request=Array.from(crypto.getRandomValues(new Uint8Array(16)),x=>x.toString(16).padStart(2,'0')).join('');
+  $('actionSummary').textContent=summary;$('actionIssue').textContent='';input.value='';
+  input.disabled=btn.disabled=$('cancelPremium').disabled=false;
+  dialog.oncancel=e=>{if(btn.disabled)e.preventDefault()};
+  $('cancelPremium').onclick=()=>dialog.close();
+  dialog.onclose=()=>{input.value='';$('approveForm').onsubmit=null};
+  $('approveForm').onsubmit=async e=>{
+    e.preventDefault();if(btn.disabled)return;
+    const pending=premiumApi(body,input.value);
+    input.value='';input.disabled=btn.disabled=$('cancelPremium').disabled=true;btn.textContent='Working…';
+    try{
+      const result=await pending;
+      if(!dialog.open)return;
+      dialog.close();
+      if(result.keys){revealKeys(result.keys);$('keyForm').reset()}
+      message(result.keys?'Keys generated. Save them now.':'Access updated.');
+      await loadPremium();refresh(true).catch(err=>message(err.message));
+    }catch(err){
+      if(dialog.open)$('actionIssue').textContent=err.message+' Check history before retrying an interrupted request.';
+    }finally{btn.textContent='Confirm';input.disabled=btn.disabled=$('cancelPremium').disabled=false}
+  };
+  dialog.showModal();input.focus();
+}
+function control(title,action,fn){
+  const b=make('button',title);b.dataset.op=action;b.onclick=fn;
+  if(['clear','disable','revoke'].includes(action))b.className='warnButton';
+  return b;
+}
+function focusHistory(owner='',id=''){
+  selectedOwner=owner;selectedId=id;pageIndex=historyIndex=0;
+  for(const k of ['keySearch','keyTier','keyState'])$(k).value='';
+  loadPremium().then(()=>$('eventTitle').scrollIntoView({block:'start'}));
+}
+function renderUsers(){
+  const query=$('userSearch').value.trim().toLowerCase().replace(/^@/,'');
+  const filter=$('userPlan').value;
+  const list=members.filter(a=>(a.id.includes(query)||a.name.toLowerCase().includes(query))&&
+    (!filter||(filter==='premium'?a.active:filter==='free'?!a.active:filter===a.tier)));
+  userIndex=Math.max(0,Math.min(userIndex,Math.ceil(list.length/30)-1));
+  const panel=$('premiumUsers');panel.replaceChildren();
+  if(!list.length)panel.append(make('p','No matching accounts.'));
+  for(const a of list.slice(userIndex*30,userIndex*30+30)){
+    const row=make('div','','licenseUser'),info=make('div',''),actions=make('div','','licenseTools');
+    info.append(make('b','@'+a.name),make('p',a.id));
+    const term=make('div',cap(a.tier));
+    const left=a.expires-a.serverNow;
+    if(a.expires)term.append(make('p',date(a.expires)+(left>0?' · '+Math.ceil(left/3600000)+' h left':'')));
+    actions.append(control('History','history',()=>focusHistory(a.id)));
+    if(a.tier!=='lifetime')actions.append(control(a.active?'Extend / upgrade':'Grant','grant',()=>{
+      const tier=$('userTier').value;
+      approvePremium({op:'grant',owner:a.id,tier},'Grant '+cap(tier)+' to @'+a.name+' ('+a.id+')? Timed access adds to the current term.');
+    }));
+    if(a.active)actions.append(control('Revoke all','clear',()=>approvePremium({op:'clear',owner:a.id},
+      'Revoke every active and queued grant for @'+a.name+' ('+a.id+')? To remove just one purchase, use its own row. Saved mixes stay intact.')));
+    row.append(info,term,actions);panel.append(row);
+  }
+  $('prevUsers').disabled=!userIndex;$('nextUsers').disabled=(userIndex+1)*30>=list.length;
+  $('userPage').textContent='Page '+(userIndex+1)+' · '+list.length+' accounts';
+}
+async function loadPremium(){
+  if(!session||$('licensePage').hidden)return;
+  const current=++stamp;
+  try{
+    const data=await premiumApi({op:'view',q:$('keySearch').value,state:$('keyState').value,tier:$('keyTier').value,
+      owner:selectedOwner,id:selectedId,page:pageIndex,history:historyIndex});
+    if(current!==stamp)return;
+    const names=new Map(accounts.map(a=>[a.id,a.name]));
+    members=data.users.map(a=>({...a,name:names.get(a.id)||a.id,active:!['free','expired'].includes(a.tier),serverNow:data.serverNow}));
+    renderUsers();
+    $('clearFilters').hidden=!selectedOwner&&!selectedId;
+    $('premiumStats').replaceChildren();
+    const labels={active:'Premium users',monthly:'Monthly',yearly:'Yearly',lifetime:'Lifetime',expired:'Expired accounts',
+      upcoming:'Ends in 30 days',total:'Keys issued',unused:'Unused',redeemed:'Redeemed',disabled:'Disabled',revoked:'Revoked',legacy:'Legacy terms'};
+    for(const [k,title] of Object.entries(labels)){
+      const tile=make('article','');tile.append(make('span',title),make('strong',data.stats[k]));$('premiumStats').append(tile);
+    }
+    $('trends').replaceChildren();
+    if(!data.trends.length)$('trends').append(make('p','No activations yet.'));
+    const max=Math.max(1,...data.trends.map(row=>row.n));
+    for(const row of data.trends){
+      const bar=make('meter','');bar.value=row.n/max;
+      const line=make('div','','licenseTools');line.append(make('span',row.month),bar,make('b',row.n));$('trends').append(line);
+    }
+    const table=$('keyTable').tBodies[0];table.replaceChildren();
+    for(const r of data.rows){
+      const row=table.insertRow(),cell=text=>{const td=row.insertCell();td.textContent=text;return td};
+      const ref=cell(r.id.slice(0,12));ref.title=r.id;ref.append(make('p',r.source));
+      cell(cap(r.tier)).append(make('p',cap(r.status),'licenseState'));
+      cell(r.owner?'@'+r.name+' · '+r.owner:'—');
+      cell(r.creator).append(make('p',date(r.created)));
+      cell(date(r.redeemed));cell(r.redeemed&&!r.ends?'Lifetime':date(r.ends));
+      cell([r.customer,r.ref,r.note].filter(Boolean).join(' · ')||'—');
+      const actions=cell('');actions.append(control('History','history',()=>focusHistory('',r.id)));
+      if(r.status==='unused'||r.status==='redeemed'){
+        const op=r.status==='unused'?'disable':'revoke';
+        actions.append(control(cap(op),op,()=>approvePremium({op,id:r.id},
+          cap(op)+' '+r.tier+' '+r.source+' '+r.id.slice(0,12)+(r.owner?' for @'+r.name:'')+'? '+(r.owner?'Only this grant is removed. Other valid terms are preserved.':'This cannot be undone.'))));
+      }
+    }
+    if(!data.rows.length)table.insertRow().insertCell().textContent='No matches';
+    $('prevKeys').disabled=!pageIndex;$('nextKeys').disabled=!data.more;$('keyPage').textContent='Page '+(pageIndex+1);
+    $('eventTitle').textContent='Transaction history'+(selectedOwner?' · '+(names.get(selectedOwner)||selectedOwner):selectedId?' · '+selectedId.slice(0,12):'');
+    $('premiumEvents').replaceChildren();
+    for(const e of data.events){
+      const evt=make('div','','licenseEvent');
+      evt.append(make('strong',e.action+' · '+cap(e.tier)),make('span',e.id.slice(0,12)+' · '+e.actor+(e.owner?' · '+(names.get(e.owner)||e.owner):'')),
+        make('span',date(e.at)+(e.ends?' → '+date(e.ends):'')));
+      $('premiumEvents').append(evt);
+    }
+    $('newer').disabled=!historyIndex;$('older').disabled=!data.older;$('historyPage').textContent='Page '+(historyIndex+1);
+  }catch(err){if(current===stamp)message(err.message)}
+}
+function openPremium(user){
+  $('board').hidden=true;$('licensePage').hidden=false;
+  if(user){$('userSearch').value=user.id;selectedOwner=user.id}
+  loadPremium().then(()=>{if(user)$('userSearch').scrollIntoView({block:'center'})});
+}
+$('managePremium').onclick=()=>openPremium();
+$('backAccounts').onclick=()=>{clearPremium();$('board').hidden=false;refreshVisible()};
+$('hideKeys').onclick=hideIssued;
+$('keyForm').onsubmit=e=>{
+  e.preventDefault();const count=Number($('quantity').value),tier=$('newTier').value;
+  approvePremium({op:'issue',count,tier,note:$('keyNote').value,ref:$('order').value,customer:$('customer').value},
+    'Generate '+count+' '+cap(tier)+' activation '+(count===1?'key':'keys')+'? Save the one-time result before leaving.');
+};
+$('keyState').onchange=$('keyTier').onchange=()=>{pageIndex=0;loadPremium()};
+$('keySearch').oninput=()=>{clearTimeout(filterTimer);pageIndex=0;filterTimer=setTimeout(loadPremium,300)};
+$('nextKeys').onclick=()=>{pageIndex++;loadPremium()};
+$('prevKeys').onclick=()=>{pageIndex--;loadPremium()};
+$('older').onclick=()=>{historyIndex++;loadPremium()};
+$('newer').onclick=()=>{historyIndex--;loadPremium()};
+$('prevUsers').onclick=()=>{userIndex--;renderUsers()};
+$('nextUsers').onclick=()=>{userIndex++;renderUsers()};
+$('userSearch').oninput=$('userPlan').onchange=()=>{userIndex=0;renderUsers()};
+$('clearFilters').onclick=()=>{selectedOwner=selectedId='';pageIndex=historyIndex=0;loadPremium()};

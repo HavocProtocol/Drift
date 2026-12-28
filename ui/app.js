@@ -587,7 +587,7 @@ $("prefs").onclick = () => {
     ["reduced", "Reduce motion", reduced],
     ["particles", "Scene particles", particles],
     ["react","Beat-reactive backgrounds",reactive],
-    ["cat","Dancing character",dancer],
+    ["cat",look.character==="owl"?"Dancing night owl":"Dancing headphone cat",dancer],
     ["chime","Startup sound",get("chime",true)],
     ...(mobile?[["reopen","Reopen last track",get("reopen",true)]]:[["sessionResume","Restore queue and playback",get("sessionResume",true)],["tray","Minimize to system tray",get("tray",false)]]),
     ["spectrum", "Audio spectrum", spectrum],
@@ -849,10 +849,6 @@ function skip(seconds) {
 }
 $("rew").onclick = () => skip(-10);
 $("fwd").onclick = () => skip(10);
-$("loop").onclick = () => {
-  deck.repeat(!deck.loop);
-  transport();
-};
 $("play").onclick = () => {
   if (deck.playing) deck.pause();
   else deck.play();
@@ -1257,7 +1253,7 @@ function exportDialog(saveInside=false,batch=null) {
           check();
           if(batch&&!await request("target",{name:track.name,format,inside:false,visual}))throw Error("Cannot start this export.");
           check();
-          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize);
+          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize,track);
           check();
           progress("Encoding " + format.toUpperCase(),92);
           file=await request("finish",{format,visual,height,spectrum,seconds});

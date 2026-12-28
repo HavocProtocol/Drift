@@ -2,11 +2,15 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Phone readiness and private HTTPS have been checked. Public operation is untested. Do not launch a paid service from this build.
 
+## Drift 2.4.0
+
+Read [Premium Management](PREMIUM.md) before upgrading. The dashboard adds calendar terms, one-time 12-character keys, account history and selective revocation. Payments and paid restrictions are disabled. The server also supports new effect parameters, reverse, normalization and visual layouts. Upgrade the server before clients. Test on a disposable directory, confirm recovery and retain the previous bundle.
+
 ## Drift 2.3.0 compatibility
 
 Upgrade the server before syncing the new EQ, color controls and non-destructive edit decisions. Clients keep source audio and custom visuals locally. Existing library and project formats remain readable. Run the backup and recovery checks with isolated data before deploying. Keep the previous server package and a current backup available.
 
-The optional Drift+ label only adds a profile badge. All tools and export formats remain free. The private dashboard can replace a membership with a timed or indefinite grant, remove it, or issue and revoke unused codes. Each change requires administrator confirmation. Share a new code privately when it appears. Only its verifier is stored. Unused codes expire after 30 days. A signed-in user can redeem a code once in **Account → Membership & codes**. It extends a timed membership from its current end date. Permanent grants are preserved. There are no charges or automatic renewals.
+Existing fixed-term and indefinite grants migrate automatically. Legacy 2.3 codes keep their original 30-day redemption window. Disable unused legacy codes through Premium Management → Legacy codes.
 
 ## What it does
 

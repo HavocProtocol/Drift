@@ -30,7 +30,7 @@ try{
     const req=r.request();
     if(!req.url().startsWith(origin+'/'))return r.abort();
     try{
-      const response=await page.request.fetch(backend+req.url().slice(origin.length),{method:req.method(),headers:req.headers()});
+      const response=await page.request.fetch(backend+req.url().slice(origin.length),{method:req.method(),headers:req.headers(),data:req.postDataBuffer()??undefined});
       await r.fulfill({response});
     }catch{
       // The browser aborts a pending notification when signing out.
@@ -69,17 +69,88 @@ try{
   }
   console.log('Live storage notifications passed at 4 KB and 8 KB with no refresh click.');
   await page.click('#refresh');
+  assert.equal(await page.locator('#managePremium').count(),1);
+  await page.click('#managePremium');await page.waitForSelector('#premiumStats article');
+  await page.fill('#quantity','2');await page.fill('#keyNote','Test <img>');
+  await page.click('#generateKeys');await page.fill('#approveKey',key);await page.click('#approvePremium');
+  await page.waitForSelector('#newKeys code');
+  assert.equal(await page.locator('#newKeys code').count(),2);
+  const issued=await page.locator('#newKeys code').first().textContent();
+  const [download]=await Promise.all([page.waitForEvent('download'),page.click('#exportKeys')]);
+  assert.ok(readFileSync(await download.path(),'utf8').includes(issued));await download.delete();
+  await page.click('#hideKeys');
+  assert.ok(!(await page.innerText('body')).includes(issued));
+  // Drive the actual shared app against this packaged server in fresh profiles.
+  // Only Discord's proof and native message transport are substituted.
+  async function openStudio(){
+    const studio=await browser.newPage({viewport:{width:393,height:840},hasTouch:true,reducedMotion:'reduce'});
+    const login=await fetch(backend+'/v1/session',{method:'POST',headers:{Authorization:'Bearer 2'}});
+    const access=(await login.json()).session;
+    let online=true;
+    await studio.exposeFunction('fixtureWorkspace',async data=>{
+      if(!online)return null;
+      const r=await fetch(backend+'/v1/workspace',{method:'POST',headers:{Authorization:'Bearer '+access,
+        'X-Drift-Change':Buffer.from(data).toString('base64')}});
+      return r.ok?await r.json():null;
+    });
+    await studio.route('**/*',r=>{
+      const u=new URL(r.request().url());
+      if(u.origin!=='https://studio.test'||!/^\/[\w.-]+\.(js|css|html|png|mp3|woff2|svg)$/.test(u.pathname))return r.abort();
+      return r.fulfill({path:path.resolve('ui',u.pathname.slice(1))});
+    });
+    await studio.addInitScript(()=>{
+      localStorage.setItem('drift.reduced','true');
+      window.DriftHost={send:async raw=>{
+        const m=JSON.parse(raw);
+        let value=null;
+        if(m.op==='session')value={space:'d'.repeat(32),name:'QA',home:'https://drift.test'};
+        if(m.op==='list')value=[];
+        if(m.op==='homeSync')value='Synced · 0 received · 0 sent';
+        if(m.op==='workspace')value=await window.fixtureWorkspace(m.data);
+        queueMicrotask(()=>deliver({id:m.id,value}));
+      }};
+    });
+    await studio.goto('https://studio.test/index.html');
+    await studio.waitForFunction(()=>!loading&&account?.member&&!account.busy&&!$('splash'));
+    await studio.click('#user');await studio.click('#membership');
+    return {studio,setOnline:state=>{online=state}};
+  }
+  const first=await openStudio(),studio=first.studio;
+  await studio.screenshot({path:path.join(process.argv[3],'activate.png')});
+  first.setOnline(false);
+  await studio.fill('#passCode',issued);await studio.click('#redeemPass');
+  await studio.waitForFunction(()=>$('codeMessage').textContent.includes('Reconnect'));
+  first.setOnline(true);
+  await studio.waitForFunction(()=>!account.busy);
+  await studio.fill('#passCode',issued);await studio.click('#redeemPass');
+  await studio.waitForSelector('#premiumStatus .plusMark');
+  await studio.waitForFunction(()=>!account.busy);
+  assert.ok(await studio.evaluate(code=>!JSON.stringify(localStorage).includes(code),issued));
+  await studio.close();
+  const restored=(await openStudio()).studio;
+  await restored.waitForSelector('#premiumStatus .plusMark');
+  assert.ok(await restored.evaluate(()=>hasMembership(account)&&!$('passCode').value));
+  await page.waitForSelector('#keyTable [data-op="revoke"]',{timeout:7000});
+  assert.equal(await page.locator('#keyTable img').count(),0);
+  await page.selectOption('#keyState','redeemed');
+  await page.waitForFunction(()=>document.querySelectorAll('#keyTable tbody tr').length===1);
+  await page.click('#keyTable [data-op="revoke"]');
+  await page.fill('#approveKey',key);await page.click('#approvePremium');
+  await page.waitForFunction(()=>document.getElementById('premiumStats').innerText.includes('Revoked')&&!document.querySelector('#keyTable [data-op="revoke"]'));
+  await restored.evaluate(()=>queueHome());
+  await restored.waitForFunction(()=>!hasMembership(account)&&!$('premiumStatus').querySelector('.plusMark'));
+  await restored.close();
+  console.log('Packaged Premium passed issuance, CSV, network failure, app activation, fresh sign-in, auto-refresh and revocation.');
+  await page.setViewportSize({width:390,height:840});
+  assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
+  await shot('premium-phone');await page.setViewportSize({width:1280,height:800});
+  await page.selectOption('#keyState','');await page.waitForSelector('#keyTable [data-op="disable"]');
+  await shot('premium-desktop');await page.click('#backAccounts');
   await page.getByRole('button',{name:'Change plan for violet.demo'}).click();
-  await page.fill('#planKey',key);
-  await page.locator('#confirm .primary').click();
-  await page.click('#codes');
-  await page.fill('#planKey',key);await page.click('#applyPlan');
-  await page.waitForSelector('#issued code');
-  await page.waitForSelector('#activeCodes button');await page.click('#activeCodes button');
-  await page.fill('#planKey',key);await page.click('#applyPlan');
-  await page.getByText('Code revoked.').waitFor();await page.click('#closePlan');
-  assert.equal(await page.locator('#issued code').count(),0);
-  await page.waitForSelector('#rows .premium');
+  await page.click('#premiumUsers [data-op="grant"]');
+  await page.fill('#approveKey',key);await page.click('#approvePremium');
+  await page.waitForSelector('#premiumUsers [data-op="clear"]');
+  await page.click('#backAccounts');await page.waitForSelector('#rows .premium');
   for(const [name,width,height] of [['dashboard-preview',1280,800],['dashboard-phone',393,850]]){
     await page.setViewportSize({width,height});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));

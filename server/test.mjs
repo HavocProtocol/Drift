@@ -381,6 +381,9 @@ test('private premium API • calendar renewal, concurrent use, device restore, 
   const ws=(token,code)=>call(app,'/v1/workspace',token,'POST',null,{
     'X-Drift-Change':Buffer.from(JSON.stringify(code?{op:'redeem',code}:{op:'read'})).toString('base64')});
   const client=await login(one),other=await login(two),device=await login(one);
+  const membership=await call(app,'/v1/workspace',client,'POST',null,{
+    'X-Drift-Change':Buffer.from(JSON.stringify({op:'membership',owner:two})).toString('base64')});
+  assert.equal(membership.member?.plan,'free');assert.ok(!membership.documents);
   const manage=(op,args={},confirm=adminKey)=>call(server,'/admin/premium',admin,'POST',{request:secret(),op,...args},{'X-Drift-Confirm':confirm});
   const list=()=>call(server,'/admin/premium',admin);
   assert.equal((await call(app,'/admin/premium',admin)).status,404);
@@ -442,4 +445,40 @@ test('private premium API • calendar renewal, concurrent use, device restore, 
   assert.equal((await ws(fresh,e.code)).member.expires,Date.UTC(2029,2,28,18));
   for(let n=0;n<5;n++)await ws(fresh,'not-valid');
   assert.equal((await ws(fresh,'not-valid')).status,429);
+});
+
+test('existing fixed and permanent memberships migrate once and account deletion unlinks records',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {memberships}=await import('./membership.mjs');
+  const db=new DatabaseSync(':memory:');t.after(()=>db.close());
+  let clock=Date.UTC(2028,1,29,16);
+  db.exec("PRAGMA foreign_keys=ON; CREATE TABLE accounts(owner TEXT PRIMARY KEY,plan TEXT NOT NULL,name TEXT DEFAULT '');"+
+    "CREATE TABLE grants(owner TEXT PRIMARY KEY REFERENCES accounts(owner) ON DELETE CASCADE,expires INTEGER NOT NULL);");
+  for(const id of [one,two])db.prepare("INSERT INTO accounts(owner,plan) VALUES(?,'premium')").run(id);
+  db.prepare("INSERT INTO grants VALUES(?,?)").run(one,clock+3600000);
+  const options={db,now:()=>clock,budget(){},audit(){},changed(){}};
+  const first=memberships(options);
+  assert.equal(first.status(one).expires,clock+3600000);
+  assert.equal(first.status(two).tier,'lifetime');
+  const again=memberships(options);
+  assert.equal(again.view().events.length,2);
+  const action=(op,args)=>again.manage({op,request:secret(),...args},()=>{});
+  const {keys}=await action('issue',{tier:'yearly',count:1,note:'order',customer:'Example',ref:'reference'});
+  assert.equal((await again.redeem(two,keys[0].code)).reason,'lifetime');
+  clock+=3600000;
+  assert.equal(again.status(one).plan,'free');
+  const winner=await again.redeem(one,keys[0].code);
+  assert.equal(winner.member.expires,Date.UTC(2029,1,28,17));
+  assert.equal(again.view({q:'order'}).rows.length,1);
+  assert.equal(again.view({owner:one}).events.length,3);
+  db.prepare('DELETE FROM accounts WHERE owner=?').run(one);
+  assert.equal(again.view({q:'order'}).rows.length,0);
+  assert.equal(again.view({owner:one}).events.length,0);
+  assert.equal((await again.redeem(two,keys[0].code)).reason,'revoked');
+  await action('clear',{owner:two});
+  const next=await action('issue',{tier:'monthly',count:1});
+  db.prepare("INSERT INTO accounts(owner,plan) VALUES(?,'free')").run(one);
+  const race=await Promise.all([one,two].map(id=>again.redeem(id,next.keys[0].code)));
+  assert.equal(race.filter(r=>r.accepted).length,1);
+  assert.equal(again.view().stats.active,1);
 });

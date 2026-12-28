@@ -2,6 +2,15 @@
 
 Drift is a remix studio for Windows, Android and iPhone. Start with the included track, **Midnight Drive**, or open a song of your own.
 
+## 2.4.0 development preview
+
+The published version stays at [2.3.0](https://github.com/HavocProtocol/Drift/releases/tag/v2.3.0) until a release is requested. All tools remain free. The preview uses the existing Windows, Android and iOS hosts.
+
+- **Queue → Playback settings** offers repeat, shuffle, gapless transitions, crossfade, a sleep timer and an A–B loop. Drag rows or use the arrow controls. Recent selections and playback state resume paused. Up to 50 file references are kept on the device. Disable the reopen setting to forget them. A provider can deny persistent access or move files. The first 1.5 MiB of supported files can supply ID3v2.3/2.4 title, artist, album and JPEG or PNG artwork. Long tracks on low-memory devices can use ordinary transitions.
+- **Edit audio** offers waveform zoom, scrolling, beat markers, tempo estimation, snapping, selection preview, trim and cut history, edge-silence removal, peak normalization and reverse. Preview plays the selected source interval. Apply edits to hear the processed result. Equalizer adds compression, peak limiting, distortion and chorus. Open a saved project to save the current state as another version. The original media remains local.
+- **Visuals → Design your visual** adjusts colors, image filters, response to beats, particles, spectrum layout, dancer, caption and title or artist overlays. Choose the owl or the original headphone cat. Save looks locally or share a JSON preset. Custom media is excluded. Select MP4 to choose a landscape, short-form portrait, square or custom even-sized frame. Hardware support, RAM and available storage vary. Start at 720p on a 4 GB laptop.
+- **Account → Drift+** shows verified membership and accepts one-time codes from a compatible server. Drift+ currently provides an optional account badge. There are no payments or restricted editing tools. Read [Premium Management](server/PREMIUM.md) for setup, migration, safety and validation. An older server can still sync compatible projects. Drafts with newer settings stay local until the server is upgraded.
+
 Drift's own application and server code is licensed under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only). Third-party components retain their respective licenses. See [third-party sources and notices](THIRD_PARTY.md) and [artwork credits](Artwork.txt). The software license does not grant trademark rights.
 
 ## Install
@@ -67,7 +76,7 @@ To sign in, approve Discord in your browser and tap **Return to Drift**. You can
 
 ## Accounts and two-way sync
 
-Library editing and account tools require Drift 2.2.0 or later and an upgraded Drift Home. Use 2.3.0 on all devices to sync advanced project edits.
+Library editing and account tools require Drift 2.2.0 or later and an upgraded Drift Home. Use matching 2.4 clients and server to sync the new project effects and visual settings.
 
 1. Open **Account** or **Library**. Read the **Terms of Service**, check the agreement and choose **Continue with Discord**. Approve the request and return to Drift. Use the same account on each device. Email sign-in remains unavailable. Remixing and exporting files as a guest stays local.
 2. In connected builds, signing in automatically copies existing and new library mixes to Drift Home. Keep Drift open for transfers. **Save to library** queues the finished MP3 or MP4 immediately. The Library shows the current transfer state. Once uploaded, open Drift on another device to receive it. An open Library checks again every 12 seconds. Returning to the foreground or reconnecting also triggers a check.

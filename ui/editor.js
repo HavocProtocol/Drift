@@ -394,7 +394,7 @@ function batchSelection(items){
     items.map((t,i)=>'<label><input type="checkbox" data-batch="'+i+'" '+(i<50?'checked':'')+'><span>'+h(t.name)+(t===queue[index]?' · current':'')+'</span></label>').join('')+
     '</div><p role="alert" id="batchIssue"></p>';
 }
-async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize){
+async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,track){
   const video=kind==='mp4';
   let mixed=await renderMix(buf,p,x=>progress('Rendering effects',(video?20:63)*x));
   check();
@@ -403,6 +403,6 @@ async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize)
   check();
   const seconds=mixed.duration,map=video?analyze(mixed):null;
   mixed=null;
-  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize);
+  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize,track);
   return seconds;
 }

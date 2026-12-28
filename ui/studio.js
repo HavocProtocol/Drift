@@ -198,6 +198,11 @@ async function syncHome(user){
   if(!user.ready||user.dirty){user.status='Syncing your library…';showConnection()}
   let delay=viewName==='shelf'?12000:45000;
   try{
+    // Restore access even if downloading a large library takes minutes or storage is full.
+    if(user.docs&&!memberState(user)){
+      try{await changeServer(user,{op:'membership'})}catch{ /* Older servers return the badge in read. */ }
+      if(account!==user||user.leaving)return;
+    }
     const message=await request('homeSync');
     if(user!==account)return;
     const metaChanged=await refreshWorkspace(user);
@@ -214,6 +219,7 @@ async function syncHome(user){
       account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Drift Home account removed');return;
     }
     user.expired=/session expired|sign in again/i.test(problem);
+    if(user.expired||/suspended/i.test(problem)){membershipCache.delete(user);refreshMembership()}
     user.status=user.expired?'Session expired. Sign out and sign in again.':
       /limit|storage|conflict|different mixes|suspended|needs an update|updated server/i.test(problem)?problem:
       'Saved on this device · Retrying connection…';

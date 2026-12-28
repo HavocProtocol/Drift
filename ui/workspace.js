@@ -315,10 +315,10 @@ function refreshMembership(){
   if(!$('premiumStatus'))return;
   const label={monthly:'Monthly',yearly:'Yearly',lifetime:'Lifetime',legacy:'Existing term'};
   $('premiumStatus').innerHTML=active?'<span class="plusMark">Drift+</span> '+label[m.tier]:m?'Free':'Waiting for Drift Home';
-  const days=active?Math.floor(m.left/86400000):0;
+  const minutes=active?Math.ceil(m.left/60000):0,days=Math.floor(minutes/1440);
   $('premiumTerm').textContent=!m?'Reconnect to verify this account. All tools remain free.':
     !active?(m.expires?'This term has ended. Renew with a new key.':'All studio tools are included.'):
-    m.expires?'Ends '+new Date(m.expires).toLocaleString()+(m.modern?' · '+(days?days+'d ':'')+Math.floor(m.left/3600000%24)+'h '+Math.ceil(m.left/60000%60)+'m left':''):
+    m.expires?'Ends '+new Date(m.expires).toLocaleString()+(m.modern?' · '+(days?days+'d ':'')+Math.floor(minutes/60%24)+'h '+minutes%60+'m left':''):
     'No expiration. You won’t need another key.';
   $('premiumInput').hidden=active&&m.tier==='lifetime';
   if(!$('redeemPass').disabled)$('redeemPass').textContent=active?'Extend or upgrade':'Activate Drift+';
@@ -369,7 +369,7 @@ function showMembership(user,success=''){
     if(!/^(?:[A-Z0-9]{4}-){2}[A-Z0-9]{4}$/.test(code)&&!/^DRIFT-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/.test(code)){
       message.textContent='This key is invalid. Enter all 12 letters and numbers.';return;
     }
-    if(!user.member?.modern&&!code.startsWith('DRIFT-')){
+    if(!user.member?.modern&&!/^DRIFT-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/.test(code)){
       message.textContent='Reconnect to an updated Drift Home before activating this key.';queueHome();return;
     }
     submit.disabled=input.disabled=$('pasteKey').disabled=true;

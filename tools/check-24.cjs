@@ -6,7 +6,34 @@ module.exports=async function check24(browser,url,phase){
   page.on('pageerror',e=>errors.push(e.message));
   try{
     await page.addInitScript(()=>localStorage.setItem('drift.reduced','true'));
+    if(phase==='resume'){
+      await page.addInitScript(()=>{
+        window.DriftHost={send:raw=>{
+          const {op,id,data}=JSON.parse(raw);
+          let value=null;
+          if(op==='saveQueue'){sessionStorage.order=data;value=true}
+          if(op==='readQueue')value=JSON.parse(sessionStorage.order||'[]').map(k=>k>=0?{key:0,name:'Resume me',url:'demo.mp3',format:'MP3'}:null);
+          queueMicrotask(()=>deliver({id,value}));
+        }};
+      });
+    }
     await page.goto(url);
+    if(phase==='resume'){
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      await page.evaluate(async()=>{
+        queue.push({key:1,name:'Resume me',url:'demo.mp3',format:'MP3'});
+        await loadTrack(1);setParams({...neutral,speed:.95,pitch:-1,chorus:25});
+        deck.seek(2.5);transport();
+      });
+      await page.reload();
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      assert.ok(await page.evaluate(()=>index===1&&!deck.playing&&deck.time===2.5&&params.chorus===25&&queue[index].key===0));
+      await page.evaluate(()=>{put('reopen',false);forgetListening()});
+      await page.reload();
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      assert.ok(await page.evaluate(()=>index===0&&queue.length===1&&!get('listening',null)));
+      assert.deepEqual(errors,[]);console.log('Queue bookmark remapping, paused resume, effects and opt-out passed');return;
+    }
     await page.waitForFunction(()=>!loading&&deck.buf&&art.length===7&&!$('splash'));
     const result=await page.evaluate(async phase=>{
       function check(value,name){if(!value)throw Error(name)}
