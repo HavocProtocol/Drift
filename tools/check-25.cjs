@@ -12,6 +12,14 @@ module.exports=async(browser,url)=>{
     const a=editedBuffer(deck.buf,{start:1,end:2,cuts:[],fadeIn:0,fadeOut:0});
     const l=clip25(0,a,0),r=split25(l,.4);
     const merged=await bounce25([l,r],[a]);
+    const trace=analyze(merged,true).sample(.25);
+    const at=Math.floor(.25*merged.sampleRate);
+    const wave=merged.getChannelData(0);
+    for(let i=0;i<128;i++){
+      const sample=wave[at+Math.floor(i*merged.sampleRate/(60*128))];
+      if(trace.trace[trace.traceAt+i]!==Math.round(127*Math.max(-1,Math.min(1,sample))))throw Error('Wrong scope sample');
+    }
+    if(analyze(merged).sample(0).trace)throw Error('Retained unneeded scope data');
     const untouched=await bounce25([clip25(0,a,0)],[a]);
     let max=0;
     for(let i=0;i<merged.length;i++)max=Math.max(max,Math.abs(merged.getChannelData(0)[i]-untouched.getChannelData(0)[i]));
@@ -31,7 +39,7 @@ module.exports=async(browser,url)=>{
   await p.waitForFunction(()=>document.querySelectorAll('.lane')[1].children.length===1);
   await p.screenshot({path:'layers25.png'});
   await p.click('#apply25');
-  await p.waitForFunction(()=>!dialog.open);
+  await p.waitForFunction(()=>!dialog.open&&!$('layers25'));
   assert.ok(await p.evaluate(()=>Math.abs(deck.length-2.25)<.001&&arrangements.has(queue[index])));
   await p.click('#visuals');await p.click('#creator25');
   await p.click('#type25');await p.fill('#word25','Temporary caption');
@@ -53,7 +61,11 @@ module.exports=async(browser,url)=>{
   await p.setViewportSize({width:390,height:844});
   await p.screenshot({path:'creator25.png'});
   assert.ok(await p.evaluate(()=>dialog.scrollWidth<=dialog.clientWidth+1));
-  await p.click('#finishCreator');await p.click('#prefs');
+  await p.click('#clearDesign');
+  assert.ok(await p.evaluate(()=>v25.lyrics.length&&v25.layers.length&&v25.scenes.length));
+  await p.click('#clearDesign');
+  assert.ok(await p.evaluate(()=>!v25.lyrics.length&&!v25.layers.length&&!v25.scenes.length));
+  await p.click('#finishCreator');await p.waitForFunction(()=>!$('composer'));await p.click('#prefs');
   await p.selectOption('#previewMode','low');await p.selectOption('#powerSave','yes');
   assert.ok(await p.evaluate(()=>compactMemory&&powerSave));await p.click('#dismiss');
   await p.click('#export');await p.click('[data-kind="mp4"]');

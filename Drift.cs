@@ -153,6 +153,11 @@ partial class Studio:Form {
     }
     async Task OpenWeb(){
         #if TEST
+        // Verify a cold install with the bundled bytes before allocating the
+        // browser processes. Keep startup pressure out of playback timings.
+        var cold=Stopwatch.StartNew();
+        await Task.Run(()=>BundledFFmpeg());
+        File.AppendAllText("encoder-test.log","Encoder ready in "+cold.ElapsedMilliseconds+" ms\n");
         var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(Environment.CurrentDirectory,"qa-profile"),new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required --mute-audio"));
 #else
         var env=await CoreWebView2Environment.CreateAsync(null,Path.Combine(App.Home,"Studio"),new CoreWebView2EnvironmentOptions("--autoplay-policy=no-user-gesture-required"));
@@ -576,6 +581,10 @@ partial class Studio:Form {
             if(await view.CoreWebView2.ExecuteScriptAsync(expression)=="true")return;
             await Task.Delay(100);
         }while(timer.ElapsedMilliseconds<limit);
+        if(description=="WAV import"){
+            var state=await view.CoreWebView2.ExecuteScriptAsync("JSON.stringify({index,loading,locked,seconds:deck.length,dialog:dialog.open})");
+            File.AppendAllText("native.log","Import state "+state+"\n");
+        }
         throw new Exception("Windows test timed out: "+description);
     }
     async Task SelfTest(){
@@ -600,7 +609,10 @@ partial class Studio:Form {
         paths.Add(Path.GetFullPath("sample.wav"));
         File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.length,inner.innerText,window.innerWidth,window.innerHeight])")+"\n");
         await web.ExecuteScriptAsync("addTracks([{key:0,name:'Test',format:'WAV'}])");
-        await WaitForCheck("!loading && index===1 && Math.abs(deck.length-5)<0.05","WAV import");
+        await WaitForCheck("!loading && (index===1 || dialog.open)","WAV import",90000);
+        if(await web.ExecuteScriptAsync("index===1 && Math.abs(deck.length-5)<0.05")!="true"){
+            throw new Exception("QA WAV import did not load the five-second fixture.");
+        }
         if(!BundledFFmpeg().StartsWith(Path.Combine(App.Home,"encoders")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
             throw new Exception("Unexpected encoder location.");
         File.AppendAllText("native.log","WAV imported with bundled FFmpeg\n");

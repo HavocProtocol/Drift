@@ -404,7 +404,7 @@ async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,
   await sendPCM(mixed,async data=>{if(runningJob)await runningJob.step(check);check();return sendMedia('pcm',data)},
     x=>progress('Writing audio',video?20+6*x:63+28*x));
   check();
-  const seconds=mixed.duration,map=video?analyze(mixed):null;
+  const seconds=mixed.duration,map=video?analyze(mixed,v25.style==='scope'):null;
   mixed=null;
   if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize,track,opt);
   return seconds;

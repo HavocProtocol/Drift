@@ -73,6 +73,16 @@ function spectral25(c,w,h,t,b){
       if(style==='stars')c.fillRect(x*radius*w/unit,y*radius*h/unit,unit*.004,unit*.004);
       else {c.beginPath();c.moveTo(x*radius,y*radius);c.lineTo(x*(radius+amp(i)*unit*.09),y*(radius+amp(i)*unit*.09));c.stroke()}
     }
+  }else if(style==='scope'){
+    const samples=b.trace||deck.buf?.getChannelData(0);
+    const start=b.trace?b.traceAt:Math.floor(t*active().speed*SR);
+    const stride=b.trace?1:SR/(60*128),scale=b.trace?1/127:1;
+    c.beginPath();
+    for(let i=0;i<128;i++){
+      const sample=samples?.[start+Math.floor(i*stride)]||0;
+      c.lineTo(w*(i/127-.5)*.9,clamp(sample*scale,-1,1)*unit*.35);
+    }
+    c.stroke();
   }else if(style==='rings'){
     for(let j=1;j<=4;j++){
       c.beginPath();for(let i=0;i<128;i++){
@@ -92,7 +102,6 @@ function spectral25(c,w,h,t,b){
       for(let i=0;i<128;i++){
         const x=w*(i/127-.5)*.9,s=amp(i/2)*unit*.24;
         if(style==='mirror'){c.moveTo(x,-s);c.lineTo(x,s)}
-        else if(style==='scope')c.lineTo(x,s*Math.sin(i*.31+t*9)*Math.cos(i*.45+t));
         else c.lineTo(x,s*Math.sin(i*.12+t*3+j*.75));
       }
       c.stroke();
@@ -199,7 +208,7 @@ function videoCreator25(){
   function stop(){cancelAnimationFrame(raf);deck.pause();transport()}
   function save(){draft25();last=0;paint()}
   function issue(msg){$('issue25').textContent=msg}
-  dialog.addEventListener('close',()=>{stop();draft25();last=0},{once:true});
+  dialog.addEventListener('close',()=>{stop();draft25();last=0;cv.width=1;cv.closest('#composer')?.remove()},{once:true});
   $('playCreator').onclick=()=>{if(deck.playing){stop();paint()}else{deck.seek(now*active().speed);deck.play();tick()}};
   $('movieHead').oninput=async e=>{
     stop();now=+e.target.value;deck.seek(now*active().speed);
@@ -302,7 +311,7 @@ function videoCreator25(){
     $('sceneList').innerHTML=v25.scenes.map((n,i)=>'<button class="secondary" data-cut="'+i+'">'+h(scenes[n])+' ×</button>').join('');
     $('sceneList').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{v25.scenes.splice(i,1);playlist();save()});
     for(const n of v25.scenes)if(!sceneImages.has(n)){
-      const img=new Image();img.onload=paint;img.src=art[n];sceneImages.set(n,img);
+      const img=new Image();img.onload=()=>{img.onload=null;paint()};img.src=art[n];sceneImages.set(n,img);
     }
   }
   $('sceneAdd').onclick=()=>{if(v25.scenes.length<12){v25.scenes.push(+$('scene25').value);playlist();save()}};
@@ -335,8 +344,16 @@ function videoCreator25(){
       else{const a=document.createElement('a');a.href=url;a.download='Drift.jpg';a.click()}
     }catch(e){issue(e.message)}
   };
-  $('clearDesign').onclick=()=>{
-    if(!confirm('Remove this design’s layers, scenes and subtitles?'))return;
+  // Native WebViews do not all provide JavaScript confirm dialogs.
+  const clear=$('clearDesign');
+  let armed=0;
+  clear.onclick=()=>{
+    if(!armed){
+      clear.textContent='Confirm clear';issue('Clear all layers, scenes and subtitles?');
+      armed=setTimeout(()=>{clear.textContent='Clear design';armed=0;if(clear.isConnected)issue('')},5000);
+      return;
+    }
+    clearTimeout(armed);armed=0;clear.textContent='Clear design';issue('');
     v25.lyrics=[];v25.layers=[];v25.scenes=[];v25.style='none';box.value='';$('spectrum25').value='none';panel();playlist();save();
   };
   $('finishCreator').onclick=()=>dialog.close();

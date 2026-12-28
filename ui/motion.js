@@ -1,13 +1,19 @@
 "use strict";
 // Beat detector. Positive spectral flux over a low pass and two residual bands.
 // Keep a local energy estimate so quiet passages can still trigger a step.
-function analyze(buf){
+function analyze(buf,captureTrace=false){
   const a=buf.getChannelData(0),b=buf.getChannelData(buf.numberOfChannels-1),rate=buf.sampleRate;
   const fps=60,n=Math.ceil(buf.duration*fps),pulses=new Float32Array(n),energies=new Float32Array(n),low=new Float32Array(n);
   const hits=[],bands=new Float32Array(n*16);
+  // Only an oscilloscope export needs samples after the full mix is released.
+  const trace=captureTrace?new Int8Array(n*128):null;
   let bass=0,mid=0,prev=0,ref=.02,prevScore=0,avg=.01,prevHigh=0,envelope=0;
   for(let i=0;i<n;i++){
     const j0=Math.floor(i*rate/fps),end=Math.min(a.length,Math.floor((i+1)*rate/fps));
+    if(trace)for(let j=0;j<128;j++){
+      const y=a[j0+Math.floor(j*rate/(fps*128))]||0;
+      trace[128*i+j]=Math.round(127*Math.max(-1,Math.min(1,y)));
+    }
     let x=0,y=0,z=0;
     for(let j=j0;j<end;j++){
       const v=.5*(a[j]+b[j]);bass+=.021*(v-bass);mid+=.18*(v-mid);
@@ -31,7 +37,7 @@ function analyze(buf){
   }
   return {hits,sample(t){
     const q=Math.max(0,Math.min(n-1.0001,t*fps)),i=q|0,r=q-i;
-    return {kick:pulses[i]*(1-r)+(pulses[i+1]||0)*r,step:count[i],bass:low[i],energy:energies[i],bands,offset:i*16};
+    return {kick:pulses[i]*(1-r)+(pulses[i+1]||0)*r,step:count[i],bass:low[i],energy:energies[i],bands,offset:i*16,trace,traceAt:i*128};
   }}
 }
 const still={kick:0,bass:0,energy:0,step:0};
@@ -56,13 +62,16 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
     const left=(w-W)/2+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
     const filter=style&&(style.brightness!==100||style.blur||style.saturation!==100)?
       'brightness('+style.brightness+'%) saturate('+style.saturation+'%) blur('+(style.blur*Math.min(w,h)/400)+'px)':'none';
-    if(record&&filter!=='none'){c.save();c.filter=filter;c.drawImage(photo,left,top,W,H);c.restore()}
-    else if(record)c.drawImage(photo,left,top,W,H);
-    else if(photo.style.filter!==filter)photo.style.filter=filter;
+    if(record){
+      if(!v25.scenes.length){
+        if(filter!=='none'){c.save();c.filter=filter;c.drawImage(photo,left,top,W,H);c.restore()}
+        else c.drawImage(photo,left,top,W,H);
+      }
+    }else if(photo.style.filter!==filter)photo.style.filter=filter;
     if(!record){photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+z+')';}
     X=left+W*cx;Y=top+H*cy;
   }
-  if(v25.scenes.length)overlayScene25(c,w,h,t);
+  if(v25.scenes.length)overlayScene25(c,w,h,record?t:deck.time/active().speed);
   if(!stillMode){
     c.save();c.globalCompositeOperation='screen';
     light(c,X,Y,w*(.17+k*.055),warm,.13+.29*k+.05*Math.sin(1.7*t));
@@ -182,7 +191,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
   const movie=source instanceof HTMLVideoElement,wasAt=source.currentTime;
   if(movie)source.pause();else await source.decode();
   let gif=null,frame=null,until=0,gi=0;
-  if(!movie&&visual===7&&window.ImageDecoder){
+  if(!v25.scenes.length&&!movie&&visual===7&&window.ImageDecoder){
     const res=await fetch(source.src);const blob=await res.blob();
     if(blob.type==='image/gif'){gif=new ImageDecoder({type:'image/gif',data:await blob.arrayBuffer()});await gif.tracks.ready}
   }
@@ -234,7 +243,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
       check();if(error)throw error;
       if(runningJob)await runningJob.step(check);
       let t=i/fps+(opt.start||0)/active().speed;
-      if(movie)await seekFrame(source,t%source.duration);
+      if(movie&&!v25.scenes.length)await seekFrame(source,t%source.duration);
       if(gif&&t>=until){
         do{frame?.close();frame=(await gif.decode({frameIndex:gi})).image;until+=Math.max(.02,(frame.duration||100000)/1e6);gi=(gi+1)%gif.tracks.selectedTrack.frameCount}while(t>=until)
       }

@@ -127,7 +127,12 @@ function layers25(){
     if(preview){preview.stop();preview.disconnect();preview=null}
     if($('preview25'))$('preview25').textContent='Preview mix';
   }
-  dialog.addEventListener('close',stop,{once:true});
+  dialog.addEventListener('close',()=>{
+    stop();
+    // Detached editor callbacks otherwise keep every decoded layer alive.
+    buffers.length=0;
+    panel.remove();
+  },{once:true});
   function alert25(err){if(panel.isConnected)$('issue25').textContent=err.message||String(err)}
   function wrap(fn){
     return async()=>{

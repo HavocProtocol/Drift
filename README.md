@@ -2,9 +2,20 @@
 
 Drift is a remix studio for Windows, Android and iPhone. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-## 2.4.0 development preview
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.4.0.
 
-The published version stays at [2.3.0](https://github.com/HavocProtocol/Drift/releases/tag/v2.3.0) until a release is requested. All tools remain free. The preview uses the existing Windows, Android and iOS hosts.
+## 2.5.0 development preview
+
+The following changes are in development. All editing and export tools remain free.
+
+- **Settings → Performance** adjusts preview quality and battery use. Automatic mode uses a device memory estimate. Low memory reduces preview work and limits advance loading. Start with 720p on a 4 GB laptop. Windows and Android can prefer a hardware video encoder when supported.
+- **Edit audio → Multitrack & automation** combines up to four source files and 32 clips. Drag, split, duplicate, trim, crossfade, set markers and snap to beats. Mute or solo clips, match approximate levels and check peaks with Preview mix. Volume, pan, tape speed and reverb can change from start to end. Tape speed also changes pitch. Other effects include EQ, 8D rotation, tremolo, vibrato, phaser, flanger, vinyl flutter, tape saturation, bitcrusher and telephone. Apply the mix to use it in the studio. In low memory mode, the arrangement including effect tails can last five minutes, with eight minutes of source audio in total.
+- **Visuals → Video creator** previews landscape, portrait and square layouts. Drag text or artwork, set ending positions and sizes, add a record or cassette, load a font, cycle through scenes or pick an extra visualizer. Import LRC or SRT files or add lines at the playhead. Karaoke sweeps across each timed line. Save a thumbnail or choose the matching frame size in Export.
+- **Export** adds clip ranges, size estimates and selectable bitrates. Video supports 24, 30 and 60 fps. AAC audio uses an M4A container. Windows also offers WebM with VP9 and Opus. Pause and resume work between render steps, before final encoding. Device support and available storage affect the largest usable frame size.
+
+With playback restoration enabled, Drift keeps the most recent layer draft, video design and up to ten export settings on this device. Keep the same files in the same queue order. Reopen Multitrack and apply the draft to rebuild the mix. Reopen custom images and fonts after restarting. The design applies across tracks until you clear it. Queued jobs use the current mix and ask for a destination when opened. Interrupted exports restart from the beginning. Save a rendered mix to share the result through your library.
+
+## 2.4.0 features
 
 - **Queue → Playback settings** offers repeat, shuffle, gapless transitions, crossfade, a sleep timer and an A–B loop. Drag rows or use the arrow controls. Recent selections and playback state resume paused. Up to 50 file references are kept on the device. Disable the reopen setting to forget them. A provider can deny persistent access or move files. The first 1.5 MiB of supported files can supply ID3v2.3/2.4 title, artist, album and JPEG or PNG artwork. Long tracks on low-memory devices can use ordinary transitions.
 - **Edit audio** offers waveform zoom, scrolling, beat markers, tempo estimation, snapping, selection preview, trim and cut history, edge-silence removal, peak normalization and reverse. Preview plays the selected source interval. Apply edits to hear the processed result. Equalizer adds compression, peak limiting, distortion and chorus. Open a saved project to save the current state as another version. The original media remains local.
@@ -112,6 +123,10 @@ Drift uses the [Discord OAuth2 authorization code flow with S256 PKCE](https://d
 
 Open [the phone setup guide](server/Phone-Setup.html) or [the server instructions](server/README.md). The public release has a pilot endpoint configured. Direct local library sync stays available. For your own deployment, configure your HTTPS origin before building.
 
+## Website
+
+The standalone site in `web/` uses Node.js and serves only the listed public assets. In PowerShell 7 with FFmpeg available, run `$site = .\tools\package-site.ps1` and then `node tools/check-site.cjs $site` with the optional browser test dependencies installed. Deploy the resulting `$site.zip` separately from Drift Home. Use `node server.mjs` in the expanded directory with the host's assigned `PORT`. Discord joining is disabled until a server invite is available.
+
 ## Storage and builds
 
 Windows stores extracted files, settings and account libraries under `%LOCALAPPDATA%\Drift`. Android uses private app storage. Passwords are checked with salted PBKDF2-SHA256 verifiers. App sign-in controls access through the interface. Media files are not separately encrypted at rest. Protect access to the Windows user account and phone.
@@ -119,6 +134,7 @@ Windows stores extracted files, settings and account libraries under `%LOCALAPPD
 For developers, extract the source ZIP and run the following in PowerShell 7 on Windows.
 
 - `.\build.ps1` builds `bin\Drift.exe` with the .NET Framework x64 compiler and bundled WebView2 SDK libraries.
+- `node tools/check-ui.cjs --25` tests the mixer, video creator, local queue and render controls in a temporary browser profile. `.\verify.ps1` checks the native Windows host, including standalone encoder extraction and media formats. Run `.\tools\benchmark.ps1 -Runs 1` separately to measure playback and two short video exports.
 - `node tools/check-transfer.mjs` also checks two saves, downloads and server storage against a temporary loopback service.
 - `.\verify.ps1` builds an isolated test executable. It generates fixtures from the included demo and checks playback, five exports, guest restrictions, account creation and login, Library save, local sync startup and QR decoding. It requires FFmpeg and ffprobe.
 - `.\tools\test-android.ps1` builds a separately signed QA package with SDK Platform 36, Build Tools 36.0.0 and a JDK such as Temurin 21. It uses the bundled encoder archives. Use ANDROID_HOME and JAVA_HOME or pass -SdkDir and -JavaDir.
