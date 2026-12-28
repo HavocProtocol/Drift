@@ -30,6 +30,8 @@ static class App {
             Updates.WaitForRestart(args);
 #if TEST
             Home=Path.Combine(Environment.CurrentDirectory,"qa-runtime");
+#elif PREVIEW
+            Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift-Preview-2.5");
 #else
             Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift");
 #endif
@@ -104,6 +106,9 @@ partial class Studio:Form {
     public Studio(){
         Directory.CreateDirectory(session);
         Text="Drift";BackColor=Color.FromArgb(14,14,19);
+#if PREVIEW
+        Text="Drift Preview";
+#endif
         Icon=Icon.ExtractAssociatedIcon(Application.ExecutablePath);
         StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.None;
         double ratio=GetDpiForSystem()/96.0;

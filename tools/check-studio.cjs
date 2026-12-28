@@ -134,7 +134,10 @@ module.exports = async function checkStudio(page, url) {
     check(!!$("libraryLogin") && !$("create"), "No email registration from Library");
     $("join").click();check(!!$("discord") && !$("auth"), "Discord sign-in from Library");
     dialog.close();$("studioTab").click();
-    $("export").click(); check(inner.querySelectorAll("[data-kind]").length===4, "Guest export formats");dialog.close();
+    $("export").click();
+    const available=[...inner.querySelectorAll("[data-kind]")].map(el=>el.dataset.kind).sort();
+    check(available.join(',')==="flac,m4a,mp3,mp4,wav,webm","Guest export formats");
+    dialog.close();
     const audio = new AudioBuffer({length:44100,numberOfChannels:2,sampleRate:44100});
     for(let side=0;side<2;side++) {
       const channel=audio.getChannelData(side);

@@ -134,6 +134,7 @@ Windows stores extracted files, settings and account libraries under `%LOCALAPPD
 For developers, extract the source ZIP and run the following in PowerShell 7 on Windows.
 
 - `.\build.ps1` builds `bin\Drift.exe` with the .NET Framework x64 compiler and bundled WebView2 SDK libraries.
+- `.\build.ps1 -Preview` builds `bin\Drift-Preview.exe` with an isolated Windows profile and updates disabled. `.\tools\test-android.ps1` builds Drift Preview in the separate Android QA package. Stay signed out to try local editing with the demo. Signing in to either preview connects to the live service.
 - `node tools/check-ui.cjs --25` tests the mixer, video creator, local queue and render controls in a temporary browser profile. `.\verify.ps1` checks the native Windows host, including standalone encoder extraction and media formats. Run `.\tools\benchmark.ps1 -Runs 1` separately to measure playback and two short video exports.
 - `node tools/check-transfer.mjs` also checks two saves, downloads and server storage against a temporary loopback service.
 - `.\verify.ps1` builds an isolated test executable. It generates fixtures from the included demo and checks playback, five exports, guest restrictions, account creation and login, Library save, local sync startup and QR decoding. It requires FFmpeg and ffprobe.

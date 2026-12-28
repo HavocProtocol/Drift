@@ -85,7 +85,7 @@ sealed class Updates {
     }
 
     internal object Check(){
-#if TEST
+#if TEST || PREVIEW
         return new {disabled=true};
 #else
         if(Interlocked.Exchange(ref busy,1)!=0)throw new IOException("An update is already in progress.");

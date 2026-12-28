@@ -148,14 +148,14 @@ async function makeStretch(ctx, buf) {
     numberOfOutputs: 1,
     outputChannelCount: [2],
   });
-  await feedStretch(node,buf);
+  if(buf)await feedStretch(node,buf);
   return node;
 }
 async function feedStretch(node,buf) {
   const channels = Array.from({ length: Math.min(buf.numberOfChannels, 2) }, (_, i) =>
     buf.getChannelData(i).slice(),
   );
-  await node.addBuffers(
+  return node.addBuffers(
     channels,
     channels.map((c) => c.buffer),
   );
@@ -183,23 +183,29 @@ class Deck {
     this.pause();
     this.at = 0;
     if (this.stretch) {
-      await this.stretch.dropBuffers();
+      if(this.hasStretchAudio)await this.stretch.dropBuffers();
       this.stretch.disconnect();
       this.stretch.port.close();
     }
     this.buf = buf;
-    this.stretch = await makeStretch(this.ctx, buf);
+    // Plain playback uses AudioBufferSourceNode directly. Avoid another full
+    // stereo copy in the worklet until a speed or pitch change actually needs it.
+    this.hasStretchAudio=!plain(this.p);
+    this.stretch = await makeStretch(this.ctx, this.hasStretchAudio?buf:null);
     impulse(this.ctx);
   }
   // Long mixes otherwise retain a full second copy of both input channels in
   // the idle playback worklet while the offline worklet is also rendering.
   async parkStretch() {
-    if (this.playing || !this.stretch || this.length < 30) return false;
+    if (this.playing || !this.stretch || !this.hasStretchAudio || this.length < 30) return false;
     await this.stretch.dropBuffers();
+    this.hasStretchAudio=false;
     return true;
   }
   async restoreStretch() {
+    if(plain(this.p)||this.hasStretchAudio)return;
     await feedStretch(this.stretch, this.buf);
+    this.hasStretchAudio=true;
   }
   patch() {
     const r = (this.rack = rack(this.ctx, this.p));
@@ -213,6 +219,17 @@ class Deck {
       this.raw.connect(this.rack.input);
       this.raw.start(this.start, this.at);
     } else {
+      if(!this.hasStretchAudio){
+        // addBuffers and schedule use the same FIFO MessagePort. Send the
+        // samples first, even when a slider changes during a playing song.
+        const node=this.stretch;
+        this.hasStretchAudio=true;
+        feedStretch(node,this.buf).catch(err=>{
+          if(this.stretch!==node)return;
+          this.hasStretchAudio=false;
+          this.pause();transport();fail(err);
+        });
+      }
       this.stretch.connect(this.rack.input);
       this.move();
     }

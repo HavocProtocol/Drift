@@ -10,6 +10,18 @@ module.exports=async(browser,url)=>{
   await p.waitForFunction(()=>!!window.document.getElementById('play')&&!restoringList&&deck.buf&&!$('visuals').disabled);
   const mix=await p.evaluate(async()=>{
     const a=editedBuffer(deck.buf,{start:1,end:2,cuts:[],fadeIn:0,fadeOut:0});
+    const probe=new Deck(deck);
+    await probe.load(a);
+    try{
+      const buffered=async()=> (await probe.stretch.dropBuffers(0)).end;
+      if(await buffered()!==0)throw Error('Plain track copied to the processor on load');
+      probe.play();
+      if(await buffered()!==0)throw Error('Plain playback sent duplicate audio');
+      probe.set({...neutral,pitch:1});
+      if(await buffered()!==a.duration)throw Error('Pitch change missed audio');
+      probe.set(neutral);probe.set({...neutral,speed:.8});
+      if(await buffered()!==a.duration)throw Error('Speed change duplicated audio');
+    }finally{probe.pause();probe.stretch.port.close()}
     const l=clip25(0,a,0),r=split25(l,.4);
     const merged=await bounce25([l,r],[a]);
     const trace=analyze(merged,true).sample(.25);

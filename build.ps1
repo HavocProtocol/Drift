@@ -1,5 +1,6 @@
-param([switch]$Test)
+param([switch]$Test,[switch]$Preview)
 $ErrorActionPreference="Stop"
+if($Test -and $Preview){throw 'Choose either an automated test or an interactive preview.'}
 Push-Location $PSScriptRoot
 try {
   $null = New-Item -ItemType Directory -Force -Path bin
@@ -24,7 +25,9 @@ try {
   $flags=@('/nologo','/target:winexe','/optimize+','/platform:x64','/win32manifest:Drift.manifest','/win32icon:Drift.ico','/resource:bin\Drift.zip,Drift.zip','/r:System.dll,System.Core.dll,System.Drawing.dll,System.Windows.Forms.dll,System.Web.Extensions.dll,System.Web.dll,System.Security.dll,System.IO.Compression.dll,System.IO.Compression.FileSystem.dll,lib\Microsoft.Web.WebView2.Core.dll,lib\Microsoft.Web.WebView2.WinForms.dll')
   $flags+="/resource:$encoder,Drift.FFmpeg.zip"
   $flags+='/resource:update-public.txt,Drift.UpdateKey'
-  if($Test){ $flags+='/define:TEST';$flags+='/out:bin\DriftTest.exe'} else { $flags+='/out:bin\Drift.exe' }
+  if($Test){ $flags+='/define:TEST';$flags+='/out:bin\DriftTest.exe'}
+  elseif($Preview){ $flags+='/define:PREVIEW';$flags+='/out:bin\Drift-Preview.exe' }
+  else { $flags+='/out:bin\Drift.exe' }
   if($Test){$flags+='tools\Benchmark.cs'}
   & "$env:windir\Microsoft.NET\Framework64\v4.0.30319\csc.exe" @flags Drift.cs Library.cs Hub.cs Home.cs Updates.cs
   if($LASTEXITCODE -ne 0){throw "Compilation failed."}
