@@ -15,12 +15,13 @@ import org.json.*;
 import static java.nio.charset.StandardCharsets.UTF_8;
 class Account {
     final Main app;
+    final Context context;
     final SharedPreferences prefs;
     final File root;
     volatile String owner,user;
     volatile Socket active;
     final Home home;
-    Account(Main a){app=a;prefs=a.getSharedPreferences("drift",0);root=new File(a.getFilesDir(),"library");root.mkdirs();home=new Home(this);}
+    Account(Context a){context=a;app=a instanceof Main?(Main)a:null;prefs=a.getSharedPreferences("drift",0);root=new File(a.getFilesDir(),"library");root.mkdirs();home=new Home(this);}
     static byte[] random(int n){byte[] b=new byte[n];new SecureRandom().nextBytes(b);return b;}
     static String hex(byte[] b){StringBuilder s=new StringBuilder();for(byte x:b)s.append(String.format(Locale.US,"%02x",x&255));return s.toString();}
     static byte[] digest(byte[] b)throws Exception{return MessageDigest.getInstance("SHA-256").digest(b);}
@@ -74,7 +75,7 @@ class Account {
             "&grant_type=refresh_token&refresh_token="+Uri.encode(refresh),null);
         tokens(saved,result);home.invalidate();
     }
-    JSONObject session()throws Exception{return owner==null?null:new JSONObject().put("name",user).put("home",home.credential==null?null:home.origin);}
+    JSONObject session()throws Exception{return owner==null?null:new JSONObject().put("name",user).put("space",owner.substring(0,32)).put("home",home.credential==null?null:home.origin);}
     JSONObject login(JSONObject m)throws Exception{
         String mail=m.getString("email").trim().toLowerCase(Locale.ROOT),pw=m.getString("password");
         if(mail.length()>150||!mail.matches("[^\\s@]+@[^\\s@]+\\.[^\\s@]+")||pw.length()<12||pw.length()>128)throw new IOException("Use an email and a password of 12 to 128 characters.");
@@ -90,7 +91,7 @@ class Account {
     }
     void logout()throws Exception{
         if(!prefs.edit().remove(SIGNIN).commit())throw new IOException("Could not clear saved sign-in.");
-        saved=null;home.signOut();home.credential=null;owner=null;user=null;Socket s=active;if(s!=null)s.close();}
+        LibraryJob.cancel(context);saved=null;home.signOut();home.credential=null;owner=null;user=null;Socket s=active;if(s!=null)s.close();}
     void forget()throws Exception{prefs.edit().remove("link."+owner).apply();Socket s=active;if(s!=null)s.close();}
     File folder()throws IOException{
         String account=owner;if(account==null)throw new IOException("Sign in first.");
@@ -130,7 +131,7 @@ class Account {
         return true;
     }
     private void checkLogin()throws IOException{
-        if(canceled||app.isDestroyed()||Thread.currentThread().isInterrupted())throw new IOException("Discord sign-in canceled.");
+        if(canceled||(app!=null&&app.isDestroyed())||Thread.currentThread().isInterrupted())throw new IOException("Discord sign-in canceled.");
     }
     JSONObject api(String path,String form,String bearer)throws IOException{
         checkLogin();

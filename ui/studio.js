@@ -73,14 +73,14 @@ function signInNotice(id){
 }
 function showTerms(back){
   popup('Terms of Service','<article class="termsCopy">'+
-    '<p>Drift · Terms and privacy · 27 December 2026</p>'+
+    '<p>Drift · Terms and privacy · 28 December 2026</p>'+
     '<h3>Using Drift</h3><p>Use the studio and export to your device as a guest. Signing in enables your account library. Only use Discord if you meet its age and eligibility requirements. Get a parent or guardian’s permission where required.</p>'+
     '<h3>Your recordings</h3><p>You keep your rights. Only save, remix or distribute material you have permission to use. This includes music, artwork and recordings. You allow the service to store and transfer your saved mixes to operate your library. This does not grant rights to other people’s work.</p>'+
-    '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, plan and connection dates. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports and ordinary exports stay local.</p>'+
+    '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, avatar reference, plan and connection dates. It can request your Discord avatar. It stores your profile, library organization, new account presets, project settings and source filenames. A random installation ID, platform and last activity identify up to 20 recent devices for 90 days. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports and ordinary exports stay local.</p>'+
     (signInServer.startsWith('https://')?'<p>Service address<br>'+h(signInServer)+'</p>':'')+
-    '<h3>Automatic copies</h3><p>Keep Drift open and connected for transfers. It checks on sign-in, opening your library and saving a mix. Copies can use mobile data and device storage. Files may wait when offline or over a limit. A local deletion does not remove server copies. Missing mixes can download again. Keep your own backups.</p>'+
+    '<h3>Automatic copies</h3><p>Drift checks on sign-in, opening your library and saving a mix. Background transfers depend on your device and network. Allow time for sync before closing. Copies can use mobile data and device storage. Files may wait when offline or over a limit. Delete mix in Drift removes the server copy and matching files on connected 2.2 devices when they sync. Deleting files outside Drift can cause them to download again. Keep your own backups.</p>'+
     '<h3>Private devices</h3><p>Drift remembers your session using device-protected storage. Sign out on shared devices. Signing out clears the saved login and leaves local files on the device. Revoke Discord access in Discord’s Authorized Apps. Optional PC pairing transfers library files directly over a trusted network. Only scan your own PC code. Camera frames are read on the device and discarded.</p>'+
-    '<h3>Storage and requests</h3><p>Account records and mixes stay on the server until removed by the operator. Signing out or revoking Discord does not erase existing copies. For access, correction, removal or copyright concerns, contact the Drift maintainer through the HavocProtocol/Drift project on GitHub to arrange a private request. Never post account details, keys or media publicly.</p>'+
+    '<h3>Storage and requests</h3><p>Delete your account in Profile &amp; devices to remove live server data. A salted identifier blocks automatic re-registration. Device files and exports remain. Encrypted daily backups on the server rotate after seven successful snapshots. An administrative history with shortened identifiers is retained up to 30 days. Signing out or revoking Discord does not erase existing copies. For access, correction, removal or copyright concerns, contact the Drift maintainer through the HavocProtocol/Drift project on GitHub to arrange a private request. Never post account details, keys or media publicly.</p>'+
     '<h3>Responsible use</h3><p>Do not upload unlawful or harmful material, interfere with the service or access another person’s account. Access may be limited for abuse, maintenance or storage constraints. Availability and recovery are not guaranteed. These terms do not limit rights provided by law or the software licenses listed in About Drift.</p></article>'+
     '<button class="secondary full" id="termsBack">Back</button>');
   $('termsBack').onclick=back;
@@ -152,11 +152,12 @@ function login(startDiscord=false){
 }
 function signed(){$("user").classList.toggle("on",!!account);$('user').title=account?account.name:"Sign in"}
 function profile(){
-  popup('Your account','<div class="row">'+icon('circle-user-round',23)+'<strong>'+h(account.name)+'</strong></div>'+
+  popup('Your account',(connected()?'<div id="profileExtras"></div>':'<div class="row">'+icon('circle-user-round',23)+'<strong>'+h(account.name)+'</strong></div>')+
     '<p id="homeStatus" role="status"></p><p class="hint">Signing out leaves saved mixes on this device.</p>'+
     chip("pair","monitor-smartphone",mobile?"Pair with Windows":"Pair a phone","secondary full")+
     chip("signOut","log-out","Sign out","secondary full"));
   showConnection();
+  if(connected())profileTools();
   $('pair').onclick=pair;
   $('signOut').onclick=async()=>{
     const user=account;user.leaving=true;clearTimeout(homeRetry);
@@ -171,12 +172,15 @@ function profile(){
 // Collapse saves during a transfer into one immediate follow-up pass.
 let homeRetry;
 function startAccountServices(){
+  initWorkspace(account);
   if(account.home)queueHome();
   else backgroundSync();
 }
 function showConnection(){
   if(!account)return;
   const label=account.status||(account.home?'Connecting to Drift Home…':'Saved on this device');
+  const meter=$('transferMeter');
+  if(meter){meter.hidden=account.progress==null;meter.value=account.progress||0}
   if($('homeStatus'))$('homeStatus').textContent=label;
   if($('syncStatus'))$('syncStatus').textContent=label;
 }
@@ -195,20 +199,26 @@ async function syncHome(user){
   try{
     const message=await request('homeSync');
     if(user!==account)return;
+    const metaChanged=await refreshWorkspace(user);
+    if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
-    user.status='Library up to date';
-    if(viewName==='shelf'&&!/\b0 received\b/.test(String(message)))await showShelf(true);
+    user.status=user.conflict?'Review unsynced edits in Account':'Library up to date';
+    if(viewName==='shelf'&&(metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
   }catch(e){
     if(user!==account)return;
     const problem=String(e.message||'');
+    if(/account removed/i.test(problem)){
+      if(user.space)put(spaceKey(user),null);
+      account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Drift Home account removed');return;
+    }
     user.expired=/session expired|sign in again/i.test(problem);
     user.status=user.expired?'Session expired. Sign out and sign in again.':
-      /limit|storage|conflict|different mixes/i.test(problem)?problem:
+      /limit|storage|conflict|different mixes|suspended|needs an update|updated server/i.test(problem)?problem:
       'Saved on this device · Retrying connection…';
     user.failures=(user.failures||0)+1;
     delay=[3000,8000,20000,45000][Math.min(user.failures-1,3)];
   }finally{
-    user.busy=false;
+    user.progress=null;user.busy=false;
     if(user===account&&!user.leaving){
       showConnection();
       if(user.queued)queueHome();
@@ -326,8 +336,13 @@ async function showShelf(quiet=false){
   if(!quiet&&!account.busy)queueHome();
   const owner=account;
   const items=await request("list");if(viewName!=='shelf'||owner!==account)return;library=items;
+  if(owner.docs)return libraryTools(items);
   $('tools').innerHTML='<div class="row"><strong>'+library.length+' saved '+(library.length===1?'mix':'mixes')+'</strong></div><p id="syncStatus">'+h(account.name)+'</p>';showConnection();
-  $('list').innerHTML=library.map((x,i)=>'<div class="soundRow"><button class="pick" data-view="'+i+'"><span class="cover" style="background-image:url('+(art[x.visual]||art[0])+')">'+icon(x.format==='mp4'?'film':'play',18)+'</span><span class="details"><strong>'+h(x.name)+'</strong><small>'+h(x.format.toUpperCase())+' · '+time(x.seconds)+' · '+new Date(x.created).toLocaleDateString()+'</small></span></button><button class="iconbtn download" data-out="'+i+'" title="Export a copy">'+icon('download')+'</button></div>').join('')||'<div class="welcome">'+icon('disc-3',38)+'<h2>Your library is ready</h2><p>Choose Save mix to keep the current track here.</p></div>';
+  drawMixes();
+}
+function drawMixes(){
+  $('list').innerHTML=library.map((x,i)=>'<div class="soundRow"><button class="pick" data-view="'+i+'"><span class="cover" style="background-image:url('+(art[x.visual]||art[0])+')">'+icon(x.format==='mp4'?'film':'play',18)+'</span><span class="details"><strong>'+h(x.name)+'</strong><small>'+h(x.format.toUpperCase())+' · '+time(x.seconds)+' · '+new Date(x.created).toLocaleDateString()+(x.folder?' · '+h(x.folder):'')+'</small></span></button>'+(connected()?'<button class="subbtn editMix" data-edit="'+i+'">Edit</button>':'')+'<button class="iconbtn download" data-out="'+i+'" title="Export a copy">'+icon('download')+'</button></div>').join('')||'<div class="welcome">'+icon('disc-3',38)+'<h2>Your library is ready</h2><p>Choose Save mix to keep the current track here.</p></div>';
+  page.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editMix(library[+b.dataset.edit]));
   page.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>saveCopy(library[+b.dataset.out]));
   page.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{
     const x=library[+b.dataset.view];deck.pause();transport();refreshPlay();const url=await request('view',{file:x.file});

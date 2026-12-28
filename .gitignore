@@ -55,6 +55,9 @@ local.properties
 **/secrets/
 **/credentials/
 **/backups/
+**/backups-v1/
+*.dbx
+*.media
 **/.vs/
 *.ipa
 *.mobileprovision

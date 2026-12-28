@@ -35,7 +35,7 @@ final class Home {
     Home(Account a){
         account=a;
         String s=null;
-        try(BufferedReader r=new BufferedReader(new InputStreamReader(a.app.getAssets().open("ui/home-origin.txt"),UTF_8))){
+        try(BufferedReader r=new BufferedReader(new InputStreamReader(a.context.getAssets().open("ui/home-origin.txt"),UTF_8))){
             String value=r.readLine().trim();
             if(value.matches("https://[a-z0-9][a-z0-9.-]*[a-z0-9](:[0-9]{1,5})?")&&new URL(value).getPort()<=65535)s=value;
         }catch(Exception ignored){}
@@ -48,11 +48,13 @@ final class Home {
         c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+token);
         c.setRequestProperty("Accept-Encoding","identity");
         c.setRequestProperty("User-Agent","Drift/2.0");
-        if("POST".equals(method)){c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();}
+        if("POST".equals(method)&&path.equals("session")){c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();}
         return c;
     }
     static int check(HttpsURLConnection c)throws IOException{
         int status=c.getResponseCode();
+        if(status==403)throw new IOException("Account suspended. Contact the administrator.");
+        if(status==410)throw new Removed();
         if(status==401)throw new Unauthorized();
         if(status==413||status==507)throw new IOException("Drift Home storage or file limit reached.");
         if(status==409)throw new IOException("Another transfer or a conflicting recording prevented sync.");
@@ -88,6 +90,27 @@ final class Home {
           !(rec.getDouble("seconds")>0&&rec.getDouble("seconds")<=2500)||
           !rec.getString("sha256").matches("[a-f0-9]{64}"))throw new IOException("Invalid mix metadata.");
     }
+    static class Removed extends IOException{Removed(){super("Account removed. Sign in again.");}}
+    JSONObject workspace(String data,String device)throws Exception{
+        if(!device.matches("[a-f0-9]{32}")||data.length()>6000)throw new IOException("Invalid action.");
+        run(false);
+        HttpsURLConnection c=request("workspace","POST",session);
+        c.setRequestProperty("X-Drift-Device","Android/"+device);
+        c.setRequestProperty("X-Drift-Change",Base64.encodeToString(data.getBytes(UTF_8),Base64.NO_WRAP));
+        c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();
+        return json(c);
+    }
+    void progress(InputStream in,OutputStream out,long size,boolean upload)throws Exception{
+        byte[] b=new byte[65536];long done=0,tick=0;
+        while(done<size){
+            if(Thread.currentThread().isInterrupted())throw new InterruptedIOException();
+            int n=in.read(b,0,(int)Math.min(size-done,b.length));if(n<0)throw new EOFException();
+            out.write(b,0,n);done+=n;
+            long now=android.os.SystemClock.elapsedRealtime();
+            if(account.app!=null&&(now-tick>=300||done==size)){tick=now;account.app.transfer(upload,done,size);}
+        }
+        out.flush();
+    }
     String run(boolean sync)throws Exception{
         account.renew(false);
         try{return transfer(sync);}
@@ -113,6 +136,16 @@ final class Home {
         if(!sync)return "Account connected.";
         int sent=0,received=0;
         JSONObject index=json(request("items","GET",token));
+        JSONArray gone=index.optJSONArray("deleted");
+        HashSet<String> removed=new HashSet<>();
+        for(int i=0;gone!=null&&i<gone.length();i++){
+            JSONObject old=gone.getJSONObject(i);String name=old.getString("file");
+            if(!Account.valid(name)||!owner.equals(account.owner))throw new IOException("Invalid removal.");
+            File path=new File(dir,name);removed.add(name);
+            if(path.isFile()&&hash(path).equals(old.getString("sha256"))){
+                Files.delete(path.toPath());Files.deleteIfExists(new File(path+".meta").toPath());checked.remove(path);
+            }
+        }
         JSONArray remote=index.getJSONArray("items"),local=account.list(dir);
         HashSet<String> existing=new HashSet<>();
         for(int i=0;i<remote.length();i++){
@@ -125,7 +158,7 @@ final class Home {
         for(int i=0;i<local.length();i++){
             if(!owner.equals(account.owner)||credential!=auth)throw new IOException("Signed out.");
             JSONObject rec=local.getJSONObject(i);String name=rec.getString("file");
-            if(existing.contains(name))continue;
+            if(existing.contains(name)||removed.contains(name))continue;
             File file=new File(dir,name);
             if(file.length()>index.getLong("maximum")){tooLarge=true;continue;}
             HttpsURLConnection c=request("items/"+name,"PUT",token);
@@ -135,7 +168,7 @@ final class Home {
                 c.setRequestProperty("X-Drift-SHA256",checkFile(file));
                 c.setRequestProperty("X-Drift-Meta",Base64.encodeToString(rec.toString().getBytes(UTF_8),Base64.NO_WRAP));
                 try(InputStream in=new FileInputStream(file);OutputStream out=c.getOutputStream()){
-                    Account.stream(in,out,file.length());
+                    progress(in,out,file.length(),true);
                 }
                 if(check(c)==201)sent++;
             }finally{c.disconnect();}
@@ -157,7 +190,7 @@ final class Home {
                 check(c);
                 if(c.getContentLengthLong()!=size)throw new IOException("Size mismatch.");
                 try(InputStream in=c.getInputStream();OutputStream out=new FileOutputStream(tmp)){
-                    Account.stream(in,out,size);
+                    progress(in,out,size,false);
                 }
                 if(!owner.equals(account.owner)||auth!=credential||!hash(tmp).equals(digest))throw new IOException("Transfer interrupted or corrupt.");
                 Files.move(tmp.toPath(),file.toPath());account.meta(file,rec);received++;

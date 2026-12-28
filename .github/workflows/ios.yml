@@ -27,7 +27,7 @@ jobs:
   iphone:
     if: github.event.repository.private == false
     runs-on: ${{ inputs.apple_silicon && 'macos-26' || 'macos-26-intel' }}
-    timeout-minutes: 28
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -56,7 +56,7 @@ jobs:
         timeout-minutes: 6
         run: bash ios/smoke.sh boot
       - name: Check the studio and all export formats
-        timeout-minutes: 12
+        timeout-minutes: 18
         run: bash ios/smoke.sh test
       - name: Save the simulator screenshot
         if: always() && hashFiles('bin/ios/studio.png') != ''

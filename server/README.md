@@ -7,7 +7,7 @@ This is a self-hosted pilot for one trusted server and a small number of users. 
 - Connected builds verify Discord sign-in and update one record per Discord ID. The first connection date and existing plan are preserved.
 - After accepting the terms, clients automatically copy completed library MP3s and MP4s on sign-in, launch, save, foreground and reconnect. An open library checks every 12 seconds. Idle foreground checks run every 45 seconds. Failed connection attempts retry after 3, 8, 20 and then 45 seconds. Leave Drift open until the library reports completion. The released 2.1.1 clients still need manual transfers.
 - Files are streamed and checked against the byte count and SHA-256 before registration. The server checks the stored file length before committing its size to SQLite. An authenticated private storage watch wakes the dashboard on commit. A 30-second refresh also checks account changes. Free space includes storage used by other applications. Available upload space excludes the configured reserve.
-- Missing files are copied in both directions. Copies are independent. Local deletion can lead to a new download. Tracks, queues, presets and settings are excluded. Direct pairing is optional.
+- Missing recordings are copied in both directions. 2.2 clients also share library collections, profiles, new presets and project settings. A deletion marker prevents old clients from republishing a deleted file. Direct pairing transfers recordings separately. Original tracks and custom backgrounds stay on the device.
 - The private dashboard shows usernames, Discord IDs, last contact, storage and the free or premium label. The date of first contact is available by hovering over last contact. Plan changes persist, with no payment or feature enforcement. Account data and files are per user. The administrator can read stored media on disk. There is no end-to-end encryption of server copies.
 
 ## Homedroid setup
@@ -57,9 +57,29 @@ The project now builds both clients for that destination, with no user-supplied 
 
 The native apps protect remembered sessions with Windows DPAPI, Android Keystore or iOS Keychain. They send the access token over HTTPS to the configured server to open a session. OAuth refresh tokens are used only with Discord. The service uses Discord's current authorization endpoint to verify the app ID, identify scope, expiry and user. It does not save Discord tokens. Temporary session keys expire after at most one hour and clients request their removal at sign-out. The dashboard never receives the user's Discord credential. Protect the server, its proxy and deployment settings accordingly.
 
-SQLite stores account details, plan labels, filenames, titles, sizes, durations, artwork indices and checksums. Files live in the private media subdirectory. Stop the service before backing up the entire data directory including any SQLite journal files. Protect backups, test restore on a separate copy and keep original local mixes. Define retention and deletion procedures before inviting users. An admin deleting a file directly can break the index. There is no self-service deletion in this pilot.
+SQLite stores account details, device activity, library documents, per-user limits, media metadata and checksums. Files live in the private media subdirectory. Keep this data directory outside every web root. The persistent directory must be exclusive to a single server process.
 
-Before real subscriptions, add a privacy notice, deletion workflow, per-user abuse protection, stronger administrator authentication, audited plan changes, secure payment verification and tested off-device recovery. Phone uptime, flash wear, thermal limits, home upload bandwidth and Android background restrictions matter. Do not rely on this pilot as the only copy of recordings or as a billing system.
+### Management, deletion and retention
+
+Use **Manage** in the private dashboard to inspect device history, change the account upload limit in MiB, suspend or reinstate access, remove a mix or erase an account. These actions require a fresh entry of the admin key. Suspension revokes server sessions. Lowering a limit preserves existing media. Never delete media directly on disk.
+
+Recent installation IDs, platform and activity are limited to 20 per user and cleaned after 90 days. Administrative events use shortened pseudonymous subjects, with daily cleanup after 30 days or 1,000 events. Clients can erase live account data under **Profile & devices**. This removes server recordings and metadata, revokes sessions and retains a salted subject marker to prevent silent re-enrollment. Per-mix removal markers retain filenames and checksums until account deletion. Exports, other local data and prior snapshots can remain. Verify ownership privately for support requests. Never collect Discord credentials.
+
+### Automatic backups on Homedroid
+
+The production process checks on startup and every 30 minutes. It creates a snapshot when none exists or 24 hours have passed. It retries failed runs and keeps the seven latest verified snapshots. The dashboard reports the latest verification time. SQLite is copied consistently. Media objects are shared across snapshots by content hash. Restores authenticate the encrypted files, run SQLite integrity checks and verify media sizes and SHA-256. Storage reserve checks can defer backups. Check disk space and investigate any backup warning before relying on recovery.
+
+Keep the entire `backups-v1` folder, including its hidden key, private. Backups remain on the same phone. They cannot protect against loss of that phone, a compromised server or failure of its storage. There is no network endpoint to download or restore backups.
+
+To recover, stop the app service, preserve the original directory, then run locally from the deployed server folder with a new, unused absolute destination. Supply an optional timestamp filename for an older snapshot.
+
+```sh
+node recovery.mjs restore /absolute/data /absolute/new-directory
+```
+
+The command never replaces the live database. Review deletions, suspensions and consent changes since the snapshot before allowing access. Reapply later restrictions privately. Keep the original data and backup folder intact. Test the recovered copy on an isolated listener before changing the persistent directory, updating any matching deployment configuration and restarting. Verify the private dashboard and public client-only listener separately.
+
+Before wider distribution, review the privacy notice and retention policy, add independent secondary authentication and test recovery under phone storage pressure. Phone uptime, flash wear, thermal limits, home upload bandwidth and Android background restrictions matter. Do not rely on this pilot as the only copy of recordings or as a billing system.
 
 [Homedroid runtime and deployment](https://github.com/sudiptacmd/homedroid#hosting-and-deploying-from-github) · [Discord authorization information](https://docs.discord.com/developers/topics/oauth2#get-current-authorization-information) · [Node SQLite](https://nodejs.org/api/sqlite.html)
 

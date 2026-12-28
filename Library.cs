@@ -134,7 +134,7 @@ partial class Studio{
             homeBearer=state.access;homeSession=null;Persist(state);
         }
     }
-    object Logged(){if(identity==null)return null;return new{name=username,home=homeBearer==null?null:HomeOrigin};}
+    object Logged(){if(identity==null)return null;return new{name=username,space=identity.Substring(0,32),home=homeBearer==null?null:HomeOrigin};}
     string Vault(){
         if(identity==null)throw new Exception("Sign in to access your library.");
         string root=Path.Combine(BaseFolder,identity);Directory.CreateDirectory(root);return root;

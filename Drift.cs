@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.1.2.0")]
+[assembly:AssemblyVersion("2.2.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -84,7 +84,7 @@ class MessageData {
 }
 partial class Studio:Form {
     readonly WebView2 view=new WebView2();
-    readonly JavaScriptSerializer json=new JavaScriptSerializer();
+    readonly JavaScriptSerializer json=new JavaScriptSerializer{MaxJsonLength=8388608};
     readonly string session=Path.Combine(Path.GetTempPath(),"Drift-"+Guid.NewGuid().ToString("N"));
     readonly List<string> paths=new List<string>();
     const string Origin="https://drift.local/";
@@ -111,6 +111,11 @@ partial class Studio:Form {
         view.Dock=DockStyle.Fill;view.DefaultBackgroundColor=BackColor;view.AllowExternalDrop=true;
         Padding=new Padding(edge);
         Controls.Add(view);InitTray();
+#if !TEST
+        var check=new System.Windows.Forms.Timer(){Interval=45000};
+        check.Tick+=(s,e)=>{if(!closing&&(!Visible||WindowState==FormWindowState.Minimized)&&homeBearer!=null&&!homeWorking)Send(new{command="background"});};
+        check.Start();FormClosed+=(s,e)=>check.Dispose();
+#endif
         int dark=1;DwmSetWindowAttribute(Handle,20,ref dark,4);
         Shown+=async (s,e)=>{try{await OpenWeb();}catch(Exception ex){App.Error(ex);Close();}};
         Resize+=(s,e)=>{
@@ -415,6 +420,7 @@ partial class Studio:Form {
                 case "auth":throw new InvalidOperationException("Email and password sign-in is temporarily unavailable.");
                 case "discord":v=await Discord(m.client);break;
                 case "cancelDiscord":v=discordCancel!=null && discordCancel.TrySetResult(true);break;
+                case "workspace":v=await HomeAction(false,m.data??"",m.file);break;
                 case "homeLink":case "homeSync":v=await HomeAction(m.op=="homeSync");break;
                 case "logout":if(homeWorking)throw new IOException("Wait for Drift Home to finish.");ForgetLogin();break;
                 case "list":v=ReadList(Vault());break;

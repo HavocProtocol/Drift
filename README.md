@@ -62,12 +62,19 @@ To sign in, approve Discord in your browser and tap **Return to Drift**. You can
 
 ## Accounts and two-way sync
 
-This section describes the updated source. The 2.1.1 downloads still use manual library transfers.
+This section describes the 2.2.0 development source. The 2.1.2 downloads already sync finished recordings. Library editing and account tools require 2.2.0 and an upgraded Drift Home.
 
 1. Open **Account** or **Library**. Read the **Terms of Service**, check the agreement and choose **Continue with Discord**. Approve the request and return to Drift. Use the same account on each device. Email sign-in remains unavailable. Remixing and exporting files as a guest stays local.
 2. In connected builds, signing in automatically copies existing and new library mixes to Drift Home. Keep Drift open for transfers. **Save to library** queues the finished MP3 or MP4 immediately. The Library shows the current transfer state. Once uploaded, open Drift on another device to receive it. An open Library checks again every 12 seconds. Returning to the foreground or reconnecting also triggers a check.
-3. Copies never replace conflicting files. Missing files can return after local deletion. Settings, presets, source tracks and the queue stay local. Keep separate backups. Connection failures retry automatically. Sign in again if Discord access expires and cannot be renewed.
+3. Copies never replace conflicting files. New account presets, editable projects, profile details and library collections sync. Existing local presets, original tracks, custom artwork and the queue stay local. Sign in again if Discord access expires and cannot be renewed.
 4. Drift Home receives the Discord access token over HTTPS for identity verification. The operator can see account details, connection dates, storage use and uploaded media. Read **Settings → Terms of Service** for details. Signing out clears the remembered sign-in and keeps local library files.
+
+### Library tools
+
+- Use **Edit** to rename a saved mix, choose a folder, add comma-separated playlists, or delete the synced mix. Deletion requires a connection and confirmation. Matching copies on other 2.2 installations disappear at their next sync. Old apps can retain copies. Deleting files outside Drift can cause them to download again.
+- Search titles, formats, folders and playlists. Sort by date, title, duration or size. Open a track, then choose **Library → Save project**. Find it under **Projects**. Projects store settings and the source filename. Reopen the original file on another device or apply the settings to a different track. Select custom artwork again when needed.
+- Edits queue locally during outages. Resolve conflicting edits from **Account**. The Library shows progress for the current file. Windows can sync while minimized or in the tray. Android and iOS can schedule library transfers subject to OS, network and battery limits. Open the app for immediate sync.
+- Use **Account → Profile & devices** for your display name, bio, recent devices and permanent account deletion. This deletes live server data and blocks automatic re-registration. Keep separate copies of your work. See the [operator guide](server/README.md) for retention and recovery.
 
 ### Optional direct pairing
 

@@ -70,7 +70,10 @@ function sendMedia(op, bytes, codec) {
 if (native) {
   document.body.classList.add(ios?"ios":mobile?"android":"desktop");
   native.addEventListener("message", ({ data: m }) => {
-    if(m.command){if(m.command==='mini')setMini(m.enabled);if(m.command==='toggle'&&!locked)$("play").click();if(m.command==='refresh'){if(m.received)queueHome();if(m.paired&&hub&&hub.pin){hub.pin=null;if($('hubInfo'))pair()}if(viewName==='shelf'&&account)showShelf(true);}return}
+    if(m.command){
+      if(m.command==='transfer')window.driftProgress?.(m.upload,m.done,m.length);
+      if(m.command==='background'&&account&&!account.busy)queueHome();
+      if(m.command==='mini')setMini(m.enabled);if(m.command==='toggle'&&!locked)$("play").click();if(m.command==='refresh'){if(m.received)queueHome();if(m.paired&&hub&&hub.pin){hub.pin=null;if($('hubInfo'))pair()}if(viewName==='shelf'&&account)showShelf(true);}return}
     if (m.progress !== undefined) {
       report("Encoding video", 93 + 6 * m.progress);
       return;
@@ -348,7 +351,7 @@ $("reset").onclick = () => {
 $("save").onclick = () => {
   popup(
     "Save preset",
-    '<p>Keep your current settings on this device.</p><h3>Preset name</h3><input type="text" id="newName" maxlength="42" placeholder="My mix"><button id="add" class="primary full">Save preset</button>',
+    '<p>'+(connected()?'New presets sync to your account.':'Keep your current settings on this device.')+'</p><h3>Preset name</h3><input type="text" id="newName" maxlength="42" placeholder="My mix"><button id="add" class="primary full">Save preset</button>',
   );
   $("newName").focus();
   $("add").onclick = () => {
@@ -357,8 +360,11 @@ $("save").onclick = () => {
       $("newName").focus();
       return;
     }
-    saved.unshift({ name, p: { ...params } });
-    put("presets", saved);
+    if(connected())saveDocument('preset',randomId(),{name,p:{...params}});
+    else{
+      saved.unshift({ name, p: { ...params } });
+      put("presets", saved);
+    }
     dialog.close();
     toast("Saved “" + name + "”");
   };
@@ -367,10 +373,11 @@ $("save").onclick = () => {
   };
 };
 function showMine() {
+  const cloud=documents('preset'),rows=[...saved,...cloud.map(x=>x.value)];
   popup(
     "My presets",
-    saved.length
-      ? saved
+    rows.length
+      ? rows
           .map(
             ({ name, p }, i) =>
               '<div class="row">' +
@@ -380,6 +387,7 @@ function showMine() {
               '">' +
               h(name) +
               "</button><small>" +
+              (connected()?(i<saved.length?'Local · ':'Account · '):'') +
               p.speed.toFixed(2) +
               '×</small><button title="Delete preset" class="iconbtn" data-del="' +
               i +
@@ -390,11 +398,11 @@ function showMine() {
           .join("")
       : '<p>You haven’t saved a preset yet. Save your current mix to use it on another track.</p><button class="primary full" id="first">Save current preset</button>',
   );
-  if (!saved.length) $("first").onclick = () => $("save").click();
+  if (!rows.length) $("first").onclick = () => $("save").click();
   inner.querySelectorAll("[data-pick]").forEach(
     (b) =>
       (b.onclick = () => {
-        setParams(saved[+b.dataset.pick].p);
+        setParams(rows[+b.dataset.pick].p);
         dialog.close();
       }),
   );
@@ -402,6 +410,8 @@ function showMine() {
     (b) =>
       (b.onclick = () => {
         const idx = +b.dataset.del;
+        const row=cloud[idx-saved.length];
+        if(row)return confirmRemoval("Delete preset?",row.value.name+" will be removed from your account.",{op:"remove",kind:"preset",id:row.id,rev:row.rev});
         popup(
           "Delete preset?",
           "<p>" +
@@ -609,7 +619,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.1.2",
+      "Drift 2.2.0",
       '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };

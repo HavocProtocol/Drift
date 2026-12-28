@@ -20,7 +20,7 @@ import org.json.*;
 public class Main extends Activity {
     static final String ORIGIN="https://drift.local/";
     WebView web;
-    ExecutorService worker=Executors.newSingleThreadExecutor(),jobs=Executors.newSingleThreadExecutor();
+    ExecutorService worker=Executors.newSingleThreadExecutor(),jobs=LibraryJob.jobs;
     final Map<String,File> exposed=new ConcurrentHashMap<>();
     File tmp,pcm,frames,mixed;
     FileOutputStream pcmStream,frameStream;
@@ -30,13 +30,13 @@ public class Main extends Activity {
     volatile boolean cancel;
     Account account;
     RecentTrack recent;
-    boolean resumed;
+    volatile boolean resumed;
     private Updates updates;
     private JSONObject deferredLogin;
     public void onCreate(Bundle state){
         super.onCreate(state);tmp=new File(getCacheDir(),"mix");tmp.mkdirs();
         File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();
-        account=new Account(this);recent=new RecentTrack(this);updates=new Updates(this);web=new WebView(this);
+        LibraryJob.activity=this;account=new Account(this);recent=new RecentTrack(this);updates=new Updates(this);web=new WebView(this);
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(0xff101017);root.addView(web);
         // Keep the native mark visible while the first WebView surface is being prepared.
@@ -119,7 +119,10 @@ public class Main extends Activity {
     @Override protected void onPause(){resumed=false;super.onPause();}
     @Override protected void onDestroy(){
         answerCamera(false);cancel=true;account.cancelDiscord();PlaybackService.detach(this);
-        updates.stop();worker.shutdownNow();jobs.shutdownNow();web.destroy();super.onDestroy();
+        updates.stop();worker.shutdownNow();if(LibraryJob.activity==this)LibraryJob.activity=null;web.destroy();super.onDestroy();
+    }
+    void transfer(boolean upload,long done,long length){
+        runOnUiThread(()->{if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.driftProgress?.("+upload+","+done+","+length+")",null);});
     }
     void media(String action,long position){
         if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.driftTransport?.("+JSONObject.quote(action)+","+position+")",null);
@@ -253,7 +256,7 @@ public class Main extends Activity {
             Files.move(mixed.toPath(),out.toPath());
             account.meta(out,new JSONObject().put("name",render.getString("name")).put("file",out.getName()).put("visual",m.optInt("visual")).put("size",out.length()).put("seconds",pcm.length()/176400.0).put("format",ext).put("created",System.currentTimeMillis()));
         }
-        cleanup();return "Saved";
+        if(saveAs==null)LibraryJob.later(this);cleanup();return "Saved";
     }
     class Bridge{
         @JavascriptInterface public void send(String s){
@@ -264,7 +267,7 @@ public class Main extends Activity {
             if(op.equals("mediaStateClear")){runOnUiThread(()->PlaybackService.detach(Main.this));return;}
             if(op.equals("cancelDiscord")){reply(m,account.cancelDiscord(),null);return;}
             if(op.equals("abort")){cancel=true;try{FFmpegKit.cancel();}catch(Throwable ignored){}}
-            (op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
+            (op.equals("workspace")||op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
                 try{
                     Object v=null;
                     switch(op){
@@ -295,9 +298,10 @@ public class Main extends Activity {
                             frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "abort":cleanup();break;
                         case "finish":v=finish(m);break;
-                        case "session":v=account.restore();break;
+                        case "session":v=account.restore();if(v!=null)LibraryJob.schedule(Main.this);break;
+                        case "workspace":v=account.home.workspace(m.getString("data"),m.getString("file"));break;
                         case "auth":throw new IOException("Email and password sign-in is temporarily unavailable.");
-                        case "discord":v=account.discord(m.getString("client"));break;
+                        case "discord":v=account.discord(m.getString("client"));LibraryJob.schedule(Main.this);break;
                         case "logout":account.logout();exposed.entrySet().removeIf(x->x.getValue().getParentFile().getParentFile().equals(account.root));break;
                         case "list":v=account.list(account.folder());break;
                         case "view":v=expose(account.file(m.getString("file")));break;
@@ -307,6 +311,7 @@ public class Main extends Activity {
                     }
                     if(m.optInt("id")!=0)reply(m,v,null);
                 }catch(Throwable e){
+                    if(e instanceof Home.Removed)try{account.logout();}catch(Exception ignored){}
                     if(op.equals("finish"))cleanup();
                     if(op.equals("discord")&&!(e instanceof IOException))reply(m,null,"Discord sign-in was interrupted. Please try again.");
                     else if(op.equals("decode")&&!(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().startsWith("Choose a track")))

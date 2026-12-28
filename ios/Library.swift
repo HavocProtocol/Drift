@@ -35,6 +35,18 @@ final class HomeConnection {
     }
 }
 
+private final class TransferProgress: NSObject, URLSessionDownloadDelegate, @unchecked Sendable {
+    let report: (Bool,Int64,Int64)->Void
+    init(_ report:@escaping (Bool,Int64,Int64)->Void){ self.report = report }
+    func urlSession(_ session: URLSession,task: URLSessionTask,willPerformHTTPRedirection response: HTTPURLResponse,
+                    newRequest request: URLRequest,completionHandler: @escaping (URLRequest?)->Void){completionHandler(nil)}
+    func urlSession(_ session:URLSession,task:URLSessionTask,didSendBodyData bytesSent:Int64,
+                    totalBytesSent:Int64,totalBytesExpectedToSend:Int64){report(true,totalBytesSent,totalBytesExpectedToSend)}
+    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didWriteData bytesWritten:Int64,
+                    totalBytesWritten:Int64,totalBytesExpectedToWrite:Int64){report(false,totalBytesWritten,totalBytesExpectedToWrite)}
+    func urlSession(_ session:URLSession,downloadTask:URLSessionDownloadTask,didFinishDownloadingTo location:URL){}
+}
+
 struct Library {
     let owner: String
     let folder: URL
@@ -80,7 +92,8 @@ struct Library {
             "visual":details.number("visual"),"seconds":details.real("seconds"),"created":Int(Date().timeIntervalSince1970*1000)]
         try accept(source,meta:metadata)
     }
-    func home(_ origin: String,bearer: String,transfer: Bool,connection: HomeConnection) async throws -> String {
+    func home(_ origin: String,bearer: String,transfer: Bool,connection: HomeConnection,
+              change:Message?,report:@escaping (Bool,Int64,Int64)->Void) async throws -> Any {
         func request(_ path: String,_ method: String,_ credential: String) -> URLRequest {
             var req = URLRequest(url:URL(string:origin+"/v1/"+path)!)
             if path == "session" { req.timeoutInterval = 15 }
@@ -97,25 +110,44 @@ struct Library {
             connection.begin(value,until:response.real("expires") / 1000,revoke:request("session","DELETE",value))
         }
         guard let token = connection.token else { throw DriftError("No session.") }
+        if let change {
+            guard change.text("file").matches("[a-f0-9]{32}"),change.text("data").utf8.count<6000 else { throw DriftError("Invalid library action.") }
+            var req = request("workspace","POST",token)
+            req.setValue("iOS/"+change.text("file"),forHTTPHeaderField:"X-Drift-Device")
+            req.setValue(Data(change.text("data").utf8).base64EncodedString(),forHTTPHeaderField:"X-Drift-Change")
+            return try await PrivateHTTP.json(req)
+        }
         if !transfer { return "Account linked to Drift Home." }
         let index = try await PrivateHTTP.json(request("items","GET",token))
         guard let remote = index["items"] as? [Message] else { throw DriftError("Invalid Drift Home index.") }
         var existing = Set<String>()
         var sent = 0, received = 0
+        let progress = TransferProgress(report)
+        var removed = Set<String>()
+        for old in index["deleted"] as? [Message] ?? [] {
+            let name = old.text("file")
+            let path = try file(name)
+            removed.insert(name)
+            if files.fileExists(atPath:path.path), try path.sha256() == old.text("sha256") {
+                try files.removeItem(at:path)
+                try? files.removeItem(at:path.appendingPathExtension("meta"))
+            }
+        }
         let local = try list()
         var tooLarge = false
         for item in remote {
             let dest = try validate(item)
             guard item.text("sha256").matches("[a-f0-9]{64}"),existing.insert(dest.lastPathComponent).inserted else { throw DriftError("Invalid library index.") }
         }
-        for item in local where !existing.contains(item.text("file")) {
+        for item in local where !existing.contains(item.text("file")) && !removed.contains(item.text("file")) {
             let source = try validate(item)
             guard item.number("size") <= index.number("maximum") else { tooLarge = true; continue }
             var req = request("items/"+source.lastPathComponent,"PUT",token)
             req.setValue("application/octet-stream",forHTTPHeaderField:"Content-Type")
             req.setValue(try connection.hash(source),forHTTPHeaderField:"X-Drift-SHA256")
             req.setValue(try JSONSerialization.data(withJSONObject:item).base64EncodedString(),forHTTPHeaderField:"X-Drift-Meta")
-            let (_,response) = try await PrivateHTTP.session.upload(for:req,fromFile:source)
+            report(true,0,Int64(item.number("size")))
+            let (_,response) = try await PrivateHTTP.session.upload(for:req,fromFile:source,delegate:progress)
             if try PrivateHTTP.check(response) == 201 { sent += 1 }
         }
         for var item in remote {
@@ -126,7 +158,8 @@ struct Library {
                 guard try connection.hash(dest) == digest else { throw DriftError("Conflicting files. Both copies were kept.") }
                 continue
             }
-            let (download,response) = try await PrivateHTTP.session.download(for:request("items/"+name,"GET",token))
+            report(false,0,Int64(item.number("size")))
+            let (download,response) = try await PrivateHTTP.session.download(for:request("items/"+name,"GET",token),delegate:progress)
             defer { try? files.removeItem(at:download) }
             _ = try PrivateHTTP.check(response)
             guard try download.sha256() == digest else { throw DriftError("Incomplete or damaged download.") }

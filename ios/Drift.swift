@@ -1,4 +1,5 @@
 import UIKit
+import BackgroundTasks
 import WebKit
 import MediaPlayer
 import AVFoundation
@@ -18,7 +19,12 @@ let temporary = files.temporaryDirectory.appendingPathComponent("DriftImports")
     var window: UIWindow?
     func application(_ application: UIApplication, didFinishLaunchingWithOptions options: [UIApplication.LaunchOptionsKey: Any]?) -> Bool {
         let win = UIWindow(frame:UIScreen.main.bounds)
-        win.rootViewController = Studio()
+        let studio = Studio()
+        win.rootViewController = studio
+        BGTaskScheduler.shared.register(forTaskWithIdentifier:Studio.refreshID,using:.main){ [weak studio] task in
+            guard let studio else { task.setTaskCompleted(success:false); return }
+            Task { @MainActor in studio.refreshLibrary(task) }
+        }
         window = win
         win.makeKeyAndVisible()
         return true
@@ -27,6 +33,24 @@ let temporary = files.temporaryDirectory.appendingPathComponent("DriftImports")
 
 final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandler,
                     UIDocumentPickerDelegate, WKUIDelegate {
+    static let refreshID = "studio.drift.remix.ios.refresh"
+    func scheduleLibrary(){
+        guard account.session != nil, !testMode else {return}
+        let request = BGAppRefreshTaskRequest(identifier:Self.refreshID)
+        request.earliestBeginDate = Date(timeIntervalSinceNow:15*60)
+        try? BGTaskScheduler.shared.submit(request)
+    }
+    func refreshLibrary(_ job: BGTask){
+        scheduleLibrary()
+        let work = Task { @MainActor in
+            do {
+                _ = try await self.account.sync(["op":"homeSync"])
+                self.web?.evaluateJavaScript("window.driftResume?.()",completionHandler:nil)
+                job.setTaskCompleted(success:!Task.isCancelled)
+            } catch {job.setTaskCompleted(success:false)}
+        }
+        job.expirationHandler = { work.cancel() }
+    }
     private var server: Loopback!
     private var web: WKWebView!
     private var page: URL?
@@ -178,16 +202,22 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             return server.expose(wav)
         case "mediaState": nowPlaying(m)
         case "mediaStateClear": MPNowPlayingInfoCenter.default().nowPlayingInfo = nil
-        case "session": return account.session
+        case "session": scheduleLibrary(); return account.session
         case "auth": throw DriftError("Email and password sign-in is temporarily unavailable.")
         case "discord": return try await account.login(m.text("client"),host:self)
         case "cancelDiscord": return account.cancel()
-        case "logout": try account.logout(); server.revoke()
+        case "logout": try account.logout(); BGTaskScheduler.shared.cancel(taskRequestWithIdentifier:Self.refreshID); server.revoke()
         case "list": return try account.library().list()
         case "view": return server.expose(try account.library().file(m.text("file")))
         case "copy": return try await save(account.library().file(m.text("file")),title:m.text("name"))
         case "forget": try account.forget()
-        case "sync","homeLink","homeSync": return try await account.sync(m)
+        case "sync","homeLink","homeSync","workspace":
+            if op == "homeSync" {scheduleLibrary()}
+            return try await account.sync(m){ [weak self] upload,done,length in
+                DispatchQueue.main.async {
+                    self?.web?.evaluateJavaScript("window.driftProgress?.(\(upload),\(done),\(length))",completionHandler:nil)
+                }
+            }
         case "target":
             guard mix == nil else { throw DriftError("An export is already in progress.") }
             if m["inside"] as? Bool == true { _ = try account.library() }

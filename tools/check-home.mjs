@@ -70,13 +70,25 @@ try{
   console.log('Live storage notifications passed at 4 KB and 8 KB with no refresh click.');
   await page.click('#refresh');
   await page.getByRole('button',{name:'Change plan for violet.demo'}).click();
-  await page.locator('dialog .primary').click();
+  await page.locator('#confirm .primary').click();
   await page.waitForSelector('#rows .premium');
   for(const [name,width,height] of [['dashboard-preview',1280,800],['dashboard-phone',393,850]]){
     await page.setViewportSize({width,height});
     assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
     await shot(name);
   }
+  await svr.backups.run();
+  await page.click('#refresh');
+  await page.waitForFunction(()=>document.querySelector('#backup').innerText.includes('Last verified'));
+  await page.getByRole('button',{name:'Manage violet.demo'}).click();
+  const quota=page.getByLabel('Storage limit in MiB');
+  await quota.fill('60');
+  await page.getByRole('button',{name:'Apply limit'}).click();
+  await page.fill('#confirmKey',key);await page.click('#approveAction');
+  await page.getByText(/Quota set to 60 MiB/).waitFor();
+  assert.equal(await quota.inputValue(),'60');
+  assert.ok(await page.evaluate(()=>document.querySelector('#manage').scrollWidth<=document.querySelector('#manage').clientWidth+1));
+  await page.click('#doneManage');
   await page.fill('#search','midnight');assert.equal(await page.locator('#rows .row').count(),1);
   await page.fill('#search','');await page.click('[data-plan="premium"]');
   assert.equal(await page.locator('#rows .row').count(),1);

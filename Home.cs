@@ -25,7 +25,7 @@ partial class Studio {
     volatile string homeBearer;
     bool homeWorking;
     class HomeEntry : Entry { public string sha256{get;set;} }
-    class HomeIndex { public HomeEntry[] items{get;set;} public long maximum{get;set;} }
+    class HomeIndex { public HomeEntry[] items{get;set;} public HomeEntry[] deleted{get;set;} public long maximum{get;set;} }
     class HomeSession { public string session{get;set;} public long expires{get;set;} }
     HomeSession homeSession;
     readonly object libraryMove=new object();
@@ -72,7 +72,21 @@ partial class Studio {
             return new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<T>(Encoding.UTF8.GetString(ms.ToArray()));
         }
     }
-    async Task<string> HomeAction(bool sync){
+    void TransferBytes(Stream input,Stream output,long length,bool upload){
+        var buffer=new byte[65536];long done=0;
+        var clock=System.Diagnostics.Stopwatch.StartNew();
+        while(done<length){
+            int n=input.Read(buffer,0,(int)Math.Min(length-done,buffer.Length));
+            if(n<=0)throw new EndOfStreamException();
+            output.Write(buffer,0,n);done+=n;
+            if(done==n||done==length||clock.ElapsedMilliseconds>=300){
+                long count=done;
+                if(IsHandleCreated&&!closing)BeginInvoke((Action)(()=>Send(new{command="transfer",upload,done=count,length})));
+                clock.Restart();
+            }
+        }
+    }
+    async Task<object> HomeAction(bool sync,string change=null,string device=null){
         if(homeWorking)throw new IOException("Drift Home is already syncing.");
         if(HomeOrigin==null||homeBearer==null||identity==null)throw new IOException("Sign in with Discord first.");
         homeWorking=true;
@@ -80,10 +94,23 @@ partial class Studio {
             await RenewLogin();
             var bearer=homeBearer;
             string folder=sync?Vault():null;
+            if(change!=null){
+                if(change.Length>6000||!Regex.IsMatch(device??"",@"\A[a-f0-9]{32}\z"))throw new IOException("Invalid library action.");
+                return await Task.Run(()=>{
+                    RunHome(HomeOrigin,bearer,null,()=>homeBearer==bearer);
+                    var req=HomeRequest(HomeOrigin,"workspace","POST",homeSession.session);
+                    req.Headers["X-Drift-Device"]="Windows/"+device;
+                    req.Headers["X-Drift-Change"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(change));
+                    return HomeJson<object>(req);
+                });
+            }
             return await Task.Run(()=>RunHome(HomeOrigin,bearer,folder,()=>homeBearer==bearer));
         }catch(WebException ex){
             using(var response=ex.Response as HttpWebResponse){
                 int status=response==null?0:(int)response.StatusCode;
+                if(status==410){ForgetLogin();throw new IOException("Account removed. Sign in again.");}
+                if(status==403)throw new IOException("Account suspended. Contact the administrator.");
+                if(status==404&&change!=null)throw new IOException("This action needs the updated server and a completed upload.");
                 if(status==401){
                     if(homeSession!=null){homeSession=null;throw new IOException("Reconnecting to Drift Home.");}
                     if(loginState!=null&&loginState.until!=0){loginState.until=0;throw new IOException("Renewing your sign-in.");}
@@ -105,6 +132,15 @@ partial class Studio {
         string token=homeSession.session;
         if(folder==null)return "Account connected.";
         var index=HomeJson<HomeIndex>(HomeRequest(origin,"items","GET",token));
+        var removed=new HashSet<string>();
+        foreach(var old in index.deleted??new HomeEntry[0]){
+            if(!Entry.Valid(old.file)||!Regex.IsMatch(old.sha256??"",@"\A[a-f0-9]{64}\z")||!current())throw new IOException("Invalid removal.");
+            removed.Add(old.file);
+            var path=Path.Combine(folder,old.file);
+            lock(libraryMove){
+                if(File.Exists(path)&&HomeHash(path)==old.sha256){File.Delete(path);File.Delete(path+".meta");checkedFiles.Remove(path);}
+            }
+        }
         var local=ReadList(folder);
         int sent=0,received=0;
         var remote=new HashSet<string>();
@@ -114,7 +150,7 @@ partial class Studio {
         }
         bool tooLarge=false;
         foreach(var rec in local){
-            if(remote.Contains(rec.file))continue;
+            if(remote.Contains(rec.file)||removed.Contains(rec.file))continue;
             if(!current())throw new IOException("Signed out.");
             if(rec.size>index.maximum){tooLarge=true;continue;}
             var file=Path.Combine(folder,rec.file);
@@ -122,7 +158,7 @@ partial class Studio {
             req.ContentType="application/octet-stream";req.ContentLength=rec.size;
             req.Headers["X-Drift-Meta"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(rec)));
             req.Headers["X-Drift-SHA256"]=CheckFile(file);
-            using(var input=File.OpenRead(file))using(var output=req.GetRequestStream())PipeBytes(input,output,rec.size);
+            using(var input=File.OpenRead(file))using(var output=req.GetRequestStream())TransferBytes(input,output,rec.size,true);
             using(var response=HomeResponse(req))if(response.StatusCode==HttpStatusCode.Created)sent++;
         }
         foreach(var rec in index.items){
@@ -138,7 +174,7 @@ partial class Studio {
             try{
                 using(var res=HomeResponse(HomeRequest(origin,"items/"+rec.file,"GET",token))){
                     if(res.ContentLength!=rec.size)throw new IOException("Size mismatch.");
-                    using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write))PipeBytes(res.GetResponseStream(),f,rec.size);
+                    using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write))TransferBytes(res.GetResponseStream(),f,rec.size,false);
                 }
                 if(!current()||HomeHash(temp)!=rec.sha256)throw new IOException("Transfer interrupted or corrupt.");
                 lock(libraryMove){

@@ -1,5 +1,7 @@
 // Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
 import http from 'node:http';
+import {workspace} from './workspace.mjs';
+import {recovery} from './recovery.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
@@ -73,7 +75,7 @@ export function createReadinessServer(directory){
 }
 
 export function createService({directory,adminKey,adminKeySha256,applicationId,origin,quota=2048*MiB,maximum=512*MiB,
-  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false}){
+  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false,automaticBackups=false}){
   if(!idPattern.test(applicationId))throw Error('Set the Drift public application ID.');
   if(adminKeySha256!==undefined){
     if(adminKey!==undefined||typeof adminKeySha256!=='string'||!/^[a-f0-9]{64}$/.test(adminKeySha256))
@@ -128,6 +130,12 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     res.once('close',finish);
     watchers.add(wake);
   }
+  const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
+    db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
+    db.prepare('DELETE FROM actions WHERE at<?').run(now()-30*86400000);
+  }});
+  const work=workspace({db,content,quota,now,busy,changed:storageChanged,locked:backups.locked,
+    revoke:owner=>{for(const [key,s] of sessions)if(s.owner===owner)sessions.delete(key)}});
   let reserved=0;
   function budget(kind,limit){
     const t=now();
@@ -155,13 +163,14 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     const digest=req.headers['x-drift-sha256'];
     check(/^[a-f0-9]{64}$/.test(digest||''),'Invalid media hash.');
     if(busy.has(owner)||busy.size>=3)fail(409,'Another transfer is in progress. Retry shortly.');
+    if(work.blocked(owner,file)){req.resume();return json(res,{added:false,deleted:true})}
     const known=item.get(owner,file);
     if(known){
       if(known.sha256!==digest||known.size!==size)fail(409,'This mix already exists with different contents.');
       req.resume();return json(res,{added:false});
     }
     const used=usage.get(owner);
-    if(used.bytes+size>quota||used.count>=5000)fail(413,'Account storage limit reached.');
+    if(used.bytes+size>work.limit(owner)||used.count>=5000)fail(413,'Account storage limit reached.');
     const stat=fs.statfsSync(directory);
     if(stat.bavail*stat.bsize<reserve+reserved+size)fail(507,'Insufficient free storage on the server.');
     const folder=path.join(content,owner);
@@ -208,6 +217,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       if(clientOnly){
         const allowed=(uri==='/healthz'&&method==='GET')||
           (uri==='/v1/session'&&(method==='POST'||method==='DELETE'))||
+          (uri==='/v1/workspace'&&method==='POST')||
           (uri==='/v1/items'&&method==='GET')||
           ((method==='GET'||method==='PUT')&&uri.startsWith('/v1/items/')&&filename.test(uri.slice(10)));
         if(!allowed)fail(404,'Unknown route.');
@@ -232,10 +242,11 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         budget(clientOnly?'clientLogin':'login',60);
         const auth=await authorize(token);
         if(auth?.application?.id!==applicationId || !Array.isArray(auth.scopes) ||
-            !auth.scopes.includes('identify')||!idPattern.test(auth.user?.id||'')||
+            !auth.scopes.includes('identify')||typeof auth.user?.id!=='string'||!idPattern.test(auth.user.id)||
             typeof auth.user.username!=='string'||!Number.isFinite(Date.parse(auth.expires))||
             Date.parse(auth.expires)<=now())fail(401,'Sign in to Drift with Discord.');
         const {id,username}=auth.user;
+        work.login(id,auth.user.avatar);
         register.run(id,username,now(),now());
         return json(res,issue(id,Math.min(now()+60*60000,Date.parse(auth.expires)),clientOnly));
       }
@@ -247,18 +258,33 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       if(admin){
         if(method==='GET'&&uri==='/admin/accounts'){
           const stat=fs.statfsSync(directory);
-          return json(res,{accounts:summary.all(),quota,revision,free:stat.bavail*stat.bsize,reserve});
+          return json(res,{accounts:summary.all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
+        const manage=/^\/admin\/manage\/([1-9][0-9]{14,20})\/(details|suspend|resume|erase|remove|limit)(?:\/([a-z0-9.]{1,36}))?$/.exec(uri);
+        if(manage&&method===(manage[2]==='details'?'GET':'POST')){
+          if(method==='POST'){
+            budget('adminConfirm',15);
+            if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
+          }
+          return json(res,work.manage(manage[1],manage[2],manage[3]));
+        }
         const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)$/.exec(uri);
         if(method==='POST'&&edit){
           if(!plan.run(edit[2],edit[1]).changes)fail(404,'No such account.');
+          work.audit(edit[1],'Plan label changed to '+edit[2]);
           return json(res,{plan:edit[2]});
         }
         fail(404,'Unknown route.');
       }
-      if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),quota,maximum});
+      work.allowed(owner);
+      work.touch(owner,req.headers['x-drift-device']);
+      if(method==='POST'&&uri==='/v1/workspace'){
+        budget('changes-'+owner,120);
+        return json(res,await work.change(owner,req.headers['x-drift-change']));
+      }
+      if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),deleted:work.deleted(owner),quota:work.limit(owner),maximum});
       const name=uri.startsWith('/v1/items/')?uri.slice(10):'';
       if(!filename.test(name))fail(404,'No such mix.');
       if(method==='PUT')return await save(req,res,owner,name);
@@ -285,7 +311,9 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     server.clientApi=listener(true);
     server.clientApi.maxConnections=16;
   }
-  const finish=()=>{sessions.clear();db.close()};
+  server.backups=backups;
+  if(automaticBackups)backups.start();
+  const finish=()=>{backups.stop();sessions.clear();db.close()};
   server.on('close',()=>{
     if(server.clientApi?.listening)server.clientApi.close(finish);
     else finish();
@@ -351,7 +379,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
   if(clientPort!==null&&(!Number.isInteger(clientPort)||clientPort<1024||clientPort>65535||clientPort===port))
     throw Error('DRIFT_CLIENT_PORT must be a distinct unprivileged port.');
   const instance=staging?createReadinessServer(e.DRIFT_DATA_DIR||''):createService({directory:e.DRIFT_DATA_DIR||'',adminKey:e.DRIFT_ADMIN_KEY,adminKeySha256:e.DRIFT_ADMIN_KEY_SHA256,
-    origin:e.DRIFT_ORIGIN,applicationId:cfg.applicationId,enableClientApi:clientPort!==null,
+    origin:e.DRIFT_ORIGIN,applicationId:cfg.applicationId,enableClientApi:clientPort!==null,automaticBackups:true,
     quota:Number(e.DRIFT_ACCOUNT_MIB||2048)*MiB,maximum:Number(e.DRIFT_FILE_MIB||512)*MiB,
     reserve:Number(e.DRIFT_RESERVE_MIB||512)*MiB});
   instance.listen(port,'127.0.0.1',()=>{

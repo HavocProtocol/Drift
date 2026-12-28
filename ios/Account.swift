@@ -34,6 +34,11 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     static func check(_ response: URLResponse) throws -> Int {
         let code = (response as? HTTPURLResponse)?.statusCode ?? 0
         guard (200...299).contains(code) else {
+            if response.url?.path.hasPrefix("/v1/") == true {
+                if code == 403 { throw DriftError("Account suspended. Contact the administrator.") }
+                if code == 410 { throw DriftError("Account removed. Sign in again.") }
+            }
+            if code == 409 { throw DriftError("Library conflict. Reopen the library to try again.") }
             if code == 401 { throw DriftError("Your session expired. Sign in again.") }
             if [413,507].contains(code) { throw DriftError("Drift Home storage or file limit reached.") }
             throw DriftError("The service didn’t accept the request. Please try again.")
@@ -112,7 +117,7 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
     }()
     var session: Message? {
         guard bearer != nil else { return nil }
-        var message: Message = ["name":username]
+        var message: Message = ["name":username,"space":String(owner.prefix(32))]
         message["home"] = origin
         return message
     }
@@ -216,7 +221,7 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
         try remember(data)
         return session
     }
-    func sync(_ m: Message) async throws -> String {
+    func sync(_ m: Message, report: @escaping (Bool,Int64,Int64)->Void = {_,_,_ in}) async throws -> Any {
         let local = try library()
         guard !syncing, bearer != nil else { throw DriftError("Another transfer is in progress.") }
         syncing = true
@@ -226,11 +231,17 @@ final class PrivateHTTP: NSObject, URLSessionTaskDelegate {
                 try LAN.copy(local,host:m.text("host"),pin:m.text("pin"))
             }.value
         }
-        guard ["homeLink","homeSync"].contains(m.text("op")),let origin else { throw DriftError("Drift Home is unavailable.") }
+        guard ["homeLink","homeSync","workspace"].contains(m.text("op")),let origin else { throw DriftError("Drift Home is unavailable.") }
         try await renew()
         guard let bearer else { throw DriftError("Your session expired. Sign in again.") }
         let transfer = m.text("op") == "homeSync"
-        do { return try await local.home(origin,bearer:bearer,transfer:transfer,connection:home) }
+        do { return try await local.home(origin,bearer:bearer,transfer:transfer,connection:home,
+            change:m.text("op")=="workspace" ? m : nil, report:report) }
+        catch let error as DriftError where error.message.contains("Account removed") {
+            try DeviceVault.remove(Self.vaultKey)
+            home.reset(); self.bearer = nil; owner = ""; username = ""; refresh = ""
+            throw error
+        }
         catch let error as DriftError where error.message.contains("session expired") {
             if home.token == nil { validUntil = 0 }
             home.reset()
