@@ -16,7 +16,10 @@ extension Studio {
         guard !tracks.isEmpty,try await asset.load(.duration).seconds > 0.1 else { throw DriftError("Exported audio failed validation.") }
         if url.pathExtension == "mp4" {
             guard let video = try await asset.loadTracks(withMediaType:.video).first,
-                  try await video.load(.naturalSize).height == 720 else { throw DriftError("No 720p video.") }
+                  try await video.load(.naturalSize).height == 720,
+                  abs(try await video.load(.nominalFrameRate) - 24) < 0.5 else {
+                throw DriftError("Expected 720p video at 24 fps.")
+            }
         }
         if url.pathExtension == "mp3" {
             let testLibrary = try Library(owner:Data(UUID().uuidString.utf8).hashText)
@@ -39,13 +42,13 @@ extension Studio {
           window.addEventListener('error',e=>failTest(e.message+' '+e.lineno));
           window.addEventListener('unhandledrejection',e=>failTest(e.reason));
           const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-          async function until(ready){
-            for(let i=0;i<600;i++){
+          async function until(ready,stage='studio'){
+            for(let i=0;i<1200;i++){
               if(ready())return;
               if(document.querySelector('#ok'))throw Error(document.querySelector('#inner p')?.textContent||'Dialog error');
               await sleep(50);
             }
-            throw Error('Timed out waiting for studio');
+            throw Error('Timed out waiting for '+stage+' ('+deck.ctx.state+')');
           }
           async function run(){
             report('Opening studio');
@@ -56,7 +59,11 @@ extension Studio {
             if(!$('reopen')||!inner.textContent.includes('Control Center')||$('tray'))throw Error('Settings');
             dialog.close();
             report('Playing demo');
-            deck.play();await until(()=>deck.ctx.currentTime>0.15);deck.pause();
+            // Follow the normal play button path, including AVAudioSession activation.
+            const started=deck.ctx.currentTime;
+            $('play').click();
+            await until(()=>deck.playing&&deck.ctx.state==='running'&&deck.ctx.currentTime>started+.15,'demo audio');
+            $('play').click();
             report('Importing 48 kHz MP3 through AVFoundation');
             queue.push(await request('testImport'));
             if(!await loadTrack(queue.length-1,false,true) || deck.buf.sampleRate!==44100 || Math.abs(deck.buf.duration-42)>0.15)
@@ -68,15 +75,20 @@ extension Studio {
             await applyEdit({start:0,end:.5,cuts:[[.2,.25]],fadeIn:.04,fadeOut:.05});
             if(Math.abs(deck.buf.duration-.45)>.001)throw Error('Trim and fade');
             params={...neutral,speed:1.05,pitch:1,eq:[0,0,0,0,2,-3,0,0,0,0],warmth:10,muffle:5};update();
-            for(const ext of ['wav','flac','mp3','mp4']){
+            for(const ext of ['wav','flac','mp3','m4a','mp4']){
               report('Rendering '+ext);
               format=ext;exportDialog(false);
+              if(ext==='mp4'){
+                $('fps').value='24';
+                v25.lyrics=lyrics25('[00:00.00] Test words');v25.wordHighlight=true;
+              }
               await $('render').onclick();
-              await until(()=>!locked&&!dialog.open);
+              await until(()=>!locked&&!dialog.open,ext+' export');
             }
+            v25.lyrics=[];
             queue.pop();await loadTrack(0);
             await sleep(700);
-            report('PASS WebKit studio, demo, native import, effects, settings, WAV, FLAC, MP3, MP4 and isolated Library round trip','testDone');
+            report('PASS WebKit studio, demo, native import, effects, settings, WAV, FLAC, MP3, AAC, 24 fps MP4 and isolated Library round trip','testDone');
           }
           window.addEventListener('load',()=>run().catch(failTest),{once:true});
         })()
