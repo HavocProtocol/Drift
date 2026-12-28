@@ -58,7 +58,10 @@ jobs:
       - name: Check the studio and all export formats
         timeout-minutes: 18
         run: bash ios/smoke.sh test
+      # A missing diagnostic screenshot must not invalidate a tested device artifact.
       - name: Save the simulator screenshot
+        continue-on-error: true
+        timeout-minutes: 2
         if: always() && hashFiles('bin/ios/studio.png') != ''
         uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         with:

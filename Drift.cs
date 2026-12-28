@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.2.0.0")]
+[assembly:AssemblyVersion("2.3.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 

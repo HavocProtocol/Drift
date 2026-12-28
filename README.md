@@ -34,9 +34,9 @@ Both clients authenticate a small signed release record using the public key bun
 
 **Android** — Copy **Drift.apk** to a 64-bit Android phone and open it to install. Android may ask whether your file manager can install this app. The APK is signed for direct installation. It supports arm64-v8a and x86_64, requires Android 9 or later with an up-to-date Android System WebView, and includes its media encoder.
 
-## Development preview after 2.2.0
+## What’s new in Drift 2.3.0
 
-This section describes the current source. The published 2.2.0 apps have the earlier toolset. **Every new editing and export tool is free**, including guest file export. On an updated Drift Home server, Account → Membership & codes can show a Drift+ profile badge. There is no payment, subscription renewal or feature restriction.
+**All editing and export tools are free**, including guest file export. Drift 2.3.0 adds waveform editing, a ten-band EQ, shareable presets, MP4 backgrounds, portrait and 4K output, and batch export. On an updated Drift Home server, Account → Membership & codes can show a Drift+ profile badge. There is no payment, subscription renewal or feature restriction.
 
 ## Create your first mix
 
@@ -67,7 +67,7 @@ To sign in, approve Discord in your browser and tap **Return to Drift**. You can
 
 ## Accounts and two-way sync
 
-This section describes the 2.2.0 development source. The 2.1.2 downloads already sync finished recordings. Library editing and account tools require 2.2.0 and an upgraded Drift Home.
+Library editing and account tools require Drift 2.2.0 or later and an upgraded Drift Home. Use 2.3.0 on all devices to sync advanced project edits.
 
 1. Open **Account** or **Library**. Read the **Terms of Service**, check the agreement and choose **Continue with Discord**. Approve the request and return to Drift. Use the same account on each device. Email sign-in remains unavailable. Remixing and exporting files as a guest stays local.
 2. In connected builds, signing in automatically copies existing and new library mixes to Drift Home. Keep Drift open for transfers. **Save to library** queues the finished MP3 or MP4 immediately. The Library shows the current transfer state. Once uploaded, open Drift on another device to receive it. An open Library checks again every 12 seconds. Returning to the foreground or reconnecting also triggers a check.

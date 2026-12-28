@@ -2,7 +2,7 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Phone readiness and private HTTPS have been checked. Public operation is untested. Do not launch a paid service from this build.
 
-## Development preview after 2.2.0
+## Drift 2.3.0 compatibility
 
 Upgrade the server before syncing the new EQ, color controls and non-destructive edit decisions. Clients keep source audio and custom visuals locally. Existing library and project formats remain readable. Run the backup and recovery checks with isolated data before deploying. Keep the previous server package and a current backup available.
 
