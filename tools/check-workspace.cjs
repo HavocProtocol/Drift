@@ -12,7 +12,7 @@ module.exports=async function workspace(browser,url){
         const id='a'.repeat(32),file=id+'.mp3';
         const items=[{name:'QA mix',file,format:'mp3',visual:0,seconds:3,created:1,size:4000},
           {name:'Second',file:'b'.repeat(32)+'.mp3',format:'mp3',visual:0,seconds:5,created:2,size:8000}];
-        let receive,deleted=[],member={plan:'free',expires:null},shared;
+        let receive,deleted=[],member={plan:'free',tier:'free',expires:null,version:2,serverNow:1700000000000},shared;
         window.records=[];
         function handle(m){
           let value=null;
@@ -32,8 +32,8 @@ module.exports=async function workspace(browser,url){
             value=cmd.op==='erase'?{erased:true}:{editorVersion:window.olderServer?0:1,member,documents:structuredClone(records),deleted:[...deleted],
               devices:[{platform,label:m.file.slice(0,6),seen:Date.now()}]};
             if(cmd.op==='redeem'){
-              if(cmd.code==='test')member={plan:'premium',expires:Date.now()+600000};
-              value={accepted:cmd.code==='test',member};
+              if(cmd.code==='ABCD-EFGH-2345')member={version:2,plan:'premium',tier:'monthly',expires:1700000600000,serverNow:1700000000000};
+              value={accepted:cmd.code==='ABCD-EFGH-2345',member};
             }
           }
           const reply={id:m.id,value};
@@ -72,8 +72,25 @@ module.exports=async function workspace(browser,url){
       await page.fill('#passCode','invalid');await page.click('#redeemPass');
       await page.waitForFunction(()=>$('codeMessage').textContent.includes('invalid'));
       await page.waitForFunction(()=>!account.busy&&!syncing);
-      await page.fill('#passCode','test');await page.click('#redeemPass');
-      await page.waitForSelector('.plusMark');await page.click('#backProfile');
+      await page.fill('#passCode','abcdefgh2345');
+      assert.ok(await page.inputValue('#passCode')==='ABCD-EFGH-2345');
+      await page.click('#redeemPass');
+      await page.waitForSelector('.plusMark');
+      assert.ok(await page.evaluate(()=>{
+        const real=Date.now;
+        try{
+          Date.now=()=>1;
+          if(!hasMembership(account)||hasMembership({...account})||hasMembership(null))return false;
+          Date.now=()=>9999999999999;
+          if(!hasMembership(account))return false;
+          const lease=membershipCache.get(account),ref=lease.checked;
+          lease.checked-=600001;
+          const expired=!hasMembership(account);
+          lease.checked=ref;
+          return expired;
+        }finally{Date.now=real}
+      }));
+      await page.click('#backProfile');
       assert.equal(await page.innerText('.plusMark'),'Drift+');
       await page.click('#editProfile');
       assert.match(await page.innerText('#inner'),/This device/);

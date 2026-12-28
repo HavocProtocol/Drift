@@ -16,7 +16,7 @@
     <script defer src="sound.js"></script>
     <link rel="stylesheet" href="studio.css"/>
     <link rel="stylesheet" href="editor.css" />
-    <script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="editor.js"></script><script defer src="studio.js"></script>
+    <script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="editor.js"></script><script defer src="player.js"></script><script defer src="visual.js"></script><script defer src="studio.js"></script>
   </head>
   <body>
     <div id="splash" aria-hidden="true">
@@ -75,7 +75,7 @@
               <button class="glass" id="expand" data-icon="maximize" title="Focus mode (F)"></button>
             </div>
             <div class="info">
-              <h1 id="title">Midnight Drive</h1>
+              <img id="artThumb" hidden alt="Album cover"><h1 id="title">Midnight Drive</h1>
               <div id="meta">
                 <i data-icon="audio-lines"></i><span id="artist">Demo track</span><b></b
                 ><span id="format">MP3</span><b></b><span id="hz">48 kHz</span>
@@ -109,7 +109,9 @@
                   title="Back 10 seconds (Left)"
                   data-icon="rotate-ccw"
                 ></button>
+                <button class="iconbtn" id="prevTrack" title="Previous track" disabled><svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path transform="translate(24) scale(-1 1)" d="M4 4v16l12-8zM17 4h2v16h-2z"/></svg></button>
                 <button id="play" class="play" title="Play (Space)" data-icon="play" disabled></button>
+                <button class="iconbtn" id="nextTrack" title="Next track" disabled><svg viewBox="0 0 24 24" width="19" height="19" fill="currentColor"><path transform="" d="M4 4v16l12-8zM17 4h2v16h-2z"/></svg></button>
                 <button
                   id="fwd"
                   class="iconbtn skip"

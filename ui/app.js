@@ -192,7 +192,7 @@ let params = { ...presets[0].p },
 const active = () => (enabled ? params : neutral);
 function matchesPreset(p){
   return enabled&&defs.every(([k])=>p[k]===params[k])&&(params.warmth||0)===(p.warmth||0)&&
-    (params.muffle||0)===(p.muffle||0)&&!params.eq?.some(n=>n);
+    (params.muffle||0)===(p.muffle||0)&&!params.eq?.some(n=>n)&&['compressor','limiter','distortion','chorus'].every(k=>(p[k]||0)===(params[k]||0));
 }
 function state() {
   return { p: { ...params }, enabled };
@@ -254,7 +254,7 @@ function rail(el) {
   el.style.setProperty("--from", Math.min(zero, t) + "%");
   el.style.setProperty("--to", Math.max(zero, t) + "%");
 }
-function update() {
+function update(smooth=false) {
   for (let [k, label, ico, min, max, step, unit] of defs) {
     const el = $(k);
     el.value = params[k];
@@ -272,7 +272,7 @@ function update() {
   $("enable").setAttribute("aria-checked", enabled);
   controlHint($("enable"),enabled?"Bypass all effects":"Enable effects"," (B)");
   $("sliders").classList.toggle("off", !enabled);
-  deck.set(active());
+  deck.set(active(),smooth===true);
   position();
   if(mobile && deck.buf && !loading)publishMedia();
 }
@@ -318,7 +318,7 @@ for (const [k, label, ico, min, max, step, unit] of defs) {
     }
     enabled = true;
     params[k] = +el.value;
-    update();
+    update(k==='speed'||k==='pitch');
   };
   el.onchange = el.onpointerup = el.onblur = () => (sliding = false);
   el.ondblclick = () => setParams({ ...params, [k]: neutral[k] });
@@ -514,8 +514,11 @@ function showVisuals() {
       names.map((name, i) => tile(name, i, i === 7 ? custom.poster || custom.url : art[i], visual === i)).join("") +
       '<button id="custom" class="secondary" style="height:92px">' +
       icon("image-plus") +
-      'Image or GIF</button><button class="secondary" id="movie" style="height:92px">'+icon("film")+'MP4 video</button></div><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
+      'Image or GIF</button><button class="secondary" id="movie" style="height:92px">'+icon("film")+'MP4 video</button></div><button class="secondary full" id="customizeScene">Design your visual</button><button class="secondary full" id="albumScene">Use album cover</button><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
   );
+  $('customizeScene').onclick=designScene;
+  $('albumScene').disabled=!coverArt;
+  $('albumScene').onclick=async()=>{if(coverArt)await useCustom(URL.createObjectURL(await (await fetch(coverArt.src)).blob()))};
   inner.querySelectorAll(".tile").forEach(
     (el, i) =>
       (el.onclick = () => {
@@ -575,7 +578,7 @@ let dancer = get("cat",true), reactive = get("react",true),
   spectrum = get("spectrum", true);
 function motion() {
   document.body.classList.toggle("reduce", reduced);
-  $("meter").hidden = !spectrum;
+  $("meter").hidden = !spectrum||document.documentElement.classList.contains('designSpectrum');
   $("dust").hidden = false;
 }
 motion();
@@ -584,9 +587,9 @@ $("prefs").onclick = () => {
     ["reduced", "Reduce motion", reduced],
     ["particles", "Scene particles", particles],
     ["react","Beat-reactive backgrounds",reactive],
-    ["cat","Dancing headphone cat",dancer],
+    ["cat","Dancing character",dancer],
     ["chime","Startup sound",get("chime",true)],
-    ...(mobile?[["reopen","Reopen last track",get("reopen",true)]]:[["tray","Minimize to system tray",get("tray",false)]]),
+    ...(mobile?[["reopen","Reopen last track",get("reopen",true)]]:[["sessionResume","Restore queue and playback",get("sessionResume",true)],["tray","Minimize to system tray",get("tray",false)]]),
     ["spectrum", "Audio spectrum", spectrum],
   ];
   popup(
@@ -634,6 +637,7 @@ $("prefs").onclick = () => {
       if(k==="cat")dancer=on;
       if(k==="react")reactive=on;
       put(k, on);if(k==="tray"&&native)request("tray",{enabled:on});
+      if(k==="reopen"||k==="sessionResume")on?saveListening():forgetListening();
       if(k==="reopen")rememberTrack(on?queue[index]:null);
       $(k).setAttribute("aria-checked", on);
       reduced = $("reduced").classList.contains("on");
@@ -648,7 +652,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.3.0",
+      "Drift 2.4.0",
       '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -690,7 +694,7 @@ function publishMedia(){
   const position=record?record.currentTime:deck.time;
   native.postMessage({id:0,op:"mediaState",playing:record?!record.paused&&!record.ended:deck.playing,
     title:record?libraryPlayer.name:track.name,position:Math.round(position*1000/speed),
-    duration:Math.round(duration*1000/speed),previous:!record&&index>0,next:!record&&index+1<queue.length});
+    duration:Math.round(duration*1000/speed),previous:!record&&nextIndex(-1)>=0,next:!record&&nextIndex(1)>=0});
 }
 function watchLibraryPlayer(el,item){
   libraryPlayer={el,name:item.name,seconds:item.seconds};
@@ -726,8 +730,7 @@ if(mobile){
     else if(op==="seek")deck.seek(ms*active().speed/1000);
     else if(op==="forward"||op==="rewind"){skip(op==="forward"?10:-10);return}
     else if(op==="previous"||op==="next"){
-      const target=index+(op==="next"?1:-1);
-      if(queue[target])loadTrack(target,deck.playing);
+      jumpTrack(op==="next"?1:-1);
       return;
     }
     transport();
@@ -756,8 +759,7 @@ function transport() {
   document.body.classList.toggle("playing", deck.playing);
   $("play").innerHTML = icon(deck.playing ? "pause" : "play");
   controlHint($("play"),deck.playing?"Pause":"Play"," (Space)");
-  $("loop").classList.toggle("on", deck.loop);
-  $("loop").setAttribute("aria-pressed", deck.loop);
+  updateQueueUI();saveListening();
   if (document.body.classList.contains("browsing")) refreshPlay();
   position();
   if(mobile&&!scrubbing)publishMedia();
@@ -877,6 +879,7 @@ let beatMap=null;
 let editSource=null,audioEdit=null;
 function busy(on) {
   loading = on;
+  updateQueueUI();if(!on)saveListening();
   for (let k of ["play", "export", "store", "open", "queue"])
     $(k).disabled = on || (!deck.buf && ["play", "export"].includes(k));
 }
@@ -897,7 +900,7 @@ async function decodeTrack(track) {
 }
 async function loadTrack(idx, autoplay = false, restoring = false) {
   if (loading || locked) return;
-  playAfterLoad=autoplay;
+  cancelNext();playAfterLoad=autoplay;
   busy(true);
   deck.pause();
   transport();
@@ -918,9 +921,9 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
       duration: reduced ? 0 : 350,
     });
     drawWave();
+    trackChanged(track);
     if (playAfterLoad) deck.play();
     transport();
-    if(mobile&&!restoring&&get("reopen",true))rememberTrack(track);
     return true;
   } catch (err) {
     if(!restoring)fail(err);
@@ -988,7 +991,7 @@ function showQueue() {
       'Open tracks</button><p style="margin-top:12px">'+(mobile?"Select several files in the file picker to build a queue.":"Drop files anywhere in the player to queue them.")+'</p>',
   );
   $("more").onclick = () => $("open").click();
-  batchButton();
+  batchButton();queueTools();
   inner.querySelectorAll("[data-track]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -1000,9 +1003,9 @@ function showQueue() {
     (b) =>
       (b.onclick = () => {
         const j = +b.dataset.remove;
-        queue.splice(j, 1);
+        cancelNext();queue.splice(j, 1);
         if (index > j) index--;
-        if(mobile)publishMedia();
+        transport();
         showQueue();
       }),
   );
@@ -1095,7 +1098,7 @@ function paint(t) {
     const point=playing&&beatMap?beatMap.sample(deck.time):still;
     scenery(dust.ctx,dust.w,dust.h,playing?deck.time/active().speed:t/1000,point,visual,$("back").lastElementChild,motionOptions(),false);
   }
-  if (spectrum) {
+  if (spectrum&&look.style==="classic") {
     let { ctx: c, w, h } = meter;
     c.clearRect(0, 0, w, h);
     if(deck.playing) deck.meter.getByteFrequencyData(bins);
@@ -1115,12 +1118,13 @@ function paint(t) {
 }
 function advance() {
   if (deck.playing) {
+    automaticAdvance();
     if(visual===7)syncMovie();
     if (deck.time >= deck.length && !deck.loop) {
       deck.pause();
       deck.seek(0);
       transport();
-      if (index + 1 < queue.length) loadTrack(index + 1, true);
+      const n=nextIndex(1);if(n>=0)loadTrack(n,true);
     } else position();
   }
 }
@@ -1199,6 +1203,10 @@ function exportDialog(saveInside=false,batch=null) {
       return;
     }
     const height = +($("quality")?.value || 720),vertical=$("orientation")?.value==="portrait";
+    let outputSize;
+    if(format==='mp4'){
+      try{outputSize=exportSize()}catch(err){$('qualityHint').textContent=err.message;return}
+    }
     const tracks=batch?Array.from(inner.querySelectorAll("[data-batch]:checked"),el=>batch[+el.dataset.batch]):[t];
     if(tracks.length< (batch?2:1)||tracks.length>50){
       $("batchIssue").textContent="Choose between 2 and 50 tracks.";
@@ -1249,7 +1257,7 @@ function exportDialog(saveInside=false,batch=null) {
           check();
           if(batch&&!await request("target",{name:track.name,format,inside:false,visual}))throw Error("Cannot start this export.");
           check();
-          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress);
+          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize);
           check();
           progress("Encoding " + format.toUpperCase(),92);
           file=await request("finish",{format,visual,height,spectrum,seconds});
@@ -1305,7 +1313,7 @@ $("export").onclick=()=>exportDialog(false);
 update();
 requestAnimationFrame(frame);
 loadArt();
-if(mobile)restoreTrack();else loadTrack(0);
+// player.js restores native bookmarks once all shared scripts are ready.
 
 let updateOffer=null, checkingUpdate=false;
 function refreshUpdateButton(){

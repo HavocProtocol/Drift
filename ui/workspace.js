@@ -28,15 +28,16 @@ function documents(kind,u=account){
 function documentFor(kind,id){return documents(kind).find(d=>d.id===id)}
 async function changeServer(user,command){
   if(user!==account||user.leaving)throw Error('Account changed.');
+  const sent=performance.now();
   const response=await request('workspace',{data:JSON.stringify(command),file:installId});
   if(!response||user!==account)throw Error('Drift Home is unavailable.');
+  if(response.member)acceptMember(user,response.member,sent);
   return response;
 }
 function acceptWorkspace(u,data){
   if(!Array.isArray(data.documents))throw Error('Drift Home needs an update.');
   const changed=JSON.stringify(data.documents)!==JSON.stringify(u.docs)||JSON.stringify(u.deleted)!==JSON.stringify(data.deleted);
   u.docs=data.documents;u.devices=data.devices||[];u.deleted=data.deleted||[];u.hasAvatar=data.avatar;
-  u.member=data.member||null;
   if(!data.avatar)u.avatar=null;
   return changed;
 }
@@ -45,16 +46,19 @@ async function refreshWorkspace(user){
   let changed=false;
   // Older servers silently strip unfamiliar project fields. Keep those drafts local
   // while still syncing finished mixes, profiles and compatible presets.
-  const advanced=d=>!!(d.value?.edit||d.value?.p?.eq||d.value?.p?.warmth!=null||d.value?.p?.muffle!=null);
+  const modern=d=>!!(d.value?.edit?.reverse||d.value?.edit?.normalize||d.value?.look||['compressor','limiter','distortion','chorus'].some(k=>d.value?.p?.[k]!=null));
+  const advanced=d=>modern(d)||!!(d.value?.edit||d.value?.p?.eq||d.value?.p?.warmth!=null||d.value?.p?.muffle!=null);
   const pending=[...user.pending];
+  let supported=0;
   user.awaitingEditor=false;
   if(pending.some(advanced)){
     const server=await changeServer(user,{op:'read'});
     changed=acceptWorkspace(user,server)||changed;
-    user.awaitingEditor=!(server.editorVersion>=1);
+    supported=server.editorVersion||0;
+    user.awaitingEditor=pending.some(d=>advanced(d)&&supported<(modern(d)?2:1));
   }
   for(const d of pending){
-    if(user.awaitingEditor&&advanced(d))continue;
+    if(advanced(d)&&supported<(modern(d)?2:1))continue;
     if(user!==account||user.leaving)return false;
     const latest=user.docs.find(row=>row.id===d.id&&row.kind===d.kind);
     if(latest&&latest.rev!==d.rev&&JSON.stringify(latest.value)!==JSON.stringify(d.value)){
@@ -136,7 +140,7 @@ function profileTools(){
   $('profileExtras').innerHTML='<div class="identity"><span id="avatar">'+h(user.name.replace(/^@/,'').slice(0,1).toUpperCase())+'</span><div><strong>'+h(info.name||user.name)+(hasMembership(user)?' <span class="plusMark">Drift+</span>':'')+'</strong><small>'+h(info.name?user.name:'Discord account')+'</small></div></div>'+
     (info.bio?'<p class="shortBio">'+h(info.bio)+'</p>':'')+
     '<button id="editProfile" class="subbtn full">Profile &amp; devices</button>'+
-    (user.member?'<button id="membership" class="subbtn full">Membership &amp; codes</button>':'')+
+    '<button id="membership" class="subbtn full">Drift+ · Premium &amp; codes</button>'+
     (user.conflict?'<button class="secondary full" id="review">Review unsynced edit</button>':'');
   if($('review'))$('review').onclick=reviewChanges;
   if($('membership'))$('membership').onclick=()=>showMembership(user);
@@ -183,7 +187,7 @@ function projectEditor(record){
     '<button id="writeProject" class="primary full">'+(record?'Replace project settings':'Save editable project')+'</button>');
   $('writeProject').onclick=()=>{
     const name=$('projectTitle').value.trim();if(!name)return;
-    saveDocument('project',record?.id||randomId(),{name,p:{...params},track:track.name.slice(0,260),visual,enabled,spectrum,particles,reactive,dancer,edit:audioEdit},record?.rev);
+    saveDocument('project',record?.id||randomId(),{name,p:{...params},track:track.name.slice(0,260),visual,enabled,spectrum,particles,reactive,dancer,edit:audioEdit,...(JSON.stringify(look)!==JSON.stringify(cleanLook())?{look}:{})},record?.rev);
     dialog.close();if(viewName==='shelf')showShelf(true);toast('Project saved');
   };
 }
@@ -191,18 +195,26 @@ function projectDetails(record){
   const v=record.value;
   popup(v.name,'<p>Original track · '+h(v.track)+'</p><p>Reopen the source or apply these settings to the current track.</p>'+
     '<button id="reopenProject" class="primary full">Open project</button><button id="useProject" class="secondary full">Apply to current track</button>'+
-    '<button id="editProject" class="subbtn full">Update with current settings</button><button id="dropProject" class="subbtn full danger">Delete project</button>');
+    '<button id="versionProject" class="secondary full">Save current as new version</button><button id="editProject" class="subbtn full">Update with current settings</button><button id="dropProject" class="subbtn full danger">Delete project</button>');
   async function apply(){
     if(v.edit||audioEdit){
       try{await applyEdit(v.edit||null)}catch(err){toast(err.message);return}
     }
     setParams(v.p);enabled=v.enabled;update();
     spectrum=v.spectrum;particles=v.particles;reactive=v.reactive;dancer=v.dancer;
+    applyLook(v.look||{});
     if(v.visual<7&&art[v.visual])changeArt(v.visual);
     if(v.visual===7)toast('Choose the custom background again in Visuals');
     motion();dialog.close();navigate('studio');
   }
   $('useProject').onclick=apply;
+  $('versionProject').onclick=()=>{
+    projectEditor();
+    const stem=v.name.replace(/ · v\d+$/,'').slice(0,50);
+    let n=2;
+    while(account.docs.some(d=>d.kind==='project'&&d.value.name===stem+' · v'+n))n++;
+    $('projectTitle').value=stem+' · v'+n;
+  };
   $('editProject').onclick=()=>projectEditor(record);
   $('dropProject').onclick=()=>confirmRemoval('Delete project?',v.name+' will be deleted. Finished mixes stay in the Library.',{op:'remove',kind:'project',id:record.id,rev:record.rev});
   $('reopenProject').onclick=async()=>{
@@ -265,32 +277,119 @@ window.driftProgress=(upload,done,length)=>{
 };
 window.driftResume=()=>{if(account&&viewName==='shelf')showShelf(true)};
 
-function hasMembership(u){
-  return u?.member?.plan==='premium'&&(!u.member.expires||u.member.expires>Date.now());
+// Short, memory-only display lease, bound to this session object. No clock or
+// stored flag can renew it. Any future gated server operation must check status().
+const membershipCache=new WeakMap(),maxOffline=120000;
+function acceptMember(user,m,checked){
+  if(user!==account||user.leaving||!['free','premium'].includes(m.plan))return;
+  const old=membershipCache.get(user);
+  if(old&&old.checked>checked)return;
+  const modern=m.version===2;
+  if(modern&&(!Number.isSafeInteger(m.serverNow)||!['free','legacy','monthly','yearly','lifetime'].includes(m.tier)))return;
+  const ttl=m.expires==null?Infinity:modern?m.expires-m.serverNow:maxOffline;
+  const tier=modern?m.tier:m.plan==='free'?'free':m.expires?'legacy':'lifetime';
+  user.member={plan:m.plan,tier,expires:m.expires,modern};
+  membershipCache.set(user,{checked,ttl});
+  refreshMembership();
 }
-function showMembership(user){
-  const active=hasMembership(user),permanent=active&&!user.member.expires;
-  const term=active?(permanent?'No expiry':'Ends '+new Date(user.member.expires).toLocaleString()):'Free';
-  popup('Membership','<p>'+(active?'<span class="plusMark">Drift+</span> · ':'')+h(term)+'</p>'+
-    '<p>All editing, sync and export features are free. Drift+ adds a profile badge. No billing or automatic renewal.</p>'+
-    (permanent?'':'<label class="field">Membership code<input id="passCode" maxlength="64" spellcheck="false" autocomplete="off" placeholder="DRIFT-…"></label>'+
-    '<button class="primary full" id="redeemPass">Redeem code</button>')+
+function memberState(u){
+  const lease=u&&membershipCache.get(u);
+  if(!lease||u!==account||u.leaving||u.expired)return null;
+  const elapsed=performance.now()-lease.checked;
+  if(elapsed<0||elapsed>=maxOffline)return null;
+  return {...u.member,left:lease.ttl-elapsed};
+}
+function hasMembership(u){
+  const m=memberState(u);
+  return m?.plan==='premium'&&m.left>0;
+}
+function refreshMembership(){
+  const user=account;
+  if(!user||!dialog.open)return;
+  const active=hasMembership(user),m=memberState(user);
+  const name=$('profileExtras')?.querySelector('strong');
+  if(name&&!!name.querySelector('.plusMark')!==active){
+    if(active)name.insertAdjacentHTML('beforeend',' <span class="plusMark">Drift+</span>');
+    else name.querySelector('.plusMark')?.remove();
+  }
+  if(!$('premiumStatus'))return;
+  const label={monthly:'Monthly',yearly:'Yearly',lifetime:'Lifetime',legacy:'Existing term'};
+  $('premiumStatus').innerHTML=active?'<span class="plusMark">Drift+</span> '+label[m.tier]:m?'Free':'Waiting for Drift Home';
+  const days=active?Math.floor(m.left/86400000):0;
+  $('premiumTerm').textContent=!m?'Reconnect to verify this account. All tools remain free.':
+    !active?(m.expires?'This term has ended. Renew with a new key.':'All studio tools are included.'):
+    m.expires?'Ends '+new Date(m.expires).toLocaleString()+(m.modern?' · '+(days?days+'d ':'')+Math.floor(m.left/3600000%24)+'h '+Math.ceil(m.left/60000%60)+'m left':''):
+    'No expiration. You won’t need another key.';
+  $('premiumInput').hidden=active&&m.tier==='lifetime';
+  if(!$('redeemPass').disabled)$('redeemPass').textContent=active?'Extend or upgrade':'Activate Drift+';
+}
+setInterval(()=>{if($('premiumStatus')||$('profileExtras'))refreshMembership()},1000);
+document.addEventListener('visibilitychange',()=>{
+  if(document.hidden&&account)membershipCache.delete(account);
+  else refreshMembership();
+});
+function formatKey(text){
+  const raw=text.toUpperCase().replace(/[\s-]/g,'');
+  if(raw.startsWith('DRIFT')&&raw.length>12)return 'DRIFT-'+(raw.slice(5).match(/.{1,8}/g)||[]).join('-');
+  return (raw.match(/.{1,4}/g)||[]).join('-');
+}
+function showMembership(user,success=''){
+  if(!user||user!==account||!connected()||user.expired)return toast('Sign in with Discord to activate a key.');
+  popup('Drift+','<section class="membershipCard"><small>Account membership</small><h3 id="premiumStatus"></h3><div id="premiumTerm"></div></section>'+
+    '<p>Monthly, Yearly and Lifetime add the same Drift+ badge across devices. Editing, sync and exports are free. No charges or automatic renewals.</p>'+
+    '<div id="premiumInput"><label class="field">Activation key<input id="passCode" maxlength="64" spellcheck="false" autocorrect="off" autocapitalize="characters" autocomplete="off" placeholder="XXXX-XXXX-XXXX"></label>'+
+    '<div class="keyActions"><button class="secondary" id="pasteKey">Paste</button><button class="primary" id="redeemPass">Activate Drift+</button></div></div>'+
     '<p id="codeMessage" role="status"></p><button class="subbtn full" id="backProfile">Back to account</button>');
   $('backProfile').onclick=profile;
-  if(permanent)return;
   const input=$('passCode'),submit=$('redeemPass'),message=$('codeMessage');
+  message.textContent=success;refreshMembership();
+  if(!memberState(user))queueHome();
+  input.oninput=()=>{
+    const before=input.value,at=input.selectionStart;
+    const offset=before.slice(0,at).replace(/[\s-]/g,'').length;
+    input.value=formatKey(before);
+    if(at<before.length){
+      let pos=0,n=0;
+      while(pos<input.value.length&&n<offset)if(input.value[pos++]!=='-')n++;
+      input.setSelectionRange(pos,pos);
+    }
+    message.textContent='';
+  };
+  $('pasteKey').onclick=async()=>{
+    try{
+      const text=await navigator.clipboard.readText();
+      if(input.isConnected&&account===user){input.value=text.trim().slice(0,64);input.oninput()}
+    }catch{input.focus();message.textContent=mobile?'Touch and hold the field, then choose Paste.':'Press Ctrl+V to paste into the field.'}
+  };
+  input.onkeydown=e=>{if(e.key==='Enter')submit.click()};
   submit.onclick=async()=>{
-    if(user.busy||syncing){message.textContent='Wait for the current transfer to finish.';return}
+    if(user!==account||user.expired||user.leaving){message.textContent='Sign in again to redeem a key.';return}
+    if(user.busy||syncing){message.textContent='Wait for this transfer to finish, then try again.';return}
     const code=input.value.trim();
-    if(!code)return;
-    submit.disabled=true;input.value='';user.busy=true;
+    if(!/^(?:[A-Z0-9]{4}-){2}[A-Z0-9]{4}$/.test(code)&&!/^DRIFT-(?:[A-F0-9]{8}-){3}[A-F0-9]{8}$/.test(code)){
+      message.textContent='This key is invalid. Enter all 12 letters and numbers.';return;
+    }
+    if(!user.member?.modern&&!code.startsWith('DRIFT-')){
+      message.textContent='Reconnect to an updated Drift Home before activating this key.';queueHome();return;
+    }
+    submit.disabled=input.disabled=$('pasteKey').disabled=true;
+    input.value='';user.busy=true;message.textContent='Checking with Drift Home…';
+    submit.textContent='Checking…';
     try{
       const result=await changeServer(user,{op:'redeem',code});
-      if(!result.accepted){message.textContent='This code is invalid, expired or already used.';return}
-      user.member=result.member;
-      if(submit.isConnected&&dialog.open)showMembership(user);
+      if(!result.accepted){
+        const errors={redeemed:'This key has already been redeemed.',disabled:'This key was disabled.',revoked:'This key was revoked.',lifetime:'You already have Lifetime. Your key is still unused.'};
+        message.textContent=errors[result.reason]||'This key is invalid or expired.';return;
+      }
+      if(submit.isConnected&&dialog.open)showMembership(user,'Activated on your account. No need to enter this key again.');
       toast('Drift+ membership activated');
-    }catch{message.textContent='Could not redeem the code. Check your connection and try again later.'}
-    finally{submit.disabled=false;user.busy=false;if(account===user)queueHome()}
+    }catch(e){
+      message.textContent=/too many|429|wait a minute/i.test(e.message)?'Too many attempts. Please wait a minute.':
+        'Could not confirm activation. Reconnect and check your status before retrying.';
+    }finally{
+      submit.disabled=input.disabled=false;user.busy=false;
+      if(submit.isConnected){$('pasteKey').disabled=false;refreshMembership()}
+      if(account===user)queueHome();
+    }
   };
 }

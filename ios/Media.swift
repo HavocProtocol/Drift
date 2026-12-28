@@ -80,7 +80,7 @@ final class Video {
     let url: URL
     init(_ url: URL, width: Int,height: Int) throws {
         let short = min(width,height)
-        guard [720,1080,1440,2160].contains(short), max(width,height) == short*16/9 else { throw DriftError("Invalid video dimensions.") }
+        guard short >= 240, max(width,height) <= 3840, width % 2 == 0, height % 2 == 0, width*height <= 3840*2160 else { throw DriftError("Invalid video dimensions.") }
         self.width = width; self.height = height; self.url = url
         writer = try AVAssetWriter(outputURL:url,fileType:.mp4)
         let settings: [String:Any] = [

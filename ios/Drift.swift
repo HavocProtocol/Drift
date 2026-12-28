@@ -207,6 +207,30 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             let dest = temporary.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
             try files.copyItem(at:file,to:dest)
             return ["url":server.expose(dest)]
+        case "saveQueue":
+            let order = try JSONDecoder().decode([Int].self,from:Data(m.text("data").utf8))
+            guard order.count <= 50 else { return false }
+            let saved: [Data] = order.map { i in
+                guard tracks.indices.contains(i) else { return Data() }
+                let url = tracks[i], access = url.startAccessingSecurityScopedResource()
+                defer { if access { url.stopAccessingSecurityScopedResource() } }
+                return (try? url.bookmarkData(options:.minimalBookmark,includingResourceValuesForKeys:nil,relativeTo:nil)) ?? Data()
+            }
+            UserDefaults.standard.set(saved,forKey:"queueBookmarks")
+            return true
+        case "readQueue":
+            let saved = UserDefaults.standard.array(forKey:"queueBookmarks") as? [Data] ?? []
+            return saved.map { bookmark -> Any in
+                var stale = false
+                guard !bookmark.isEmpty, let url = try? URL(resolvingBookmarkData:bookmark,options:.withoutUI,relativeTo:nil,bookmarkDataIsStale:&stale) else { return NSNull() }
+                return self.item(url)
+            }
+        case "tagBytes":
+            let file = try selected(m), access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            let reader = try FileHandle(forReadingFrom:file)
+            defer { try? reader.close() }
+            return try reader.read(upToCount:1572864)?.base64EncodedString()
         case "lastTrack": return try restore()
         case "rememberTrack":
             UserDefaults.standard.removeObject(forKey:"lastTrack")

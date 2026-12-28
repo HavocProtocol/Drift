@@ -277,11 +277,11 @@ test('2.1 database upgrade, two devices, management controls, daily encrypted re
   const extra=await codes('/7');
   assert.equal((await redeem(a,extra.code)).member.expires,clock+37*86400000);
   assert.equal((await ws(b)).member.plan,'free');
-  assert.equal((await ws(b)).editorVersion,1);
+  assert.equal((await ws(b)).editorVersion,2);
   assert.equal((await call(app,'/v1/items',a)).items[0].name,'Original');
   const save=(kind,id,value)=>({kind,op:'save',id,rev:0,value});
-  const p={speed:.75,pitch:-2,reverb:10,echo:15,bass:1,treble:3,width:150,eq:[0,0,0,-1,1,0,0,0,2,0],warmth:12,muffle:25};
-  const edit={start:0,end:3,fadeIn:.5,fadeOut:.2,cuts:[[1,2]]};
+  const p={speed:.75,pitch:-2,reverb:10,echo:15,bass:1,treble:3,width:150,eq:[0,0,0,-1,1,0,0,0,2,0],warmth:12,muffle:25,compressor:42,limiter:8,distortion:55,chorus:3};
+  const edit={start:0,end:3,fadeIn:.5,fadeOut:.2,cuts:[[1,2]],reverse:true,normalize:true};
   const freeProject=save('project','c'.repeat(32),{name:'Free tools',track:'Tone',p,edit,visual:1,enabled:true,spectrum:true,particles:true,reactive:true,dancer:true});
   assert.deepEqual((await ws(b,freeProject)).documents[0].value.edit,edit);
   await ws(b,{...freeProject,value:{...freeProject.value,edit:{...edit,cuts:[[2,1]]}}},400);
@@ -351,4 +351,95 @@ test('2.1 database upgrade, two devices, management controls, daily encrypted re
   await restore(directory,path.join(root,'clean'));
   const clean=new DatabaseSync(path.join(root,'clean','drift.sqlite'),{readOnly:true});
   assert.equal(clean.prepare('SELECT owner FROM accounts').get().owner,two);clean.close();
+});
+
+test('private premium API • calendar renewal, concurrent use, device restore, rollback and audit',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const directory=mkdtempSync(path.join(tmpdir(),'drift-licenses-'));
+  const adminKey=secret();
+  let clock=Date.UTC(2028,0,31,18),server,app,admin;
+  const call=async(s,url,token,method='GET',data,headers={})=>{
+    const r=await fetch('http://127.0.0.1:'+s.address().port+url,{method,body:data?JSON.stringify(data):undefined,
+      headers:{Authorization:'Bearer '+token,'Content-Type':'application/json',...headers}});
+    return {status:r.status,...await r.json()};
+  };
+  async function start(){
+    server=createService({directory,adminKey,applicationId,origin:'https://drift.test',enableClientApi:true,now:()=>clock,
+      authorize:async id=>({application:{id:applicationId},user:{username:'Test',id},scopes:['identify'],expires:new Date(clock+3600000).toISOString()})});
+    app=server.clientApi;
+    for(const s of [server,app]){s.listen(0,'127.0.0.1');await once(s,'listening')}
+    admin=(await call(server,'/admin/session',adminKey,'POST')).session;
+  }
+  async function stop(){
+    if(!server?.listening)return;
+    const done=once(server,'close');server.close();server.closeAllConnections();app.closeAllConnections();await done;
+    if(app.listening)await once(app,'close');
+  }
+  t.after(async()=>{await stop();rmSync(directory,{recursive:true,force:true})});
+  await start();
+  const login=async id=>(await call(app,'/v1/session',id,'POST')).session;
+  const ws=(token,code)=>call(app,'/v1/workspace',token,'POST',null,{
+    'X-Drift-Change':Buffer.from(JSON.stringify(code?{op:'redeem',code}:{op:'read'})).toString('base64')});
+  const client=await login(one),other=await login(two),device=await login(one);
+  const manage=(op,args={},confirm=adminKey)=>call(server,'/admin/premium',admin,'POST',{request:secret(),op,...args},{'X-Drift-Confirm':confirm});
+  const list=()=>call(server,'/admin/premium',admin);
+  assert.equal((await call(app,'/admin/premium',admin)).status,404);
+  assert.equal((await call(server,'/admin/premium',client)).status,401);
+  assert.equal((await manage('issue',{tier:'monthly',count:1},secret())).status,403);
+  assert.equal((await manage('issue',{tier:'invalid',count:1})).status,400);
+  const request=secret(),batch=await manage('issue',{tier:'monthly',count:5,request,note:'order 42'});
+  assert.equal(batch.status,200);
+  assert.equal((await manage('issue',{tier:'monthly',count:5,request})).status,409);
+  assert.ok(batch.keys.every(k=>/^[A-Z0-9]{4}(-[A-Z0-9]{4}){2}$/.test(k.code)));
+  assert.equal(new Set(batch.keys.map(k=>k.code)).size,5);
+  const [a,b,c,d,e]=batch.keys;
+  assert.ok(!JSON.stringify(await list()).includes(a.code));
+  const sql=new DatabaseSync(path.join(directory,'drift.sqlite'));
+  t.after(()=>{if(sql.isOpen)sql.close()});
+  assert.ok(!JSON.stringify(sql.prepare('SELECT * FROM premium').all()).includes(a.code.replaceAll('-','')));
+  assert.equal((await ws(client,'ZZZZZZZZZZZZ')).reason,'invalid');
+  const race=await Promise.all([ws(client,a.code),ws(device,a.code)]);
+  assert.equal(race.filter(x=>x.accepted).length,1);
+  assert.equal(race.find(x=>!x.accepted).reason,'redeemed');
+  assert.equal((await ws(other,a.code)).reason,'redeemed');
+  assert.equal((await ws(device)).member.expires,Date.UTC(2028,1,29,18));
+  assert.equal((await ws(other)).member.plan,'free');
+  assert.equal((await ws(client,b.code.toLowerCase())).member.expires,Date.UTC(2028,2,29,18));
+  clock+=65000;
+  const yearly=(await manage('issue',{tier:'yearly',count:1})).keys[0];
+  assert.equal((await ws(client,yearly.code)).member.expires,Date.UTC(2029,2,29,18));
+  const lifetime=(await manage('issue',{tier:'lifetime',count:1})).keys[0];
+  assert.equal((await ws(client,lifetime.code)).member.tier,'lifetime');
+  assert.equal((await ws(client,c.code)).reason,'lifetime');
+  assert.equal((await manage('disable',{id:c.id})).status,200);
+  assert.equal((await ws(other,c.code)).reason,'disabled');
+  assert.equal((await manage('revoke',{id:lifetime.id})).status,200);
+  assert.equal((await ws(device)).member.expires,Date.UTC(2029,2,29,18));
+  assert.equal((await manage('revoke',{id:b.id})).status,200);
+  assert.equal((await ws(device)).member.expires,Date.UTC(2029,1,28,18));
+  assert.equal((await ws(other,b.code)).reason,'revoked');
+  sql.exec("CREATE TRIGGER stop_issue BEFORE INSERT ON premium_events BEGIN SELECT RAISE(ABORT,'test'); END");
+  assert.equal((await ws(other,d.code)).status,500);
+  sql.exec('DROP TRIGGER stop_issue');
+  assert.equal((await ws(other,d.code)).accepted,true);
+  assert.equal((await manage('grant',{owner:two,tier:'yearly'})).status,200);
+  assert.equal((await ws(other)).member.expires,Date.UTC(2029,1,28,18,1,5));
+  assert.equal((await manage('grant',{owner:two,tier:'lifetime'})).status,200);
+  assert.equal((await ws(other)).member.tier,'lifetime');
+  assert.equal((await manage('clear',{owner:two})).status,200);
+  assert.equal((await ws(other)).member.plan,'free');
+  const view=await list();
+  assert.equal(view.stats.total,7);assert.equal(view.stats.unused,1);assert.equal(view.stats.active,1);
+  assert.ok(view.events.length>10&&view.trends.length);
+  sql.close();
+  await stop();await start();
+  assert.equal((await ws(await login(one))).member.plan,'premium');
+  clock=Date.UTC(2029,1,28,18);
+  admin=(await call(server,'/admin/session',adminKey,'POST')).session;
+  const fresh=await login(one);
+  assert.equal((await ws(fresh)).member.plan,'free');
+  assert.equal((await list()).stats.expired,1);
+  assert.equal((await ws(fresh,e.code)).member.expires,Date.UTC(2029,2,28,18));
+  for(let n=0;n<5;n++)await ws(fresh,'not-valid');
+  assert.equal((await ws(fresh,'not-valid')).status,429);
 });

@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.3.0.0")]
+[assembly:AssemblyVersion("2.4.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -258,6 +258,33 @@ partial class Studio:Form {
         if(list.Count==0)throw new Exception("Drop a local audio file, such as MP3, WAV, M4A or FLAC.");
         return list;
     }
+    string QueuePath {get{return Path.Combine(App.Home,"queue.bin");}}
+    bool SaveQueue(string data){
+        int[] order=json.Deserialize<int[]>(data);
+        if(order.Length>50)return false;
+        if(order.Length==0){File.Delete(QueuePath);return true;}
+        string[] files=order.Select(k=>k>=0&&k<paths.Count?paths[k]:"").ToArray();
+        byte[] encrypted=System.Security.Cryptography.ProtectedData.Protect(
+            Encoding.UTF8.GetBytes(json.Serialize(files)),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        Directory.CreateDirectory(App.Home);
+        File.WriteAllBytes(QueuePath+".tmp",encrypted);
+        if(File.Exists(QueuePath))File.Replace(QueuePath+".tmp",QueuePath,null);
+        else File.Move(QueuePath+".tmp",QueuePath);
+        return true;
+    }
+    object ReadQueue(){
+        if(!File.Exists(QueuePath))return null;
+        var data=System.Security.Cryptography.ProtectedData.Unprotect(
+            File.ReadAllBytes(QueuePath),null,System.Security.Cryptography.DataProtectionScope.CurrentUser);
+        var items=new List<object>();
+        foreach(var file in json.Deserialize<string[]>(Encoding.UTF8.GetString(data)).Take(50)){
+            object t=null;
+            if(!String.IsNullOrEmpty(file)&&!file.StartsWith(@"\\")&&File.Exists(file))
+                try{t=((List<object>)AddPaths(new[]{file}))[0];}catch{}
+            items.Add(t);
+        }
+        return items;
+    }
     object OpenTracks(){
         using(var dlg=new OpenFileDialog{Title="Open tracks",Multiselect=true,Filter="Audio and video|"+string.Join(";",audioExt.Select(x=>"*"+x))}){
             if(dlg.ShowDialog(this)==DialogResult.OK)return AddPaths(dlg.FileNames);
@@ -468,6 +495,12 @@ partial class Studio:Form {
                     }
                     updates.Restart();
                     Close();return;
+                case "saveQueue":v=SaveQueue(m.data);break;
+                case "readQueue":v=ReadQueue();break;
+                case "tagBytes":
+                    using(var reader=new BinaryReader(File.OpenRead(paths[m.key])))
+                        v=Convert.ToBase64String(reader.ReadBytes(1572864));
+                    break;
                 case "open":v=OpenTracks();break;
                 case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
                 case "picture":v=Picture(m.format=="mp4");break;

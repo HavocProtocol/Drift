@@ -35,3 +35,28 @@
 #batchOpen{margin-top:12px}
 #batchIssue{color:#ffb9cd}
 #qualityHint:empty,#batchIssue:empty{display:none}
+
+#artThumb{float:left;width:54px;height:54px;object-fit:cover;border-radius:10px;margin-right:12px}
+#loop{position:relative}
+#loop::after{content:attr(data-mode);position:absolute;bottom:0;right:0;font-size:10px}
+.moveTrack,.historyItem{color:var(--accent,#cab4ff);background:#ffffff09;border-radius:9px;padding:8px}
+.historyItem{display:block;text-align:left;margin:5px 0;width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.timeline .transport .keys{gap:clamp(2px,.5vw,8px)}
+@media(max-width:550px){.timeline .transport .keys .iconbtn{width:clamp(28px,9vw,38px);padding:3px}}
+.mini #artThumb{display:none}
+#clipScroll{overflow-x:auto;scrollbar-color:#9981dc #252330}
+#clipScroll canvas{max-width:none}
+.clipTools{display:flex;align-items:center;justify-content:space-between;gap:6px;color:#c9bfdc;font-size:13px;margin:12px 0}
+.clipTools input{accent-color:var(--accent);min-width:0}
+.clipTools button{color:var(--accent);padding:6px;white-space:nowrap}
+#clipZoom{flex:1}
+.lookPanel .eqRow{grid-template-columns:108px minmax(36px,1fr) 33px}
+.lookPanel{padding-top:10px}
+.lookPanel input[type=checkbox]{accent-color:var(--accent)}
+#inner [hidden]{display:none!important}
+#template{max-width:66%}
+.membershipCard{border-radius:18px;padding:20px;background:linear-gradient(130deg,#3c2c58,#242133);border:1px solid #ccafff3a;margin:12px 0;color:#e2d9ef}
+.membershipCard h3{font-size:23px;margin:10px 0;color:#fff}
+.keyActions{display:grid;grid-template-columns:auto 1fr;gap:8px}
+#passCode{letter-spacing:.1em;font:600 17px monospace;text-transform:uppercase}
+#codeMessage{color:var(--accent);min-height:1.5em}

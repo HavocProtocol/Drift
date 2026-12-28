@@ -26,7 +26,7 @@ function clean(kind,value){
     check(Array.isArray(eq)&&eq.length===10&&eq.every(n=>Number.isFinite(n)&&Math.abs(n)<=12));
     record.p.eq=eq;
   }
-  for(const key of ['warmth','muffle'])if(value.p[key]!==undefined){
+  for(const key of ['warmth','muffle','compressor','limiter','distortion','chorus'])if(value.p[key]!==undefined){
     const n=value.p[key];check(Number.isFinite(n)&&n>=0&&n<=100);record.p[key]=n;
   }
   if(kind==='project'){
@@ -41,6 +41,18 @@ function clean(kind,value){
       }
       check(left>=.05&&fadeIn+fadeOut<=left+.00001);
       record.edit={start,end,fadeIn,fadeOut,cuts};
+      for(const k of ['reverse','normalize'])if(value.edit[k]!==undefined){
+        check(typeof value.edit[k]==='boolean');record.edit[k]=value.edit[k];
+      }
+    }
+    if(value.look){
+      const style=value.look,o={};
+      for(const k of ['accent','particle']){check(/^#[a-f0-9]{6}$/i.test(style[k]));o[k]=style[k]}
+      for(const k of ['brightness','blur','saturation','sensitivity','density','scale','x','y','size','dx','dy','tx','ty','font']){
+        check(Number.isFinite(style[k])&&style[k]>=0&&style[k]<=200);o[k]=style[k];
+      }
+      check(['classic','circle','bars','wave'].includes(style.style)&&['cat','owl'].includes(style.character));
+      record.look={...o,style:style.style,character:style.character,placed:style.placed===true,metadata:style.metadata===true,caption:text(style.caption,100,true)};
     }
     record.track=text(value.track,260);
     check(Number.isInteger(value.visual)&&value.visual>=0&&value.visual<=7);
@@ -124,18 +136,18 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     fs.rmSync(path.join(content,owner),{recursive:true,force:true});
   }
   function snapshot(owner){
-    return {editorVersion:1,member:membership.status(owner),documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
+    return {editorVersion:2,member:membership.status(owner),documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
       deleted:removed.all(owner).map(r=>r.file),devices:devices(owner),avatar:!!controls.get(owner)?.avatar,quota:limit(owner)};
   }
   function limit(owner){return controls.get(owner)?.cap??quota}
-  async function change(owner,input){
+  async function change(owner,input,reauth){
     check(typeof input==='string'&&input.length<8192);
     let cmd;
     try{cmd=JSON.parse(Buffer.from(input,'base64').toString('utf8'))}catch{check(false)}
     check(cmd&&typeof cmd==='object');
     const {op,kind,id,value}=cmd;
     if(op==='read')return snapshot(owner);
-    if(op==='redeem')return membership.redeem(owner,cmd.code);
+    if(op==='redeem')return membership.redeem(owner,cmd.code,()=>{reauth();allowed(owner)});
     if(op==='avatar'){
       const icon=controls.get(owner)?.avatar;
       if(!icon)return {};

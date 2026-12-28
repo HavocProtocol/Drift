@@ -19,6 +19,30 @@ function checkEdit(e,length){
   if(e.fadeIn+e.fadeOut>remaining+.00001)throw Error('Shorten the fades to fit the edited track.');
   return e;
 }
+// Beat markers use the same 60 Hz onset map as the stage. Estimate the modal pulse.
+function bpmOf(hits){
+  const votes=new Map();
+  for(let i=1;i<hits.length;i++){
+    let gap=hits[i]-hits[i-1];if(gap<=0||gap>180)continue;
+    while(gap>52)gap/=2;
+    while(gap<18)gap*=2;
+    gap=Math.round(gap);votes.set(gap,(votes.get(gap)||0)+1);
+  }
+  if(!votes.size||hits.length<3)return null;
+  const best=[...votes].sort((a,b)=>b[1]-a[1])[0][0];
+  return Math.round(3600/best);
+}
+function audibleRange(buf){
+  let start=buf.length,end=0;
+  for(let ch=0;ch<buf.numberOfChannels;ch++){
+    const a=buf.getChannelData(ch);
+    let i=0,j=a.length;
+    while(i<start&&Math.abs(a[i])<.00316)i++;
+    while(j>end&&Math.abs(a[j-1])<.00316)j--;
+    start=Math.min(i,start);end=Math.max(j,end);
+  }
+  return end>start?[start/buf.sampleRate,end/buf.sampleRate]:[0,buf.duration];
+}
 function editedBuffer(src,e){
   if(!e)return src;
   checkEdit(e,src.duration);
@@ -30,7 +54,7 @@ function editedBuffer(src,e){
   }
   spans.push([head,sample(e.end)]);
   const count=spans.reduce((n,[a,b])=>n+b-a,0);
-  if(count===src.length&&!e.fadeIn&&!e.fadeOut)return src;
+  if(count===src.length&&!e.fadeIn&&!e.fadeOut&&!e.reverse&&!e.normalize)return src;
   const dst=deck.ctx.createBuffer(src.numberOfChannels,count,src.sampleRate);
   const fi=sample(e.fadeIn),fo=sample(e.fadeOut);
   for(let ch=0;ch<src.numberOfChannels;ch++){
@@ -40,8 +64,15 @@ function editedBuffer(src,e){
       output.set(input.subarray(a,b),at);
       at+=b-a;
     }
+    if(e.reverse)output.reverse();
     for(let i=0;i<fi;i++)output[i]*=i/Math.max(1,fi-1);
     for(let i=0;i<fo;i++)output[count-1-i]*=i/Math.max(1,fo-1);
+  }
+  if(e.normalize){
+    const channels=Array.from({length:dst.numberOfChannels},(_,i)=>dst.getChannelData(i));
+    let peak=0;
+    for(const a of channels)for(let i=0;i<count;i++)peak=Math.max(peak,Math.abs(a[i]));
+    if(peak>1e-7)for(const a of channels)for(let i=0;i<count;i++)a[i]*=.98/peak;
   }
   return dst;
 }
@@ -50,6 +81,7 @@ async function applyEdit(edit){
   const src=editSource||deck.buf,buffer=editedBuffer(src,edit);
   busy(true);
   try{
+    clearLoopPoints();cancelNext();
     if(buffer!==deck.buf)await deck.load(buffer);
     editSource=buffer===src?null:src;
     audioEdit=editSource?edit:null;
@@ -65,53 +97,112 @@ function editAudio(){
   let cuts=initial.cuts.map(x=>x.slice());
   const number=(id,name,v)=>'<label class="field">'+name+'<input id="'+id+'" type="number" step="0.001" min="0" max="'+(Math.round(len*1000)/1000)+'" inputmode="decimal" value="'+(Math.round(v*1000)/1000)+'"></label>';
   popup('Edit audio',editTabs()+'<div class="clipHeader"><strong id="clipDuration"></strong><span>Source seconds</span></div>'+
-    '<canvas id="clipWave" width="800" height="148" aria-label="Original waveform. Drag to select a range."></canvas>'+
+    '<div class="clipTools"><button id="clipUndo" class="subbtn">Undo</button><button class="subbtn" id="clipRedo">Redo</button><button id="zoomOut" aria-label="Zoom out">−</button><input aria-label="Waveform zoom" type="range" min="1" max="16" value="1" id="clipZoom"><button id="zoomIn" aria-label="Zoom in">+</button></div>'+
+    '<div id="clipScroll"><canvas id="clipWave" width="800" height="148" aria-label="Original waveform. Drag to select a range."></canvas></div>'+
+    '<div class="clipTools"><small id="tempo"></small><label><input id="snapBeat" type="checkbox"> Snap to beat</label></div>'+
+    '<div class="editPair"><button class="secondary" id="listenClip" aria-pressed="false">Preview selection</button><button class="secondary" id="autoTrim">Trim silence</button></div>'+
+    '<div class="clipTools"><label><input type="checkbox" id="reverseClip"> Reverse</label><label><input type="checkbox" id="normalizeClip"> Normalize peak</label></div>'+
     '<div class="editPair">'+number('clipStart','From',initial.start)+number('clipEnd','To',initial.end)+'</div>'+
     '<div class="editPair"><button id="cutRange" class="secondary">Cut selection</button><button id="fullRange" class="secondary">Select all</button></div>'+
     '<div id="cuts"></div><div class="editPair">'+number('fadeIn','Fade in',initial.fadeIn)+number('fadeOut','Fade out',initial.fadeOut)+'</div>'+
     '<p class="hint">Apply keeps the selected range and removes listed cuts. Fades apply to the remaining audio. Your source file stays unchanged.</p>'+
     '<p id="editIssue" role="alert"></p><button id="applyClip" class="primary full">Apply edits</button><button id="resetClip" class="subbtn full">Restore original audio</button>');
-  $('equalizerTab').onclick=equalizer;
+  const hits=(editSource?analyze(src):beatMap).hits,bpm=bpmOf(hits);
+  $('tempo').textContent=bpm?'≈ '+bpm+' BPM':'No steady beat';
+  $('snapBeat').disabled=!hits.length;
+  $('reverseClip').checked=!!initial.reverse;$('normalizeClip').checked=!!initial.normalize;
+  const undo=[],redo=[];
+  let preview=null;
+  function stop(){
+    if(preview){preview.onended=null;preview.stop();preview.disconnect();preview=null}
+    if($('listenClip')){$('listenClip').textContent='Preview selection';$('listenClip').setAttribute('aria-pressed','false')}
+  }
+  dialog.addEventListener('close',stop,{once:true});
+  $('equalizerTab').onclick=()=>{stop();equalizer()};
+  $('listenClip').onclick=()=>{
+    if(preview)return stop();
+    try{
+      const e=read();
+      if(!(e.start>=0&&e.end<=len+.001&&e.end>e.start))throw Error('Select a range first.');
+      deck.pause();transport();deck.ctx.resume();
+      preview=new AudioBufferSourceNode(deck.ctx,{buffer:src});
+      preview.onended=stop;preview.connect(deck.monitor);preview.start(0,e.start,e.end-e.start);
+      $('listenClip').textContent='Stop preview';$('listenClip').setAttribute('aria-pressed','true');
+    }catch(err){stop();$('editIssue').textContent=err.message}
+  };
   const wave=$('clipWave'),c=wave.getContext('2d'),data=src.getChannelData(0);
-  const peaks=new Float32Array(200);
+  const peaks=new Float32Array(3200);
   for(let i=0;i<data.length;i+=Math.max(1,Math.floor(data.length/80000))){
     const k=Math.floor(i*peaks.length/data.length);peaks[k]=Math.max(peaks[k],Math.abs(data[i]));
   }
   function read(){
     return {start:$('clipStart').valueAsNumber,end:$('clipEnd').valueAsNumber===Math.round(len*1000)/1000?len:$('clipEnd').valueAsNumber,
-      fadeIn:$('fadeIn').valueAsNumber,fadeOut:$('fadeOut').valueAsNumber,cuts};
+      fadeIn:$('fadeIn').valueAsNumber,fadeOut:$('fadeOut').valueAsNumber,cuts:cuts.map(pair=>pair.slice()),
+      ...($('reverseClip').checked?{reverse:true}:{}),...($('normalizeClip').checked?{normalize:true}:{})};
   }
   function draw(){
     const e=read();
-    c.clearRect(0,0,800,148);c.fillStyle='#302545';c.fillRect(e.start*800/len,0,(e.end-e.start)*800/len,148);
-    peaks.forEach((v,i)=>{
-      const t=i*len/peaks.length;
+    const width=wave.width;
+    c.clearRect(0,0,width,148);c.fillStyle='#302545';c.fillRect(e.start*width/len,0,(e.end-e.start)*width/len,148);
+    for(let x=0;x<width;x+=4){
+      const t=x*len/width;
+      let v=0;for(let j=Math.floor(x*peaks.length/width);j<(x+4)*peaks.length/width;j++)v=Math.max(v,peaks[j]||0);
       c.fillStyle=cuts.some(([a,b])=>t>=a&&t<b)?'#f28da7':t>=e.start&&t<=e.end?'#c2a5ff':'#575360';
-      c.fillRect(i*4,73-66*v,2.8,2+132*v);
-    });
-    c.fillStyle='#ecdbff';for(const edge of [e.start,e.end])c.fillRect(clamp(edge/len*800,0,796),0,4,148);
+      c.fillRect(x,73-66*v,2.8,2+132*v);
+    }
+    c.fillStyle='#ffc48e';for(const hit of hits)c.fillRect(hit/60/len*width,0,2,15);
+    c.fillStyle='#ecdbff';for(const edge of [e.start,e.end])c.fillRect(clamp(edge/len*width,0,width-4),0,4,148);
+    $('clipUndo').disabled=!undo.length;$('clipRedo').disabled=!redo.length;
     $('cuts').innerHTML=cuts.map(([a,b],i)=>'<button class="subbtn" data-cut="'+i+'">Undo cut · '+a+'–'+b+' s ×</button>').join('');
-    $('cuts').querySelectorAll('button').forEach(b=>b.onclick=()=>{cuts.splice(+b.dataset.cut,1);draw()});
+    $('cuts').querySelectorAll('button').forEach(b=>b.onclick=()=>{stashClip();cuts.splice(+b.dataset.cut,1);draw()});
     $('clipDuration').textContent=Math.max(0,durationAfterCuts(e)||0).toFixed(2)+' s kept';
     $('editIssue').textContent='';
     try{checkEdit(e,len);$('applyClip').disabled=false}catch(err){$('editIssue').textContent=err.message;$('applyClip').disabled=true}
   }
   function range(a,b){$('clipStart').value=Math.round(a*1000)/1000;$('clipEnd').value=Math.round(b*1000)/1000;draw()}
+  let last=read();
+  function stashClip(e=read()){
+    stop();undo.push(e);if(undo.length>60)undo.shift();redo.length=0;
+  }
+  function restoreClip(from,to){
+    if(!from.length)return;
+    stop();to.push(read());const e=from.pop();cuts=e.cuts;
+    $('fadeIn').value=e.fadeIn;$('fadeOut').value=e.fadeOut;
+    $('reverseClip').checked=!!e.reverse;$('normalizeClip').checked=!!e.normalize;
+    range(e.start,e.end);last=read();
+  }
+  $('clipUndo').onclick=()=>restoreClip(undo,redo);
+  $('clipRedo').onclick=()=>restoreClip(redo,undo);
+  $('autoTrim').onclick=()=>{stashClip();const [a,b]=audibleRange(src);range(Math.min(a,cuts[0]?.[0]??a),Math.max(b,cuts.at(-1)?.[1]??b))};
+  function zoom(n){
+    const box=$('clipScroll'),center=(box.scrollLeft+box.clientWidth/2)/box.scrollWidth;
+    const z=clamp(n,1,16);$('clipZoom').value=z;wave.width=z*800;wave.style.width=z*100+'%';
+    box.scrollLeft=box.scrollWidth*center-box.clientWidth/2;draw();
+  }
+  $('clipZoom').oninput=e=>zoom(+e.target.value);
+  $('zoomIn').onclick=()=>zoom(+$('clipZoom').value*2);
+  $('zoomOut').onclick=()=>zoom(+$('clipZoom').value/2);
   let anchor;
-  const point=e=>{const rect=wave.getBoundingClientRect();return len*clamp((e.clientX-rect.left)/rect.width,0,1)};
-  wave.onpointerdown=e=>{wave.setPointerCapture(e.pointerId);anchor=point(e)};
+  const point=e=>{const rect=wave.getBoundingClientRect();const t=len*clamp((e.clientX-rect.left)/rect.width,0,1);
+    if(!$('snapBeat').checked||!hits.length)return t;
+    return hits.reduce((a,b)=>Math.abs(b-t*60)<Math.abs(a-t*60)?b:a)/60;
+  };
+  wave.onpointerdown=e=>{stashClip();wave.setPointerCapture(e.pointerId);anchor=point(e)};
   wave.onpointermove=e=>{if(anchor!=null)range(Math.min(anchor,point(e)),Math.max(anchor,point(e)))};
   wave.onlostpointercapture=()=>anchor=null;
-  $('fullRange').onclick=()=>range(0,len);
+  $('fullRange').onclick=()=>{stashClip();range(0,len)};
   $('cutRange').onclick=()=>{
     const {start,end}=read();
     const next=[...cuts,[start,end]].sort((a,b)=>a[0]-b[0]);
-    try{checkEdit({start:0,end:len,cuts:next,fadeIn:0,fadeOut:0},len);cuts=next;range(0,len)}
+    try{checkEdit({start:0,end:len,cuts:next,fadeIn:0,fadeOut:0},len);stashClip();cuts=next;range(0,len)}
     catch(e){$('editIssue').textContent=e.message}
   };
-  for(const id of ['clipStart','clipEnd','fadeIn','fadeOut'])$(id).oninput=draw;
+  for(const id of ['clipStart','clipEnd','fadeIn','fadeOut','reverseClip','normalizeClip']){
+    $(id).onfocus=()=>last=read();
+    $(id).oninput=()=>{stashClip(last);draw();last=read()};
+  }
   async function commit(e){
-    try{await applyEdit(e);dialog.close();toast(audioEdit?'Audio edits applied':'Original audio restored')}
+    try{stop();await applyEdit(e);dialog.close();toast(audioEdit?'Audio edits applied':'Original audio restored')}
     catch(err){if($('editIssue'))$('editIssue').textContent=err.message}
   }
   $('applyClip').onclick=()=>commit(read());$('resetClip').onclick=()=>commit(null);
@@ -127,7 +218,8 @@ function equalizer(){
   }
   popup('Edit audio',editTabs(true)+'<p>10-band equalizer · ±12 dB</p><div id="eqBank">'+
     frequencies.map((f,i)=>slider('band'+i,f+' Hz',bands[i],12,'dB')).join('')+
-    '<h3>Color</h3>'+slider('warmth','Warmth',params.warmth||0,100,'%')+slider('muffle','Low-pass',params.muffle||0,100,'%')+'</div>'+
+    '<h3>Color</h3>'+slider('warmth','Warmth',params.warmth||0,100,'%')+slider('muffle','Low-pass',params.muffle||0,100,'%')+
+    '<h3>Dynamics &amp; texture</h3>'+['compressor','limiter','distortion','chorus'].map(k=>slider(k,k[0].toUpperCase()+k.slice(1),params[k]||0,100,'%')).join('')+'</div>'+
     '<button class="primary full" id="eqDone">Done</button><button id="flat" class="subbtn full">Reset equalizer and color</button>');
   $('trimTab').onclick=editAudio;
   const values=Array.from($('eqBank').querySelectorAll('input'));
@@ -136,12 +228,15 @@ function equalizer(){
     el.oninput=()=>{
       if(fresh){stash();fresh=false}
       enabled=true;
-      params={...params,eq:values.slice(0,10).map(k=>+k.value),warmth:+$('warmth').value,muffle:+$('muffle').value};
+      params={...params,eq:values.slice(0,10).map(k=>+k.value)};
+      for(const el of values.slice(10)){
+        if(+el.value)params[el.id]=+el.value;else delete params[el.id];
+      }
       el.nextElementSibling.textContent=el.value+(el.id.startsWith('band')?' dB':' %');rail(el);update();
     };
     el.onchange=()=>fresh=true;rail(el);
   }
-  $('flat').onclick=()=>{const {eq,warmth,muffle,...base}=params;setParams(base);equalizer()};
+  $('flat').onclick=()=>{const {eq,warmth,muffle,compressor,limiter,distortion,chorus,...base}=params;setParams(base);equalizer()};
   $('eqDone').onclick=()=>dialog.close();
 }
 
@@ -210,7 +305,7 @@ function presetFile(data){
     return n;
   };
   for(const [k,,,min,max] of defs)p[k]=read(file.p?.[k],min,max);
-  for(const k of ['warmth','muffle'])if(file.p[k]!==undefined)p[k]=read(file.p[k],0,100);
+  for(const k of ['warmth','muffle','compressor','limiter','distortion','chorus'])if(file.p[k]!==undefined)p[k]=read(file.p[k],0,100);
   if(file.p.eq!==undefined){
     if(!Array.isArray(file.p.eq)||file.p.eq.length!==10)invalid();
     p.eq=file.p.eq.map(n=>read(n,-12,12));
@@ -245,8 +340,21 @@ function presetActions(){
   };
 }
 
+function exportSize(){
+  const t=$('template').value,n=+$('quality').value;
+  if(t==='square')return [n,n];
+  if(t==='custom'){
+    const w=$('frameW').valueAsNumber,h=$('frameH').valueAsNumber;
+    if(![w,h].every(n=>Number.isInteger(n)&&n%2===0&&n>=240&&n<=3840)||w*h>3840*2160)
+      throw Error('Use even sides from 240 to 3840 pixels, up to 8,294,400 pixels total.');
+    return [w,h];
+  }
+  return $('orientation').value==='portrait'?[n,n*16/9]:[n*16/9,n];
+}
 function videoSettings(){
-  return '<div class="row"><strong>Layout</strong><select id="orientation" aria-label="Layout"><option value="landscape">Landscape · 16:9</option><option value="portrait">Portrait · 9:16</option></select></div>'+
+  return '<div class="row"><strong>Template</strong><select id="template"><option value="youtube">YouTube · 16:9</option><option value="short">TikTok, Reels &amp; Shorts · 9:16</option><option value="square">Instagram · 1:1</option><option value="custom">Custom size</option></select></div>'+
+    '<div class="editPair" id="frameDims" hidden><label class="field">Width<input type="number" id="frameW" value="1280" step="2"></label><label class="field">Height<input type="number" id="frameH" value="720" step="2"></label></div>'+
+    '<div class="row"><strong>Layout</strong><select id="orientation" aria-label="Layout"><option value="landscape">Landscape · 16:9</option><option value="portrait">Portrait · 9:16</option></select></div>'+
     '<div class="row"><strong>Resolution</strong><select id="quality" aria-label="Resolution"></select></div>'+
     '<p class="hint" id="qualityHint"></p><p>Includes your visual, motion and dancer settings'+(spectrum?' and live spectrum':'')+'. Background videos loop silently.</p>';
 }
@@ -255,10 +363,18 @@ function orientationOptions(){
   size.onchange=()=>{
     $('qualityHint').textContent=+size.value>1080?'High resolution needs more memory, free space and encoder support. Choose 720p on low-memory devices.':'';
   };
+  const template=$('template');
+  template.onchange=()=>{
+    const manual=template.value==='custom',square=template.value==='square';
+    layout.parentElement.hidden=manual||square;size.parentElement.hidden=manual;
+    $('frameDims').hidden=!manual;layout.value=template.value==='short'?'portrait':'landscape';
+    layout.onchange();
+  };
   layout.onchange=()=>{
+    if(!layout.parentElement.hidden)template.value=layout.value==='portrait'?'short':'youtube';
     const value=size.value||'720';
     size.innerHTML=[720,1080,1440,2160].map(n=>{
-      const dims=[n*16/9,n];
+      const dims=template.value==='square'?[n,n]:[n*16/9,n];
       if(layout.value==='portrait')dims.reverse();
       return '<option value="'+n+'">'+dims.join(' × ')+(n===2160?' · 4K':'')+'</option>';
     }).join('');
@@ -278,7 +394,7 @@ function batchSelection(items){
     items.map((t,i)=>'<label><input type="checkbox" data-batch="'+i+'" '+(i<50?'checked':'')+'><span>'+h(t.name)+(t===queue[index]?' · current':'')+'</span></label>').join('')+
     '</div><p role="alert" id="batchIssue"></p>';
 }
-async function renderTrack(buf,p,kind,height,vertical,check,progress){
+async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize){
   const video=kind==='mp4';
   let mixed=await renderMix(buf,p,x=>progress('Rendering effects',(video?20:63)*x));
   check();
@@ -287,6 +403,6 @@ async function renderTrack(buf,p,kind,height,vertical,check,progress){
   check();
   const seconds=mixed.duration,map=video?analyze(mixed):null;
   mixed=null;
-  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical);
+  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize);
   return seconds;
 }

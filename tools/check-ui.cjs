@@ -27,6 +27,10 @@ const server = http.createServer((req, res) => {
       browser = await chromium.launch({...options, channel:'msedge'});
     }
     console.log('UI browser', browser.version());
+    if(process.argv.includes('--24')){
+      await require('./check-24.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html',process.argv.at(-1));
+      return;
+    }
     if (process.argv.includes('--workspace')) {
       await require('./check-workspace.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
       return;

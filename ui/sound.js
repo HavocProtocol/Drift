@@ -40,15 +40,24 @@ function rack(ctx, p) {
   // Bypass flat bands entirely. Both live playback and offline export use this rack.
   const eq=[],tone=new BiquadFilterNode(ctx,{type:'lowpass',frequency:20000,Q:-3});
   const shaper=new WaveShaperNode(ctx);
+  const compressor=new DynamicsCompressorNode(ctx,{ratio:4,knee:9,attack:.008,release:.16});
+  const crush=new WaveShaperNode(ctx),limitPeak=new WaveShaperNode(ctx);
+  const chorusDelay=new DelayNode(ctx,{delayTime:.018,maxDelayTime:.06}),mix=gain(ctx),blend=gain(ctx),depth=gain(ctx,.003);
+  let mod=null;
+  function stopMod(){if(mod){mod.stop();mod.disconnect();mod=null;depth.disconnect()}}
+  function curve(node,amount,fn){
+    if(!amount||node.amount===amount)return;
+    node.amount=amount;node.curve=Float32Array.from({length:4097},(_,i)=>fn(i/2048-1));
+  }
   let topology='';
   function extras(v,instant){
     const bands=v.eq||[];
     const activeBands=bands.map((n,i)=>n?i:-1).filter(i=>i>=0&&i<10);
-    const shape=activeBands.join(',')+'|'+!!v.warmth+'|'+!!v.muffle;
+    const shape=activeBands.join(',')+'|'+!!v.warmth+'|'+!!v.muffle+'|'+[v.compressor,v.distortion,v.chorus,v.limiter].map(Boolean).join();
     const rebuild=shape!==topology;
     if(rebuild){
       topology=shape;
-      [high,...eq.filter(Boolean),tone,shaper].forEach(n=>n.disconnect());
+      [high,...eq.filter(Boolean),tone,shaper,compressor,crush,limitPeak,chorusDelay,mix,blend,master].forEach(n=>n.disconnect());
       let node=high;
       for(const i of activeBands){
         eq[i]??=new BiquadFilterNode(ctx,{type:'peaking',frequency:[31,63,125,250,500,1000,2000,4000,8000,16000][i],Q:1.4});
@@ -56,8 +65,28 @@ function rack(ctx, p) {
       }
       if(v.warmth)node=node.connect(shaper);
       if(v.muffle)node=node.connect(tone);
+      if(v.compressor)node=node.connect(compressor);
+      if(v.distortion)node=node.connect(crush);
+      if(v.chorus){
+        if(!mod){
+          mod=new OscillatorNode(ctx,{frequency:.72});mod.connect(depth).connect(chorusDelay.delayTime);mod.start();
+        }
+        node.connect(chorusDelay).connect(mix).connect(blend);
+        node.connect(blend);node=blend;
+      }else stopMod();
       node.connect(split);
+      if(v.limiter)master.connect(limitPeak).connect(out);
+      else master.connect(out);
     }
+    if(v.chorus){
+      glide(ctx,mix.gain,v.chorus/160,instant||rebuild);
+      glide(ctx,blend.gain,1/(1+v.chorus/160),instant||rebuild);
+    }
+    if(v.compressor)glide(ctx,compressor.threshold,-v.compressor*.45,instant||rebuild);
+    const ceiling=10**(-v.limiter*.012);
+    curve(limitPeak,v.limiter,x=>clamp(x,-ceiling,ceiling));
+    const drive=1+v.distortion*.28;
+    curve(crush,v.distortion,x=>Math.atan(x*drive)/Math.atan(drive));
     for(const i of activeBands)glide(ctx,eq[i].gain,bands[i],instant||rebuild);
     if(v.muffle)glide(ctx,tone.frequency,19000*Math.pow(0.04,v.muffle/100),instant||rebuild);
     if(v.warmth&&shaper.intensity!==v.warmth){
@@ -83,9 +112,10 @@ function rack(ctx, p) {
     feedback = gain(ctx, 0.36);
   const delay = new DelayNode(ctx, { delayTime: 0.327, maxDelayTime: 1 });
   const damp = new BiquadFilterNode(ctx, { type: "lowpass", frequency: 5200 });
-  merge.connect(dry).connect(out);
-  merge.connect(room).connect(wet).connect(out);
-  merge.connect(delay).connect(damp).connect(echo).connect(out);
+  const master=gain(ctx);
+  merge.connect(dry).connect(master);
+  merge.connect(room).connect(wet).connect(master);
+  merge.connect(delay).connect(damp).connect(echo).connect(master);
   damp.connect(feedback).connect(delay);
   const update = (v, immediate = false) => {
     const set = (x, y) => glide(ctx, x, y, immediate);
@@ -99,7 +129,7 @@ function rack(ctx, p) {
     set(wet.gain, 0.013 * v.reverb);
     set(echo.gain, 0.007 * v.echo);
     extras(v,immediate);
-    set(out.gain, Math.pow(10, (-Math.max(0, v.bass, v.treble,...(v.eq||[])) * 0.55) / 20));
+    set(master.gain, Math.pow(10, (-Math.max(0, v.bass, v.treble,...(v.eq||[])) * 0.55) / 20));
   };
   update(p, true);
   return {
@@ -107,7 +137,8 @@ function rack(ctx, p) {
     out,
     update,
     dispose() {
-      [input, high, ...eq.filter(Boolean),tone,shaper,merge,room,feedback,delay,out].forEach((n) => n.disconnect());
+      stopMod();
+      [master,compressor,crush,limitPeak,chorusDelay,mix,blend,input, high, ...eq.filter(Boolean),tone,shaper,merge,room,feedback,delay,out].forEach((n) => n.disconnect());
     },
   };
 }
@@ -131,11 +162,11 @@ async function feedStretch(node,buf) {
 }
 const plain = (p) => p.pitch === 0 && p.speed === 1;
 class Deck {
-  constructor() {
-    this.ctx = new AudioContext({ sampleRate: SR, latencyHint: "playback" });
-    this.meter = new AnalyserNode(this.ctx, { fftSize: 2048, smoothingTimeConstant: 0.79 });
-    this.monitor = gain(this.ctx, 0.75);
-    this.meter.connect(this.monitor).connect(this.ctx.destination);
+  constructor(parent) {
+    this.ctx = parent?.ctx || new AudioContext({ sampleRate: SR, latencyHint: "playback" });
+    this.meter = parent?.meter || new AnalyserNode(this.ctx, { fftSize: 2048, smoothingTimeConstant: 0.79 });
+    this.monitor = parent?.monitor || gain(this.ctx, 0.75);
+    if(!parent)this.meter.connect(this.monitor).connect(this.ctx.destination);
     this.playing = false;
     this.loop = false;
     this.at = 0;
@@ -180,7 +211,7 @@ class Deck {
     if (plain(this.p)) {
       this.raw = new AudioBufferSourceNode(this.ctx, { buffer: this.buf, loop: this.loop });
       this.raw.connect(this.rack.input);
-      this.raw.start(0, this.at);
+      this.raw.start(this.start, this.at);
     } else {
       this.stretch.connect(this.rack.input);
       this.move();
@@ -188,7 +219,7 @@ class Deck {
   }
   move() {
     this.stretch.schedule({
-      active: true,
+      active: true, output: this.start,
       rate: this.p.speed,
       semitones: this.p.pitch,
       input: this.at,
@@ -206,11 +237,11 @@ class Deck {
       this.stretch.disconnect();
     }
   }
-  play() {
+  play(when=this.ctx.currentTime) {
     if (this.playing || !this.buf || !this.stretch) return;
     this.ctx.resume();
     if (this.at >= this.length - 0.005) this.at = 0;
-    this.start = this.ctx.currentTime;
+    this.start = when;
     this.playing = true;
     this.patch();
     this.startNode();
@@ -218,6 +249,7 @@ class Deck {
   pause() {
     if (!this.playing) return;
     this.at = this.time;
+    if(this===deck)cancelNext();
     this.playing = false;
     this.stopNode();
     let f = this.fader,
@@ -229,6 +261,7 @@ class Deck {
     }, 125);
   }
   seek(t) {
+    if(this===deck)cancelNext();
     this.at = clamp(t, 0, this.length);
     this.start = this.ctx.currentTime;
     if (this.playing) {
@@ -238,7 +271,19 @@ class Deck {
       } else this.move();
     }
   }
-  set(p) {
+  set(p,smooth=false) {
+    clearTimeout(this.ramp);
+    if(this.playing&&smooth&&(p.pitch!==this.p.pitch||p.speed!==this.p.speed)){
+      const from=this.p,to={...p},start=performance.now();
+      const ramp=()=>{
+        const t=this.playing?Math.min(1,(performance.now()-start)/110):1;
+        if(t>=1)return this.set(to);
+        this.set({...to,pitch:from.pitch+(to.pitch-from.pitch)*t,speed:from.speed+(to.speed-from.speed)*t});
+        this.ramp=setTimeout(ramp,16);
+      };
+      return ramp();
+    }
+    if(this.playing&&this===deck)cancelNext();
     const change = p.pitch !== this.p.pitch || p.speed !== this.p.speed;
     this.at = this.time;
     this.start = this.ctx.currentTime;

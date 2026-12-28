@@ -232,7 +232,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         const asset=fs.readFileSync(path.join(HERE,'public',file));
         res.writeHead(200,{'Content-Type':type});return res.end(asset);
       }
-      if(method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
+      const premiumPost=method==='POST'&&uri==='/admin/premium';
+      if(!premiumPost&&method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
       const token=/^Bearer ([^\s]{1,2048})$/.exec(req.headers.authorization||'')?.[1];
       if(!token)fail(401,'Sign in first.');
       if(!clientOnly&&method==='POST'&&uri==='/admin/session'){
@@ -262,6 +263,21 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           budget('adminConfirm',15);
           if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
         };
+        if(method==='GET'&&uri==='/admin/premium')return json(res,membership.view());
+        if(premiumPost){
+          budget('adminPremium',90);
+          if(req.headers['transfer-encoding']||!/^application\/json\b/i.test(req.headers['content-type']||'')||
+             !(Number(req.headers['content-length'])>0&&Number(req.headers['content-length'])<=4096))fail(400,'Invalid request.');
+          let body='';
+          req.setEncoding('utf8');
+          for await(const chunk of req)body+=chunk;
+          let cmd;try{cmd=JSON.parse(body)}catch{fail(400,'Invalid request.')}
+          const reauth=()=>authenticate(token,true,false);
+          reauth();
+          if(cmd?.op==='view')return json(res,membership.view(cmd));
+          confirm();
+          return json(res,await membership.manage(cmd,reauth));
+        }
         if(method==='GET'&&uri==='/admin/codes')return json(res,membership.list());
         const code=/^\/admin\/codes\/(7|30|90|365|revoke\/[a-f0-9]{16})$/.exec(uri);
         if(method==='POST'&&code){
@@ -290,7 +306,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       work.touch(owner,req.headers['x-drift-device']);
       if(method==='POST'&&uri==='/v1/workspace'){
         budget('changes-'+owner,120);
-        return json(res,await work.change(owner,req.headers['x-drift-change']));
+        return json(res,await work.change(owner,req.headers['x-drift-change'],()=>authenticate(token,false,clientOnly)));
       }
       if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),deleted:work.deleted(owner),quota:work.limit(owner),maximum});
       const name=uri.startsWith('/v1/items/')?uri.slice(10):'';

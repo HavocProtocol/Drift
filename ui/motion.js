@@ -42,6 +42,8 @@ function light(c,x,y,r,col,strength){
 }
 const frac=x=>x-Math.floor(x),seed=x=>frac(Math.sin(x*142.113+18.3)*4563.11);
 function scenery(c,w,h,t,beat,n,photo,opt,record=false){
+  const style=opt.look;
+  if(style&&style.sensitivity!==100)beat={...beat,kick:Math.min(1,beat.kick*style.sensitivity/100),bass:Math.min(1,beat.bass*style.sensitivity/100)};
   const [warm,cool]=palettes[n],k=opt.react?beat.kick:0,b=opt.react?beat.bass:0;
   const stillMode=opt.reduced&&!record;
   const cx=[.61,.56,.5,.5,.75,.5,.52,.5][n],cy=[.42,.23,.5,.41,.37,.25,.37,.45][n];
@@ -52,8 +54,11 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
     const base=Math.max(w/iw,h/ih),z=stillMode?1:1.035+.015*Math.sin(t*.45)+.026*k+.009*b;
     const W=iw*base*z,H=ih*base*z;
     const left=(w-W)/2+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
-    if(record)c.drawImage(photo,left,top,W,H);
-    else {photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+z+')';}
+    const filter=style&&(style.brightness!==100||style.blur||style.saturation!==100)?
+      'brightness('+style.brightness+'%) saturate('+style.saturation+'%) blur('+(style.blur*Math.min(w,h)/400)+'px)':'none';
+    if(record){c.save();c.filter=filter;c.drawImage(photo,left,top,W,H);c.restore()}
+    else if(photo.style.filter!==filter)photo.style.filter=filter;
+    if(!record){photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+z+')';}
     X=left+W*cx;Y=top+H*cy;
   }
   if(!stillMode){
@@ -90,19 +95,22 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
         c.fillStyle=beam;c.fillRect(q*w,y-h*.3,w/78+1,h*.3);
       }
     }
-    if(opt.particles){
-      for(let i=0;i<86;i++){
+    if(opt.particles&&style?.density!==0){
+      const color=style?[1,3,5].map(i=>parseInt(style.particle.slice(i,i+2),16)).join(','):'255,232,213';
+      for(let i=0;i<86*(style?.density??100)/100;i++){
         const d=seed(i+32),xx=w*frac(seed(i)+t*(.005+.012*d)),yy=h*frac(seed(i*3)-t*(.022+d*.045));
         const a=.5+.5*Math.sin(2*t+66*d),sz=(.55+1.2*d+k*d*1.3)*Math.max(.84,w/1220);
-        c.fillStyle='rgba(255,232,213,'+(.27+.49*a)+')';c.beginPath();c.arc(xx,yy,sz,0,7);c.fill();
+        c.fillStyle='rgba('+color+','+(.27+.49*a)+')';c.beginPath();c.arc(xx,yy,sz,0,7);c.fill();
         if(i%9===0)light(c,xx,yy,sz*5,cool,.45*a);
       }
       if([0,1,3,6].includes(n))trail(c,w,h,t*1000);
     }
     c.restore();
   }
-  if(opt.dancer)dance(c,w,h,stillMode?0:t,stillMode?still:beat,record);
-  if(record&&opt.spectrum)drawBars(c,w,h,t,beat);
+  if(opt.dancer)dance(c,w,h,stillMode?0:t,stillMode?still:beat,record,style);
+  if(record&&opt.spectrum&&(!style||style.style==='classic'))drawBars(c,w,h,t,beat);
+  if(style&&(style.style!=='classic'||style.caption||style.metadata))
+    drawDesign(c,w,h,t,beat,opt.spectrum?style:{...style,style:'classic'},opt.track);
 }
 // Cache only invariant shapes. Joint paths still depend on each frame's beat and pose.
 const catHeadband=new Path2D('M-23 -3 Q-25 -33 0 -32 Q25 -33 23 -3');
@@ -111,12 +119,15 @@ const catHood=new Path2D('M-5 -28 L-6 -21 M4 -28 L3 -21');
 const catSmile=new Path2D('M-4 3 q2 4 4 0 q2 4 4 0');
 const catNote=new Path2D('M0 0 v-9 l5 1');
 // A little headphone cat, animated with independent paw, ear, tail, step and head joints.
-function dance(c,w,h,t,B,record){
+function dance(c,w,h,t,B,record,style){
   const k=B.kick,dir=B.step%2?1:-1,lift=dir*k,s=.6*Math.sin(t*4.6)+lift*.68;
   const compact=!record&&h<165&&w<510;
   const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780)),ink='#241c40',fur='#fff3ed',pink='#fa9aba',violet='#c8adff';
-  c.save();c.translate(w*(record||compact?.50:w<510?.702:.575),h*(record?.93:.91));
-  c.scale(u,u);c.lineCap=c.lineJoin='round';
+  c.save();c.translate(w*(style?.placed?style.dx/100:record||compact?.50:w<510?.702:.575),h*(style?.placed?style.dy/100:record?.93:.91));
+  const scale=u*(style?.size??100)/100;
+  c.scale(scale,scale);
+  if(style?.character==='owl'){nightOwl(c,t,B);c.restore();return}
+  c.lineCap=c.lineJoin='round';
   function fill(color,stroke=ink,sw=2.8){c.fillStyle=color;c.fill();if(stroke){c.lineWidth=sw;c.strokeStyle=stroke;c.stroke()}}
   function oval(x,y,rx,ry,col,border=ink,rot=0){c.beginPath();c.ellipse(x,y,rx,ry,rot,0,7);fill(col,border)}
   function shape(d,col,stroke=ink,width=2.8){const path=typeof d==="string"?new Path2D(d):d;if(col){c.fillStyle=col;c.fill(path)}if(stroke){c.lineWidth=width;c.strokeStyle=stroke;c.stroke(path)}}
@@ -157,8 +168,9 @@ function binary64(bytes){
   if(bytes.toBase64)return bytes.toBase64();
   let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)
 }
-async function renderVideo(map,seconds,height,check,progress,vertical=false){
-  const canvas=document.createElement('canvas'),W=vertical?height:height*16/9,H=vertical?height*16/9:height;
+async function renderVideo(map,seconds,height,check,progress,vertical=false,outputSize){
+  const canvas=document.createElement('canvas'),[W,H]=outputSize||[vertical?height:height*16/9,vertical?height*16/9:height];
+  height=Math.max(Math.min(W,H),Math.max(W,H)*9/16);
   canvas.width=W;canvas.height=H;const c=canvas.getContext('2d',{alpha:false});
   const options=motionOptions(),source=$('back').lastElementChild;
   if(!source)throw Error('Select a visual before saving a video.');
@@ -196,7 +208,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false){
     used+=chunk.byteLength;
     if(used===block.length)flushBlock();
   }
-  const config={codec:height>=2160?'avc1.420033':height>=1440?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
+  const config={codec:height>1440?'avc1.420033':height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
   if(!window.webkit?.messageHandlers?.drift&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
     enc=new VideoEncoder({error:e=>error=e,output:packet});enc.configure(config)
   }

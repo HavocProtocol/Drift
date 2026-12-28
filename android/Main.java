@@ -321,6 +321,25 @@ public class Main extends Activity {
                             if(batch==null||batchCount==0||render!=null)throw new IOException("No completed batch.");
                             batch.close();batch=null;picker(m,7);return;
                         case "copy":picker(m,4);return;
+                        case "saveQueue":
+                            v=recent.saveQueue(queue,new JSONArray(m.getString("data")));break;
+                        case "readQueue":{
+                            JSONArray list=recent.readQueue(),out=new JSONArray();
+                            for(int i=0;i<list.length();i++){
+                                String address=list.optString(i);
+                                try{out.put(address.isEmpty()?JSONObject.NULL:enqueue(Uri.parse(address)));}
+                                catch(Exception missing){out.put(JSONObject.NULL);}
+                            }
+                            v=out;break;
+                        }
+                        case "tagBytes":{
+                            try(InputStream in=getContentResolver().openInputStream(queue.get(m.getInt("key")))){
+                                byte[] bytes=new byte[1572864];int count=0,n;
+                                while(count<bytes.length&&(n=in.read(bytes,count,bytes.length-count))>0)count+=n;
+                                v=android.util.Base64.encodeToString(bytes,0,count,android.util.Base64.NO_WRAP);
+                            }
+                            break;
+                        }
                         case "lastTrack":
                             Uri saved=recent.read();
                             if(saved!=null){
