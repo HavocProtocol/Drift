@@ -34,17 +34,22 @@ Both clients authenticate a small signed release record using the public key bun
 
 **Android** — Copy **Drift.apk** to a 64-bit Android phone and open it to install. Android may ask whether your file manager can install this app. The APK is signed for direct installation. It supports arm64-v8a and x86_64, requires Android 9 or later with an up-to-date Android System WebView, and includes its media encoder.
 
+## Development preview after 2.2.0
+
+This section describes the current source. The published 2.2.0 apps have the earlier toolset. **Every new editing and export tool is free**, including guest file export. On an updated Drift Home server, Account → Membership & codes can show a Drift+ profile badge. There is no payment, subscription renewal or feature restriction.
+
 ## Create your first mix
 
-1. Press **Play**, then try **Presets**. Tap a row to listen, filter by mood, search the 24 presets, or mark favorites with a heart. **My presets** holds settings saved on this device.
-2. In **Studio**, adjust speed, pitch, reverb, echo, bass, treble and stereo width. Double-click a slider to reset it. **Save preset** remembers the controls. **Save** keeps a rendered song or video.
-3. Select **Visuals** to choose a scene or load a JPG, PNG, WebP or GIF. The background light, camera motion and scene details follow the audio. In **Settings**, toggle the beat effects, particles, spectrum and dancing headphone cat independently. Reduce motion simplifies the live preview and skips the opening sequence. The startup sound has its own switch.
-4. **Export** works for guests and signed-in users. Choose MP3 at 320 kbps, WAV, FLAC, or MP4 at 720p or 1080p. MP4 is a 16:9 video with H.264, 30 frames per second and stereo AAC. It uses the processed audio to drive the animated scene, dancing cat and spectrum according to your selections. The interface is excluded. Reduce motion affects the preview only.
+1. Press **Play**, then try **Presets**. Tap a row to listen, filter by mood, search the 28 presets, or mark favorites with a heart. **My presets** lists your saved effects. Use **Share current** to save a JSON file with effects only. Use **Import file** to preview its name and apply it. Save separately to keep it.
+2. In **Studio**, adjust speed, pitch, reverb, echo, bass, treble and stereo width. Double-click a slider to reset it. **Edit audio** opens the waveform. Drag or enter source seconds to keep a range, remove up to 16 sections, and set fades on the result. **Restore original audio** undoes the audio edits. The Equalizer tab adds ten bands, Warmth and Low-pass. **Save preset** remembers effects. **Save** keeps a rendered song or video.
+3. Select **Visuals** to choose a scene or load a JPG, PNG, WebP, GIF or a compatible H.264 MP4. Video backgrounds loop silently and follow the output timeline. The background light, camera motion and scene details follow the audio. In **Settings**, toggle the beat effects, particles, spectrum and dancing headphone cat independently. Reduce motion simplifies the live preview and skips the opening sequence. The startup sound has its own switch.
+4. **Export** works for guests and signed-in users. Choose MP3 at 320 kbps, WAV, FLAC, or MP4 at 720p, 1080p, 1440p or 2160p (4K). MP4 supports 16:9 and 9:16 with H.264, 30 frames per second and stereo AAC. It uses the processed audio to drive the animated scene, dancing cat and spectrum according to your selections. The interface is excluded. Reduce motion affects the preview only.
 5. **Save** requires sign-in. It renders an MP3 or MP4 into **Library**. Tap a saved item to play it or use the download button for a copy. The library stores finished media. Keep original tracks and presets if you want to remix them later.
+6. Open two or more of your tracks. In **Track queue** or **Export**, choose **Batch export**. Pick 2–50 tracks and a format. Drift processes them sequentially using the same effects and visual. Only the current track uses its cuts, trim and fades. You get one ZIP on Windows or Android and individual files in the iOS Files picker. Batch exports stay on your device.
 
 On a phone, the folder opens a track, the disk saves to Library and the arrow exports to a file.
 
-Drift renders the full track. Playback volume and mute only affect monitoring. Echo and reverb add three seconds for decay. Keep tracks under 20 minutes on Windows and 10 minutes on Android. Longer or high-resolution mixes use substantial RAM and temporary disk space. Keep the app in the foreground while rendering. Try 720p on a phone first.
+Drift renders your edited selection, or the full track by default. Playback volume and mute only affect monitoring. Echo and reverb add three seconds for decay. Keep tracks under 20 minutes on Windows and 10 minutes on Android. Longer or high-resolution mixes use substantial RAM and temporary disk space. Keep the app in the foreground while rendering. Start with 720p on phones or computers with 4 GB RAM. Higher resolutions depend on available memory, storage and the encoder. Before syncing projects with advanced effects or cuts, upgrade Drift Home and your other apps. If the server is still on 2.2.0, the new app holds these settings on your device until it detects an upgraded server. Older clients may lose them when replacing a project.
 
 ## Android controls
 

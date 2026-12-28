@@ -57,8 +57,8 @@ module.exports = async function checkStudio(page, url) {
     check(deck.time>.1 && Math.max(...bins)>0,"Playback after restoring stretched buffers");
     deck.pause();
     $("soundsTab").click();
-    check(document.querySelectorAll("[data-i]").length===24, "Preset count");
-    for (let i=0;i<24;i++){
+    check(document.querySelectorAll("[data-i]").length===28, "Preset count");
+    for (let i=0;i<presets.length;i++){
       document.querySelector('[data-i="'+i+'"]').click();
       check(defs.every(([key])=>params[key]===presets[i].p[key]), "Selection "+i);
     }
@@ -144,7 +144,28 @@ module.exports = async function checkStudio(page, url) {
     }
     const render = p=>renderMix(audio,{...neutral,...p},()=>{});
     const ref=await render({});
-    for (const [key,val] of Object.entries(changes)) {
+    const edit={start:.1,end:.9,fadeIn:.04,fadeOut:.05,cuts:[[.25,.35],[.46,.56]]};
+    const trimmed=editedBuffer(audio,edit);
+    check(trimmed.length===26460 && trimmed.numberOfChannels===2,"Trimmed stereo duration");
+    for(let ch=0;ch<2;ch++){
+      const out=trimmed.getChannelData(ch),input=audio.getChannelData(ch);
+      check(out[0]===0&&out[out.length-1]===0&&out[8820]===input[17640]&&out[15000]===input[28230],"Source offsets and fades");
+    }
+    for(const bad of [{fadeIn:.58},{end:1.2},{cuts:[[.2,.4],[.3,.5]]}]){
+      let rejected=false;
+      try{editedBuffer(audio,{...edit,...bad})}catch{rejected=true}
+      check(rejected,"Invalid trim accepted");
+    }
+    const extended={eq:[0,0,0,0,-8,0,0,0,0,0],warmth:37,muffle:65};
+    const file={type:'DriftPreset',version:1,name:'QA',p:{...neutral,...extended,ignored:'discard'}};
+    const restored=presetFile(JSON.stringify(file));
+    check(!('ignored' in restored.p)&&restored.p.eq[4]===-8&&restored.p.warmth===37,"Preset round trip");
+    for(const bad of [{speed:10},{eq:[1]},{warmth:-5},{width:"0"}]){
+      let rejected=false;
+      try{presetFile(JSON.stringify({...file,p:{...file.p,...bad}}))}catch{rejected=true}
+      check(rejected,"Unsafe preset accepted");
+    }
+    for (const [key,val] of Object.entries({...changes,...extended})) {
       const output = await render({[key]:val});
       check(Math.abs(output.duration-(key==="speed"?1/val:["echo","reverb"].includes(key)?4:1))<.001,"Render duration "+key);
       let d=0;
@@ -166,11 +187,21 @@ module.exports = async function checkStudio(page, url) {
       window.VideoEncoder=undefined;
       await renderVideo(beatMap,.1,180,()=>{},()=>{});
       check(jpeg.length===3 && jpeg.every(Boolean),"JPEG fallback");
+      let size;
+      request=async(op,m)=>{
+        const img=new Image();
+        img.src='data:image/jpeg;base64,'+m.data;
+        await img.decode();size=[img.width,img.height].join('x');
+      };
+      for(const [dim,portrait,expected] of [[720,true,"720x1280"],[1440,true,"1440x2560"],[2160,false,"3840x2160"]]){
+        await renderVideo(beatMap,.025,dim,()=>{},()=>{},portrait);
+        check(size===expected,"Rendered dimensions "+expected);
+      }
     }finally{
       request=transport;
       window.VideoEncoder=originalEncoder;
     }
-    return {intro:introCheck, beats:beatMap.hits.length, scenes:art.length, presets:presets.length, effects:defs.length, jpegFrames:jpeg.length};
+    return {intro:introCheck, beats:beatMap.hits.length, scenes:art.length, presets:presets.length, effects:defs.length+3, jpegFrames:jpeg.length, highResolution:true, edits:true};
   });
   console.log('Studio checks passed', summary);
   await page.reload();

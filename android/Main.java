@@ -22,7 +22,7 @@ public class Main extends Activity {
     WebView web;
     ExecutorService worker=Executors.newSingleThreadExecutor(),jobs=LibraryJob.jobs;
     final Map<String,File> exposed=new ConcurrentHashMap<>();
-    File tmp,pcm,frames,mixed;
+    File tmp,pcm,frames,mixed,decoded;
     FileOutputStream pcmStream,frameStream;
     String vcodec;
     Uri saveAs; JSONObject pending,render;
@@ -153,6 +153,25 @@ public class Main extends Activity {
     void export(File from,Uri to)throws Exception{
         try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
     }
+    File batchFile;
+    java.util.zip.ZipOutputStream batch;
+    int batchCount;
+    void clearBatch(){
+        if(batch!=null)try{batch.close();}catch(Exception ignored){}
+        if(batchFile!=null)batchFile.delete();
+        batch=null;batchFile=null;batchCount=0;
+    }
+    String readPreset(Uri src)throws Exception{
+        try(InputStream input=getContentResolver().openInputStream(src)){
+            ByteArrayOutputStream out=new ByteArrayOutputStream();
+            byte[] block=new byte[4096];int n;
+            while((n=input.read(block))!=-1){
+                if(out.size()+n>16384)throw new IOException("Preset limit is 16 KB.");
+                out.write(block,0,n);
+            }
+            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+        }
+    }
     private static final int CAMERA_PERMISSION=91;
     private PermissionRequest cameraRequest;
     private void answerCamera(boolean granted){
@@ -170,13 +189,16 @@ public class Main extends Activity {
         runOnUiThread(()->{
             if(pending!=null){reply(m,null,"A picker is already open.");return;}
             pending=m;
-            Intent it=new Intent(kind<3?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+            Intent it=new Intent(kind<3||kind==5?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
             it.addCategory(Intent.CATEGORY_OPENABLE);
             if(kind==1){
                 it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
-            else if(kind==2)it.setType("image/*");
+            else if(kind==2)it.setType("mp4".equals(m.optString("format"))?"video/mp4":"image/*");
+            else if(kind==5){it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});}
+            else if(kind==6){it.setType("application/json");it.putExtra(Intent.EXTRA_TITLE,"Drift preset.json");}
+            else if(kind==7){it.setType("application/zip");it.putExtra(Intent.EXTRA_TITLE,"Drift mixes.zip");}
             else {
                 String ext=kind==4?suffix(m.optString("file")):m.optString("format");
                 it.setType(ext.equals("mp4")?"video/mp4":ext.equals("mp3")?"audio/mpeg":"audio/"+ext);
@@ -196,7 +218,7 @@ public class Main extends Activity {
         super.onActivityResult(k,status,intent);
         if(k==Updates.PERMISSION){updates.permissionResult();return;}
         JSONObject m=pending;pending=null;if(m==null)return;
-        if(status!=RESULT_OK||intent==null){reply(m,null,null);return;}
+        if(status!=RESULT_OK||intent==null){if(k==7)worker.execute(this::clearBatch);reply(m,null,null);return;}
         worker.execute(()->{
             try{
                 Uri u=intent.getData();
@@ -207,10 +229,19 @@ public class Main extends Activity {
                     }
                     reply(m,list,null);
                 }else if(k==2){
-                    String e=suffix(label(u));if(!e.matches("png|gif|jpe?g|webp"))throw new IOException("Choose a PNG, JPG, GIF or WebP.");
+                    String e=suffix(label(u));if(!e.matches("mp4".equals(m.optString("format"))?"mp4":"png|gif|jpe?g|webp"))throw new IOException("Unsupported visual format.");
                     File f=temp(e);copyUri(u,f);reply(m,new JSONObject().put("url",expose(f)),null);
                 }else if(k==3){startMix(m,u);reply(m,true,null);}
-                else{export(account.file(m.getString("file")),u);reply(m,true,null);}
+                else if(k==5)reply(m,readPreset(u),null);
+                else if(k==6){
+                    byte[] bytes=m.getString("data").getBytes(StandardCharsets.UTF_8);
+                    if(bytes.length>16384)throw new IOException("Invalid preset size.");
+                    try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){out.write(bytes);}
+                    reply(m,true,null);
+                }else if(k==7){
+                    try{export(batchFile,u);}finally{clearBatch();}
+                    reply(m,true,null);
+                }else{export(account.file(m.getString("file")),u);reply(m,true,null);}
             }catch(Exception e){reply(m,null,e.toString());}
         });
     }
@@ -250,13 +281,19 @@ public class Main extends Activity {
         else Collections.addAll(args,"-c:a",ext.equals("wav")?"pcm_s16le":"flac");
         args.add(mixed.getPath());ff(args.toArray(new String[0]));
         if(cancel)throw new IOException("Canceled");
-        if(saveAs!=null)export(mixed,saveAs);
+        if(batch!=null){
+            if(batchCount>=50)throw new IOException("Select at most 50 tracks.");
+            String name=render.getString("name").replaceAll("[^\\p{L}\\p{N} ._()-]","-");
+            String label=String.format(Locale.ROOT,"%02d - ",++batchCount)+name.substring(0,Math.min(60,name.length()))+"."+ext;
+            batch.putNextEntry(new java.util.zip.ZipEntry(label));
+            Files.copy(mixed.toPath(),batch);batch.closeEntry();
+        }else if(saveAs!=null)export(mixed,saveAs);
         else{
             File out=new File(account.folder(),uuid()+"."+ext);
             Files.move(mixed.toPath(),out.toPath());
             account.meta(out,new JSONObject().put("name",render.getString("name")).put("file",out.getName()).put("visual",m.optInt("visual")).put("size",out.length()).put("seconds",pcm.length()/176400.0).put("format",ext).put("created",System.currentTimeMillis()));
         }
-        if(saveAs==null)LibraryJob.later(this);cleanup();return "Saved";
+        if(batch==null&&saveAs==null)LibraryJob.later(this);cleanup();return "Saved";
     }
     class Bridge{
         @JavascriptInterface public void send(String s){
@@ -273,6 +310,16 @@ public class Main extends Activity {
                     switch(op){
                         case "open":picker(m,1);return;
                         case "picture":picker(m,2);return;
+                        case "readPreset":picker(m,5);return;
+                        case "writePreset":picker(m,6);return;
+                        case "batchBegin":
+                            if(render!=null||batchFile!=null)throw new IOException("Export already active.");
+                            batchFile=temp("zip");
+                            batch=new java.util.zip.ZipOutputStream(new BufferedOutputStream(new FileOutputStream(batchFile)));
+                            batch.setLevel(0);v=true;break;
+                        case "batchEnd":
+                            if(batch==null||batchCount==0||render!=null)throw new IOException("No completed batch.");
+                            batch.close();batch=null;picker(m,7);return;
                         case "copy":picker(m,4);return;
                         case "lastTrack":
                             Uri saved=recent.read();
@@ -288,15 +335,20 @@ public class Main extends Activity {
                             Uri u=queue.get(m.getInt("key"));
                             File src=temp("src"),wav=temp("wav");
                             try{copyUri(u,src);ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());}
+                            catch(Exception e){wav.delete();throw e;}
                             finally{src.delete();}
                             if(wav.length()>105841000L){wav.delete();throw new IOException("Choose a track up to 10 minutes for mobile.");}
-                            v=expose(wav);break;
-                        case "target":if(!m.optBoolean("inside")){picker(m,3);return;}startMix(m,null);v=true;break;
+                            if(decoded!=null){
+                                exposed.entrySet().removeIf(x->x.getValue().equals(decoded));
+                                decoded.delete();
+                            }
+                            decoded=wav;v=expose(wav);break;
+                        case "target":if(!m.optBoolean("inside")&&batch==null){picker(m,3);return;}startMix(m,null);v=true;break;
                         case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "frame":
                             if(frameStream==null){vcodec="h264".equals(m.optString("codec"))?"h264":"mjpeg";frames=temp("raw");frameStream=new FileOutputStream(frames);}
                             frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
-                        case "abort":cleanup();break;
+                        case "abort":cleanup();clearBatch();break;
                         case "finish":v=finish(m);break;
                         case "session":v=account.restore();if(v!=null)LibraryJob.schedule(Main.this);break;
                         case "workspace":v=account.home.workspace(m.getString("data"),m.getString("file"));break;

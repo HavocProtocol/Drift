@@ -45,7 +45,7 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
   const [warm,cool]=palettes[n],k=opt.react?beat.kick:0,b=opt.react?beat.bass:0;
   const stillMode=opt.reduced&&!record;
   const cx=[.61,.56,.5,.5,.75,.5,.52,.5][n],cy=[.42,.23,.5,.41,.37,.25,.37,.45][n];
-  const iw=photo?.naturalWidth||photo?.displayWidth||photo?.width,ih=photo?.naturalHeight||photo?.displayHeight||photo?.height;
+  const iw=photo?.videoWidth||photo?.naturalWidth||photo?.displayWidth||photo?.width,ih=photo?.videoHeight||photo?.naturalHeight||photo?.displayHeight||photo?.height;
   let X=cx*w,Y=cy*h;
   c.clearRect(0,0,w,h);
   if(iw&&ih){
@@ -157,13 +157,15 @@ function binary64(bytes){
   if(bytes.toBase64)return bytes.toBase64();
   let s='';for(let i=0;i<bytes.length;i+=16384)s+=String.fromCharCode(...bytes.subarray(i,i+16384));return btoa(s)
 }
-async function renderVideo(map,seconds,height,check,progress){
-  const canvas=document.createElement('canvas'),W=height*16/9,H=height;
+async function renderVideo(map,seconds,height,check,progress,vertical=false){
+  const canvas=document.createElement('canvas'),W=vertical?height:height*16/9,H=vertical?height*16/9:height;
   canvas.width=W;canvas.height=H;const c=canvas.getContext('2d',{alpha:false});
   const options=motionOptions(),source=$('back').lastElementChild;
-  if(!source)throw Error('Select a visual before saving a video.');await source.decode();
+  if(!source)throw Error('Select a visual before saving a video.');
+  const movie=source instanceof HTMLVideoElement,wasAt=source.currentTime;
+  if(movie)source.pause();else await source.decode();
   let gif=null,frame=null,until=0,gi=0;
-  if(visual===7&&window.ImageDecoder){
+  if(!movie&&visual===7&&window.ImageDecoder){
     const res=await fetch(source.src);const blob=await res.blob();
     if(blob.type==='image/gif'){gif=new ImageDecoder({type:'image/gif',data:await blob.arrayBuffer()});await gif.tracks.ready}
   }
@@ -194,7 +196,7 @@ async function renderVideo(map,seconds,height,check,progress){
     used+=chunk.byteLength;
     if(used===block.length)flushBlock();
   }
-  const config={codec:'avc1.420028',width:W,height:H,bitrate:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
+  const config={codec:height>=2160?'avc1.420033':height>=1440?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000,framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
   if(!window.webkit?.messageHandlers?.drift&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
     enc=new VideoEncoder({error:e=>error=e,output:packet});enc.configure(config)
   }
@@ -202,6 +204,7 @@ async function renderVideo(map,seconds,height,check,progress){
     for(let i=0;i<total;i++){
       check();if(error)throw error;
       let t=i/fps;
+      if(movie)await seekFrame(source,t%source.duration);
       if(gif&&t>=until){
         do{frame?.close();frame=(await gif.decode({frameIndex:gi})).image;until+=Math.max(.02,(frame.duration||100000)/1e6);gi=(gi+1)%gif.tracks.selectedTrack.frameCount}while(t>=until)
       }
@@ -220,7 +223,9 @@ async function renderVideo(map,seconds,height,check,progress){
           });
         }
       }else{
-        const jpeg=canvas.toDataURL('image/jpeg',.9).split(',')[1];await request('frame',{data:jpeg,codec:'mjpeg'});
+        const jpeg=canvas.toDataURL('image/jpeg',.9).split(',')[1];
+        if(!jpeg)throw Error('Video frame too large for this device. Choose a lower resolution.');
+        await request('frame',{data:jpeg,codec:'mjpeg'});
       }
       if(i%6===0)progress(i/total);
     }
@@ -228,6 +233,7 @@ async function renderVideo(map,seconds,height,check,progress){
   }finally{
     if(enc&&enc.state!=='closed')enc.close();
     frame?.close();gif?.close();canvas.width=1;
+    if(movie&&Number.isFinite(wasAt))source.currentTime=wasAt;
     await pending;
   }
 }

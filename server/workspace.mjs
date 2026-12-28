@@ -21,7 +21,27 @@ function clean(kind,value){
   for(const [key,[min,max]] of Object.entries(ranges)){
     const n=value.p?.[key];check(Number.isFinite(n)&&n>=min&&n<=max);record.p[key]=n;
   }
+  if(value.p.eq!==undefined){
+    const eq=value.p.eq;
+    check(Array.isArray(eq)&&eq.length===10&&eq.every(n=>Number.isFinite(n)&&Math.abs(n)<=12));
+    record.p.eq=eq;
+  }
+  for(const key of ['warmth','muffle'])if(value.p[key]!==undefined){
+    const n=value.p[key];check(Number.isFinite(n)&&n>=0&&n<=100);record.p[key]=n;
+  }
   if(kind==='project'){
+    if(value.edit!=null){
+      const {start,end,fadeIn,fadeOut,cuts}=value.edit;
+      check([start,end,fadeIn,fadeOut].every(n=>Number.isFinite(n)&&n>=0&&n<=1200.001));
+      check(Array.isArray(cuts)&&cuts.length<=16);
+      let last=start,left=end-start;
+      for(const cut of cuts){
+        check(Array.isArray(cut)&&cut.length===2&&cut.every(Number.isFinite)&&cut[0]>=last&&cut[1]>cut[0]&&cut[1]<=end);
+        last=cut[1];left-=cut[1]-cut[0];
+      }
+      check(left>=.05&&fadeIn+fadeOut<=left+.00001);
+      record.edit={start,end,fadeIn,fadeOut,cuts};
+    }
     record.track=text(value.track,260);
     check(Number.isInteger(value.visual)&&value.visual>=0&&value.visual<=7);
     record.visual=value.visual;
@@ -30,7 +50,7 @@ function clean(kind,value){
   return record;
 }
 
-export function workspace({db,now,quota,content,busy,changed,revoke,locked}){
+export function workspace({db,now,quota,content,busy,membership,changed,revoke,locked}){
   db.exec("PRAGMA secure_delete=ON;"+
     "CREATE TABLE IF NOT EXISTS documents(owner TEXT,kind TEXT,id TEXT,rev INTEGER,value TEXT,PRIMARY KEY(owner,kind,id));"+
     "CREATE TABLE IF NOT EXISTS removed(owner TEXT,file TEXT,sha256 TEXT,PRIMARY KEY(owner,file));"+
@@ -104,7 +124,7 @@ export function workspace({db,now,quota,content,busy,changed,revoke,locked}){
     fs.rmSync(path.join(content,owner),{recursive:true,force:true});
   }
   function snapshot(owner){
-    return {documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
+    return {editorVersion:1,member:membership.status(owner),documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
       deleted:removed.all(owner).map(r=>r.file),devices:devices(owner),avatar:!!controls.get(owner)?.avatar,quota:limit(owner)};
   }
   function limit(owner){return controls.get(owner)?.cap??quota}
@@ -115,6 +135,7 @@ export function workspace({db,now,quota,content,busy,changed,revoke,locked}){
     check(cmd&&typeof cmd==='object');
     const {op,kind,id,value}=cmd;
     if(op==='read')return snapshot(owner);
+    if(op==='redeem')return membership.redeem(owner,cmd.code);
     if(op==='avatar'){
       const icon=controls.get(owner)?.avatar;
       if(!icon)return {};

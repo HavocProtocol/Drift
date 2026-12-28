@@ -167,9 +167,13 @@ const presets = [
   ["High Gravity",.97,-3,6,0,11,-3,75],
   ["Sunrise",1.13,2,32,16,-1,2,158],
   ["Zero Gravity",.65,5,77,38,-2,1,190],
-].map(([name, speed, pitch, reverb, echo, bass, treble, width]) => ({
+  ["Velvet Drive",.92,-1,14,5,2,1,116,28,0],
+  ["Afterglow",1.03,2,42,17,0,3,149,16,12],
+  ["Window Seat",.83,-2,20,8,1,-1,79,18,61],
+  ["Copper Tape",1,0,4,2,1,2,91,45,26],
+].map(([name, speed, pitch, reverb, echo, bass, treble, width, warmth, muffle]) => ({
   name,
-  p: { speed, pitch, reverb, echo, bass, treble, width },
+  p: { speed, pitch, reverb, echo, bass, treble, width, ...(warmth?{warmth,muffle}:{}) },
 }));
 const defs = [
   ["speed", "Speed", "gauge", 0.5, 2, 0.01, "×"],
@@ -186,6 +190,10 @@ let params = { ...presets[0].p },
   undos = [],
   redos = [];
 const active = () => (enabled ? params : neutral);
+function matchesPreset(p){
+  return enabled&&defs.every(([k])=>p[k]===params[k])&&(params.warmth||0)===(p.warmth||0)&&
+    (params.muffle||0)===(p.muffle||0)&&!params.eq?.some(n=>n);
+}
 function state() {
   return { p: { ...params }, enabled };
 }
@@ -256,7 +264,7 @@ function update() {
     if (document.activeElement !== $(k + "N")) $(k + "N").textContent = f;
   }
   for (let [i, b] of [...$("cards").children].entries()) {
-    const on = enabled && defs.every(([k]) => presets[i].p[k] === params[k]);
+    const on = matchesPreset(presets[i].p);
     b.classList.toggle("active", on);
     b.setAttribute("aria-pressed", on);
   }
@@ -398,6 +406,7 @@ function showMine() {
           .join("")
       : '<p>You haven’t saved a preset yet. Save your current mix to use it on another track.</p><button class="primary full" id="first">Save current preset</button>',
   );
+  if(native)presetActions();
   if (!rows.length) $("first").onclick = () => $("save").click();
   inner.querySelectorAll("[data-pick]").forEach(
     (b) =>
@@ -455,12 +464,17 @@ const tile = (name, i, src, selected = false) =>
 function changeArt(n) {
   visual = n;
   put("art", n < 7 ? n : 0);
-  const img = new Image();
-  img.alt = "";
-  img.src = n === 7 ? custom.url : art[n];
-  const olds = [...$("back").children];
+  const movie = n===7 && custom.video;
+  const img = movie || new Image();
+  if (!movie) {
+    img.alt = "";
+    img.src = n===7 ? custom.url : art[n];
+  }
+  const olds = [...$("back").children].filter(x=>x!==img);
+  olds.forEach(x=>x.pause?.());
   $("back").append(img);
-  setTimeout(() => olds.forEach((x) => x.remove()), 700);
+  if(movie)syncMovie();
+  setTimeout(() => olds.forEach(x=>{if(x!==$("back").lastElementChild)x.remove()}), 700);
 }
 async function loadArt() {
   $("visuals").disabled = true;
@@ -497,10 +511,10 @@ function showVisuals() {
   popup(
     "Visuals",
     '<div class="grid">' +
-      names.map((name, i) => tile(name, i, i === 7 ? custom.url : art[i], visual === i)).join("") +
+      names.map((name, i) => tile(name, i, i === 7 ? custom.poster || custom.url : art[i], visual === i)).join("") +
       '<button id="custom" class="secondary" style="height:92px">' +
       icon("image-plus") +
-      'Image or GIF</button></div><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
+      'Image or GIF</button><button class="secondary" id="movie" style="height:92px">'+icon("film")+'MP4 video</button></div><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
   );
   inner.querySelectorAll(".tile").forEach(
     (el, i) =>
@@ -509,6 +523,11 @@ function showVisuals() {
         dialog.close();
       }),
   );
+  $("movie").onclick = async () => {
+    if (!native) return $("movieFile").click();
+    const info = await request("picture",{format:"mp4"});
+    if (info) await useCustom(info.url,true);
+  };
   $("custom").onclick = async () => {
     if (!native) {
       $("imageFile").click();
@@ -518,17 +537,27 @@ function showVisuals() {
     if (info) await useCustom(info.url);
   };
 }
-async function useCustom(url) {
-  const candidate = new Image();
-  candidate.src = url;
-  await candidate.decode();
-  if (custom) URL.revokeObjectURL(custom.url);
-  custom = { url };
+async function useCustom(url,movie=false) {
+  let next={url};
+  try {
+    if(movie)next=await loadMovie(url);
+    else {
+      const candidate = new Image();
+      candidate.src = url;
+      await candidate.decode();
+    }
+  }catch(e){URL.revokeObjectURL(url);throw e}
+  if (custom) {
+    custom.video?.pause();
+    URL.revokeObjectURL(custom.url);
+  }
+  custom=next;
   changeArt(7);
   dialog.close();
 }
-$("imageFile").onchange = (e) => {
-  if (e.target.files[0]) useCustom(URL.createObjectURL(e.target.files[0]));
+for(const id of ["imageFile","movieFile"])$(id).onchange = async e => {
+  const f=e.target.files[0];e.target.value="";
+  if(f)await useCustom(URL.createObjectURL(f),id==="movieFile");
 };
 $("visuals").onclick = showVisuals;
 $("expand").onclick = () => {
@@ -723,6 +752,7 @@ function position() {
   if(Math.round(pct) !== lastAria) $("wave").setAttribute("aria-valuenow", lastAria = Math.round(pct));
 }
 function transport() {
+  if(visual===7)syncMovie();
   document.body.classList.toggle("playing", deck.playing);
   $("play").innerHTML = icon(deck.playing ? "pause" : "play");
   controlHint($("play"),deck.playing?"Pause":"Play"," (Space)");
@@ -844,13 +874,29 @@ $("mute").onclick = () => volume(+$("vol").value ? 0 : lastVolume);
 volume(lastVolume);
 const limit = mobile?600:1200;
 let beatMap=null;
+let editSource=null,audioEdit=null;
 function busy(on) {
   loading = on;
   for (let k of ["play", "export", "store", "open", "queue"])
     $(k).disabled = on || (!deck.buf && ["play", "export"].includes(k));
 }
+async function decodeTrack(track) {
+  let bytes;
+  if (track.file) bytes = await track.file.arrayBuffer();
+  else {
+    const url = track.url || (await request("decode", { key: track.key }));
+    const res = await fetch(url);
+    if (!res.ok) throw Error("Could not read this audio file.");
+    bytes = await res.arrayBuffer();
+  }
+  const buf = await deck.ctx.decodeAudioData(bytes);
+  if (buf.duration > limit + 0.03)
+    throw Error("Choose a track up to "+limit/60+" minutes long.");
+  if (buf.duration <= 0.05) throw Error("This file is too short.");
+  return buf;
+}
 async function loadTrack(idx, autoplay = false, restoring = false) {
-  if (loading) return;
+  if (loading || locked) return;
   playAfterLoad=autoplay;
   busy(true);
   deck.pause();
@@ -858,19 +904,9 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
   let track = queue[idx];
   let notice = setTimeout(() => toast("Opening " + track.name + "…", 45000), 350);
   try {
-    let bytes;
-    if (track.file) bytes = await track.file.arrayBuffer();
-    else {
-      const url = track.url || (await request("decode", { key: track.key }));
-      const res = await fetch(url);
-      if (!res.ok) throw Error("Could not read this audio file.");
-      bytes = await res.arrayBuffer();
-    }
-    const buf = await deck.ctx.decodeAudioData(bytes);
-    if (buf.duration > limit + 0.03)
-      throw Error("Choose a track up to "+limit/60+" minutes long.");
-    if (buf.duration <= 0.05) throw Error("This file is too short.");
+    const buf = await decodeTrack(track);
     await deck.load(buf);beatMap=analyze(buf);
+    editSource=audioEdit=null;$('editAudio').classList.remove('edited');
     index = idx;
     $("title").textContent = track.name;
     $("title").title = track.name;
@@ -903,7 +939,7 @@ function fileTrack(f) {
   };
 }
 async function addTracks(items) {
-  if (!items?.length || loading) return;
+  if (!items?.length || loading || locked) return;
   const start = queue.length;
   queue.push(...items);
   if (dialog.open) dialog.close();
@@ -952,6 +988,7 @@ function showQueue() {
       'Open tracks</button><p style="margin-top:12px">'+(mobile?"Select several files in the file picker to build a queue.":"Drop files anywhere in the player to queue them.")+'</p>',
   );
   $("more").onclick = () => $("open").click();
+  batchButton();
   inner.querySelectorAll("[data-track]").forEach(
     (b) =>
       (b.onclick = () => {
@@ -1078,6 +1115,7 @@ function paint(t) {
 }
 function advance() {
   if (deck.playing) {
+    if(visual===7)syncMovie();
     if (deck.time >= deck.length && !deck.loop) {
       deck.pause();
       deck.seek(0);
@@ -1099,17 +1137,14 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) last = 0;
 });
 let format = get("format", "mp3");
-function exportDialog(saveInside=false) {
+function exportDialog(saveInside=false,batch=null) {
   const t = queue[index],
     secs = renderLength(deck.buf, active());
   const names = saveInside?["mp3","mp4"]:["mp3","wav","flac","mp4"];if(!names.includes(format))format="mp3";
   popup(
-    saveInside?"Save to library":"Export mix",
-    "<p>" +
-      h(t.name) +
-      " · " +
-      time(secs) +
-      ' · Stereo</p><h3>Format</h3><div class="grid opt">' +
+    batch?"Batch export":saveInside?"Save to library":"Export mix",
+    (batch?batchSelection(batch):"<p>" + h(t.name) + " · " + time(secs) + " · Stereo</p>") +
+      '<h3>Format</h3><div class="grid opt">' +
       names
         .map(
           (k) =>
@@ -1122,14 +1157,15 @@ function exportDialog(saveInside=false) {
             "</button>",
         )
         .join("") +
-      '</div><div id="details"></div><p>Exports the full track with ' +
+      '</div><div id="details"></div><p>Exports '+(batch?'the selected tracks':audioEdit?'the edited audio':'the full track')+' with ' +
       (enabled ? "your current effects" : "effects bypassed") +
       ". " +
       (active().reverb || active().echo ? "Includes 3 seconds for the effect tail." : "") +
       '</p><button id="render" class="primary full">' +
       icon("download") +
-      (saveInside?"Save to library":"Choose where to save")+"</button>",
+      (batch?"Export selected tracks":saveInside?"Save to library":"Choose where to save")+"</button>",
   );
+  if(!saveInside&&!batch)batchButton();
   function details() {
     const labels = {
       mp3: "MP3 audio · 320 kbps",
@@ -1144,10 +1180,9 @@ function exportDialog(saveInside=false) {
       labels[format] +
       "</strong></div>" +
       (format === "mp4"
-        ? '<div class="row"><strong>Resolution</strong><select id="quality"><option value="720">1280 × 720</option><option value="1080">1920 × 1080</option></select></div><p style="margin:4px 0 12px">Includes your visual' +
-          (spectrum ? " and a live frequency display" : "") +
-          ". Scene motion and your dancer setting are included.</p>"
+        ? videoSettings()
         : "");
+    if(format==="mp4")orientationOptions();
   }
   details();
   inner.querySelectorAll("[data-kind]").forEach(
@@ -1163,11 +1198,17 @@ function exportDialog(saveInside=false) {
       fail(Error("Open the Drift desktop app to save mixes."));
       return;
     }
-    let height = +($("quality")?.value || 720);
+    const height = +($("quality")?.value || 720),vertical=$("orientation")?.value==="portrait";
+    const tracks=batch?Array.from(inner.querySelectorAll("[data-batch]:checked"),el=>batch[+el.dataset.batch]):[t];
+    if(tracks.length< (batch?2:1)||tracks.length>50){
+      $("batchIssue").textContent="Choose between 2 and 50 tracks.";
+      return;
+    }
     $("render").disabled = true;
-    let p = { ...active() };
+    const p = { ...active() };
+    let cancelled = false;
     try {
-      let ok = await request("target", { name: t.name, format,inside:saveInside,visual });
+      let ok = batch ? await request("batchBegin") : await request("target", { name: t.name, format,inside:saveInside,visual });
       if (!ok) {
         $("render").disabled = false;
         return;
@@ -1181,13 +1222,12 @@ function exportDialog(saveInside=false) {
         '<div class="row">' +
           icon("loader-circle") +
           '<strong id="status">Rendering effects</strong><small id="percent">0%</small></div><div class="bar"><div id="bar"></div></div><p>' +
-          h(t.name) +
+          '<span id="exportTitle">'+h(tracks[0].name)+'</span>' +
           '</p><button id="cancel" class="secondary full">Cancel export</button>',
       );
       $("dismiss").hidden = true;
       $("dismiss").style.display = "none";
       inner.querySelector(".row svg").classList.add("busy");
-      let cancelled = false;
       $("cancel").onclick = () => {
         cancelled = true;
         $("cancel").disabled = true;
@@ -1198,27 +1238,36 @@ function exportDialog(saveInside=false) {
         if (cancelled) throw Error("Export canceled");
       };
       const parked = await deck.parkStretch();
-      let seconds;
+      let file;
       try {
-        check();
-        let mixed = await renderMix(deck.buf, p, x => report("Rendering effects", (format==="mp4"?20:63)*x));
-        check();
-        await sendPCM(mixed, data => {
+        for(const [i,track] of tracks.entries()){
           check();
-          return sendMedia("pcm", data);
-        }, x => report("Writing audio", format==="mp4"?20+6*x:63+28*x));
-        check();
-        seconds=mixed.duration;
-        const map=format==="mp4"?analyze(mixed):null;
-        mixed=null; // Only the beat map is needed while rendering video.
-        if(map)await renderVideo(map,seconds,height,check,x=>report("Animating visuals",26+65*x));
+          const progress=(label,n)=>report(label,(i*100+n)/tracks.length);
+          $("exportTitle").textContent=(batch?(i+1)+" of "+tracks.length+" · ":"")+track.name;
+          progress("Opening track",0);
+          const buf=track===t?deck.buf:await decodeTrack(track);
+          check();
+          if(batch&&!await request("target",{name:track.name,format,inside:false,visual}))throw Error("Cannot start this export.");
+          check();
+          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress);
+          check();
+          progress("Encoding " + format.toUpperCase(),92);
+          file=await request("finish",{format,visual,height,spectrum,seconds});
+          check();
+        }
       } finally {
         if(parked)await deck.restoreStretch();
       }
       check();
-      report("Encoding " + format.toUpperCase(), 92);
-      let file = await request("finish", { format, visual, height, spectrum, seconds });
-      check();
+      if(batch){
+        report("Saving files",99);
+        $("cancel").hidden=true;
+        const savedBatch=await request("batchEnd");
+        locked=false;
+        dialog.close();
+        toast(savedBatch?tracks.length+" mixes exported":"Export canceled");
+        return;
+      }
       locked = false;
       if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
       if(mobile){dialog.close();toast(ios&&!file?"Export canceled":"Export saved");return}
@@ -1236,10 +1285,9 @@ function exportDialog(saveInside=false) {
       };
       $("done").onclick = () => dialog.close();
     } catch (err) {
-      const stopped = $("cancel")?.disabled;
-      post("abort");
+      if(!cancelled)post("abort");
       locked = false;
-      if (stopped) {
+      if (cancelled) {
         dialog.close();
         toast("Export canceled");
       } else fail(err);

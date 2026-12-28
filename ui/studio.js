@@ -2,10 +2,10 @@
 function motionOptions(){return {dancer,react:reactive,particles,spectrum,reduced}}
 let account=null,hub=null,viewName="studio",mini=false,filter="All",query="",library=[],syncing=false;
 const page=$("page");
-const tags=["Chill","Fast","Retro","Retro","Bass","Space","Retro","Chill","Fast","Space","Retro","Fast","Bass","Space","Bass","Chill","Retro","Chill","Space","Retro","Chill","Bass","Fast","Space"];
-const descriptions=["A slower pulse with a spacious tail","Bright vocals and racing drums","Warm, detuned synths","Soft highs and a close stereo field","Heavy lows with clean highs","Wide, floating harmonies","Dulled highs and a tight cassette sound","A deep, unhurried groove","Top speed with a bright edge","Long, luminous reflections","A warm, late-night ride","High, candy-bright vocals","Submerged, thick low end","Crisp and open at the original pitch","Kick-forward club groove","Slow motion with lifted pitch","Narrow, distant and weathered","Half-time weight and deep echoes","Wide stereo repeats","Sparkling, punchy pop","Relaxed tempo with the original key","A lower register with extra weight","Light and buoyant with a wide tail","A suspended, otherworldly wash"];
+const tags=["Chill","Fast","Retro","Retro","Bass","Space","Retro","Chill","Fast","Space","Retro","Fast","Bass","Space","Bass","Chill","Retro","Chill","Space","Retro","Chill","Bass","Fast","Space","Chill","Space","Chill","Retro"];
+const descriptions=["A slower pulse with a spacious tail","Bright vocals and racing drums","Warm, detuned synths","Soft highs and a close stereo field","Heavy lows with clean highs","Wide, floating harmonies","Dulled highs and a tight cassette sound","A deep, unhurried groove","Top speed with a bright edge","Long, luminous reflections","A warm, late-night ride","High, candy-bright vocals","Submerged, thick low end","Crisp and open at the original pitch","Kick-forward club groove","Slow motion with lifted pitch","Narrow, distant and weathered","Half-time weight and deep echoes","Wide stereo repeats","Sparkling, punchy pop","Relaxed tempo with the original key","A lower register with extra weight","Light and buoyant with a wide tail","A suspended, otherworldly wash","Gentle saturation and a softer pulse","A bright room with warm edges","Muted highs and a narrow stereo field","Soft clipping and a rounded top end"];
 let hearts=get("hearts",[]);
-const artwork=i=>[1,2,3,4,5,6,4,0,2,1,0,3,6,1,5,6,4,0,2,3,4,5,0,6][i];
+const artwork=i=>[1,2,3,4,5,6,4,0,2,1,0,3,6,1,5,6,4,0,2,3,4,5,0,6,2,6,5,1][i];
 function setMini(on){
   if(on){navigate("studio");if(dialog.open&&!locked)dialog.close()}
   mini=on;document.body.classList.toggle('mini',on);setTimeout(resize,100)
@@ -45,7 +45,7 @@ function drawSounds(){
   for(let b of page.querySelectorAll('[data-tag]'))b.classList.toggle('chosen',b.dataset.tag===filter);
   let body="";
   presets.forEach(({name,p},i)=>{
-    const fav=hearts.includes(i),sel=enabled&&defs.every(([k])=>params[k]===p[k]);
+    const fav=hearts.includes(i),sel=matchesPreset(p);
     if(filter!=="All"&&!(filter==="Favorites"?fav:tags[i]===filter))return;
     if(![name,descriptions[i],tags[i]].join(' ').toLowerCase().includes(query.trim().toLowerCase()))return;
     body+='<div class="soundRow '+(sel?'selected':'')+'"><button class="pick" data-i="'+i+'"><span class="cover" style="background-image:url('+(art[artwork(i)]||art[0])+');filter:hue-rotate('+Math.floor(i/6)*24+'deg)">'+icon(sel?'audio-lines':'play',18)+'</span><span class="details"><strong>'+h(name)+'</strong><small>'+descriptions[i]+'</small></span><span class="ratio">'+p.speed.toFixed(2)+'×</span></button><button class="iconbtn love '+(fav?'loved':'')+'" title="Toggle favorite" data-love="'+i+'">'+icon('heart',16)+'</button></div>'
@@ -76,7 +76,8 @@ function showTerms(back){
     '<p>Drift · Terms and privacy · 28 December 2026</p>'+
     '<h3>Using Drift</h3><p>Use the studio and export to your device as a guest. Signing in enables your account library. Only use Discord if you meet its age and eligibility requirements. Get a parent or guardian’s permission where required.</p>'+
     '<h3>Your recordings</h3><p>You keep your rights. Only save, remix or distribute material you have permission to use. This includes music, artwork and recordings. You allow the service to store and transfer your saved mixes to operate your library. This does not grant rights to other people’s work.</p>'+
-    '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, avatar reference, plan and connection dates. It can request your Discord avatar. It stores your profile, library organization, new account presets, project settings and source filenames. A random installation ID, platform and last activity identify up to 20 recent devices for 90 days. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports and ordinary exports stay local.</p>'+
+    '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, avatar reference, plan and connection dates. It can request your Discord avatar. It stores your profile, library organization, new account presets, project settings and source filenames. A random installation ID, platform and last activity identify up to 20 recent devices for 90 days. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports, batch exports and shared preset files stay local until you choose to share them.</p>'+
+    '<h3>Optional badge</h3><p>Drift+ shows a badge on your profile. All editing and export tools are free. There are no charges or renewals. If you redeem a code, Drift Home checks it and records the membership change and any expiry date.</p>'+
     (signInServer.startsWith('https://')?'<p>Service address<br>'+h(signInServer)+'</p>':'')+
     '<h3>Automatic copies</h3><p>Drift checks on sign-in, opening your library and saving a mix. Background transfers depend on your device and network. Allow time for sync before closing. Copies can use mobile data and device storage. Files may wait when offline or over a limit. Delete mix in Drift removes the server copy and matching files on connected 2.2 devices when they sync. Deleting files outside Drift can cause them to download again. Keep your own backups.</p>'+
     '<h3>Private devices</h3><p>Drift remembers your session using device-protected storage. Sign out on shared devices. Signing out clears the saved login and leaves local files on the device. Revoke Discord access in Discord’s Authorized Apps. Optional PC pairing transfers library files directly over a trusted network. Only scan your own PC code. Camera frames are read on the device and discarded.</p>'+
@@ -202,7 +203,8 @@ async function syncHome(user){
     const metaChanged=await refreshWorkspace(user);
     if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
-    user.status=user.conflict?'Review unsynced edits in Account':'Library up to date';
+    user.status=user.conflict?'Review unsynced edits in Account':
+      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':'Library up to date';
     if(viewName==='shelf'&&(metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
   }catch(e){
     if(user!==account)return;

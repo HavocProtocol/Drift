@@ -2,6 +2,8 @@
 
 This is the native Swift host for the existing web studio. The minimum deployment target is iOS 17. Windows, Android and iPhone share the UI, audio processing, presets, motion, beat analysis, artwork and branding. The iPhone host uses UIKit, WKWebView, AVFoundation, MediaPlayer, Network, Security, SafariServices, CryptoKit and LAME. The deployment target is an iPhone in portrait orientation.
 
+The development build shares the waveform editor, ten-band EQ, 28 presets, JSON preset import and export, and muted MP4 backgrounds. The Files picker saves batches as separate numbered files. The video writer accepts both landscape and portrait at 720p through 2160p, subject to device limits. Test large exports on hardware before relying on them.
+
 ## Build from any computer
 
 Open [Drift iOS in GitHub Actions](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) and choose **Run workflow** on main. Changes to the app or workflow on main also start a build. The workflow uses a standard Intel macOS runner on a public repository, read-only source permissions and no Apple credentials. If a run expires waiting for capacity, start a new run with **Apple Silicon** selected. Both runner types build the same ARM64 device target and use their native architecture for the simulator. Private copies skip the job to avoid consuming private macOS runner minutes.
@@ -20,7 +22,7 @@ bash ios/build.sh iphonesimulator
 bash ios/smoke.sh
 ```
 
-The build reads AndroidManifest.xml for version and build numbers. It renders the existing four strokes from the Android vector into icon sizes, checks the vendored LAME SHA-256, compiles the encoder sources for the selected SDK and compiles the Swift host with the Xcode toolchain. Device output goes to `bin/ios/Drift.ipa`. The simulator script uses a dedicated temporary iPhone. The simulator-only test imports the 48 kHz bundled demo through AVFoundation, applies speed and pitch, and validates short WAV, MP3, FLAC and 720p MP4 exports. It also saves and verifies a mix in a temporary Library. No personal library, account or network service is needed.
+The build reads AndroidManifest.xml for version and build numbers. It renders the existing four strokes from the Android vector into icon sizes, checks the vendored LAME SHA-256, compiles the encoder sources for the selected SDK and compiles the Swift host with the Xcode toolchain. Device output goes to `bin/ios/Drift.ipa`. The simulator script uses a dedicated temporary iPhone. The simulator-only test imports the 48 kHz bundled demo through AVFoundation, applies cuts, fades, EQ, warmth, low-pass, speed and pitch, and validates short WAV, MP3, FLAC and 720p MP4 exports. It also saves and verifies a mix in a temporary Library. No personal library, account or network service is needed.
 
 For bridge tests use `node tools/check-ui.cjs --ios` from the project root after installing the locked packages in tools/. Add `--webkit` only with a Playwright WebKit build that includes Web Audio. The Windows WebKit port tested here lacks AudioContext.
 

@@ -264,14 +264,65 @@ partial class Studio:Form {
         }
         return null;
     }
-    object Picture(){
-        using(var dlg=new OpenFileDialog{Title="Choose a visual",Filter="Images and GIFs|*.jpg;*.jpeg;*.png;*.webp;*.gif"}){
+    object Picture(bool video){
+        using(var dlg=new OpenFileDialog{Title="Choose a visual",Filter=video?"MP4 video|*.mp4":"Images and GIFs|*.jpg;*.jpeg;*.png;*.webp;*.gif"}){
             if(dlg.ShowDialog(this)!=DialogResult.OK)return null;
             string ext=Path.GetExtension(dlg.FileName).ToLowerInvariant();
-            if(!new[]{".jpg",".jpeg",".png",".webp",".gif"}.Contains(ext))throw new Exception("Choose a JPG, PNG, WebP or GIF.");
+            if(video?ext!=".mp4":!new[]{".jpg",".jpeg",".png",".webp",".gif"}.Contains(ext))throw new Exception("Unsupported visual format.");
             var dest=Path.Combine(session,TempName(ext.Substring(1)));File.Copy(dlg.FileName,dest);
             picture=dest;return new {url=Expose(dest)};
         }
+    }
+    object PresetFile(bool write,string data){
+        using(FileDialog picker=write?(FileDialog)new SaveFileDialog{FileName="Drift preset.json",OverwritePrompt=true}:new OpenFileDialog()){
+            picker.Filter="Drift preset|*.json";picker.DefaultExt="json";picker.AddExtension=true;
+            if(picker.ShowDialog(this)!=DialogResult.OK)return null;
+            if(!String.Equals(Path.GetExtension(picker.FileName),".json",StringComparison.OrdinalIgnoreCase))throw new IOException("Choose a JSON file.");
+            if(write){
+                if(data==null||Encoding.UTF8.GetByteCount(data)>16384)throw new IOException("Invalid preset size.");
+                File.WriteAllText(picker.FileName,data,new UTF8Encoding(false));return true;
+            }
+            using(var input=File.OpenRead(picker.FileName)){
+                if(input.Length>16384)throw new IOException("Preset limit is 16 KB.");
+                using(var reader=new StreamReader(input,Encoding.UTF8))return reader.ReadToEnd();
+            }
+        }
+    }
+    readonly List<KeyValuePair<string,string>> batchFiles=new List<KeyValuePair<string,string>>();
+    bool batching;
+    void ClearBatch(){
+        batching=false;
+        foreach(var pair in batchFiles)Delete(pair.Key);
+        batchFiles.Clear();
+    }
+    async Task<bool> SaveBatch(){
+        if(!batching||target!=null||batchFiles.Count==0)throw new IOException("No completed batch.");
+        var files=batchFiles.ToArray();
+        try{
+#if TEST
+            var output=Path.GetFullPath("batch.zip");
+#else
+            string output;
+            using(var dlg=new SaveFileDialog{FileName="Drift mixes.zip",Filter="ZIP archive|*.zip",DefaultExt="zip",OverwritePrompt=true}){
+                if(dlg.ShowDialog(this)!=DialogResult.OK)return false;
+                output=dlg.FileName;
+            }
+#endif
+            if(!String.Equals(Path.GetExtension(output),".zip",StringComparison.OrdinalIgnoreCase))throw new IOException("Choose a ZIP file.");
+            var partFile=Path.Combine(Path.GetDirectoryName(output),TempName("zip"));
+            try{
+                await Task.Run(()=>{
+                    using(var archive=ZipFile.Open(partFile,ZipArchiveMode.Create))
+                        foreach(var pair in files){
+                            if(closing||!batching)throw new IOException("Export canceled.");
+                            archive.CreateEntryFromFile(pair.Key,pair.Value,CompressionLevel.NoCompression);
+                        }
+                });
+                if(!batching||closing)throw new IOException("Export canceled.");
+                if(File.Exists(output))File.Replace(partFile,output,null);else File.Move(partFile,output);
+                completed=output;return true;
+            }finally{Delete(partFile);}
+        }finally{ClearBatch();}
     }
     async Task<string> Decode(int key){
         var input=paths[key];string dest=Path.Combine(session,TempName("wav"));aborted=false;
@@ -286,6 +337,11 @@ partial class Studio:Form {
         if(target!=null)throw new Exception("Another export is running.");
         string safe=new string(name.Where(c=>!Path.GetInvalidFileNameChars().Contains(c)).Take(115).ToArray());
         toLibrary=inside;mixName=name;
+        if(batching){
+            if(inside||batchFiles.Count>=50)throw new IOException("Invalid batch.");
+            mixName=safe;
+            return SetTarget(Path.Combine(session,TempName(format)),format);
+        }
         if(inside){
             if(format!="mp3"&&format!="mp4")throw new Exception("Choose MP3 or MP4.");
             return SetTarget(Path.Combine(Vault(),TempName(format)),format);
@@ -293,7 +349,7 @@ partial class Studio:Form {
         using(var dlg=new SaveFileDialog{Title="Export mix",OverwritePrompt=true,AddExtension=true,DefaultExt=format,
             Filter=format.ToUpperInvariant()+"|*."+format,FileName=safe+" - Drift."+format}){
 #if TEST
-            var file=Path.GetFullPath((format=="mp4"&&File.Exists("output.mp4")?"extra":"output")+"."+format);
+            var file=Path.GetFullPath((format=="mp4"&&File.Exists("output.mp4")?(File.Exists("extra.mp4")?"quality":"extra"):"output")+"."+format);
 #else
             if(dlg.ShowDialog(this)!=DialogResult.OK)return false;
             var file=dlg.FileName;
@@ -375,9 +431,15 @@ partial class Studio:Form {
         if(File.Exists(target))File.Replace(part,target,null);else File.Move(part,target);
         completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;Delete(videoPath);videoPath=null;
         if(toLibrary)WriteMeta(completed,new Entry{file=Path.GetFileName(completed),name=mixName,created=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),seconds=seconds,visual=m.visual,format=kind});
+        if(batching){
+            string label=(batchFiles.Count+1).ToString("D2")+" - "+mixName+"."+kind;
+            batchFiles.Add(new KeyValuePair<string,string>(completed,label));
+            return "Staged";
+        }
         return completed;
     }
     void Abort(){
+        ClearBatch();
         aborted=true;
         var p=encoder;if(p!=null)try{p.Kill();p.WaitForExit(1500);}catch{}
         if(pcm!=null){pcm.Dispose();pcm=null;}
@@ -389,7 +451,7 @@ partial class Studio:Form {
         try{
             m=json.Deserialize<MessageData>(e.WebMessageAsJson);
             object v=null;
-            if(m.op=="open"||m.op=="picture"||m.op=="target"||m.op=="close"||m.op=="copy")await Task.Yield();
+            if(m.op=="open"||m.op=="picture"||m.op=="target"||m.op=="close"||m.op=="copy"||m.op=="batchEnd"||m.op=="readPreset"||m.op=="writePreset")await Task.Yield();
             switch(m.op){
                 case "min":WindowState=FormWindowState.Minimized;return;
                 case "max":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
@@ -408,7 +470,12 @@ partial class Studio:Form {
                     Close();return;
                 case "open":v=OpenTracks();break;
                 case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
-                case "picture":v=Picture();break;
+                case "picture":v=Picture(m.format=="mp4");break;
+                case "readPreset":case "writePreset":v=PresetFile(m.op=="writePreset",m.data);break;
+                case "batchBegin":
+                    if(target!=null||batching)throw new IOException("An export is running.");
+                    batching=true;v=true;break;
+                case "batchEnd":v=await SaveBatch();break;
                 case "decode":v=await Decode(m.key);break;
                 case "target":v=ChooseTarget(m.name,m.format,m.inside);break;
                 case "frame":Frame(m);break;
@@ -492,6 +559,20 @@ partial class Studio:Form {
         await WaitForCheck("window.testDone && !!$('done')","720p export",480000);
         File.AppendAllText("native.log",await web.ExecuteScriptAsync("inner.innerText")+"\n");
         await web.ExecuteScriptAsync("dialog.close()");
+        // Exercise the actual picker-free guest batch path, including a looping MP4 visual.
+        paths.Add(Path.GetFullPath("short.wav"));
+        await web.ExecuteScriptAsync("window.testCustom=false;useCustom('"+Expose(Stage(Path.GetFullPath("loop.mp4")))+"',true).then(()=>window.testCustom=true)");
+        await WaitForCheck("window.testCustom && custom.video?.muted","MP4 background");
+        await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.push({key:1,name:'Short',format:'WAV'});setParams({...neutral,warmth:12,eq:[0,0,0,0,3,0,0,0,0,0]});await applyEdit({start:.1,end:.55,cuts:[[.2,.35]],fadeIn:.03,fadeOut:.05});format='mp4';showQueue();$('batchOpen').click();$('orientation').value='portrait';$('orientation').onchange();await $('render').onclick();window.testDone=!dialog.open&&!locked&&index===1&&Math.abs(deck.length-.3)<.001})()");
+        await WaitForCheck("window.testDone","Portrait batch export",120000);
+        foreach(var quality in new[]{1440,2160}){
+            await web.ExecuteScriptAsync("window.testDone=false;(async()=>{await applyEdit({start:0,end:.1,cuts:[],fadeIn:0,fadeOut:0});format='mp4';exportDialog();$('quality').value='"+quality+"';await $('render').onclick();window.testDone=!!$('done');dialog.close()})()");
+            await WaitForCheck("window.testDone","High resolution export",120000);
+            File.Move("quality.mp4","quality-"+quality+".mp4");
+        }
+        await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.pop();await applyEdit(null);setParams(presets[0].p);changeArt(2);window.testDone=true})()");
+        await WaitForCheck("window.testDone && deck.length>4.99","Restore source");
+        File.AppendAllText("native.log","MP4 background, edited audio and portrait batch passed\n");
         await web.ExecuteScriptAsync("window.authPaused=false;request('auth',{}).catch(e=>window.authPaused=e.message.includes('temporarily unavailable'))");
         await WaitForCheck("window.authPaused","email sign-in pause");
         // Exercise storage only inside the isolated test build, never via the public bridge.

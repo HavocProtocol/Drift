@@ -36,7 +36,36 @@ function rack(ctx, p) {
   const high = new BiquadFilterNode(ctx, { type: "highshelf", frequency: 4800 });
   const split = ctx.createChannelSplitter(2),
     merge = ctx.createChannelMerger(2);
-  input.connect(low).connect(high).connect(split);
+  input.connect(low).connect(high);
+  // Bypass flat bands entirely. Both live playback and offline export use this rack.
+  const eq=[],tone=new BiquadFilterNode(ctx,{type:'lowpass',frequency:20000,Q:-3});
+  const shaper=new WaveShaperNode(ctx);
+  let topology='';
+  function extras(v,instant){
+    const bands=v.eq||[];
+    const activeBands=bands.map((n,i)=>n?i:-1).filter(i=>i>=0&&i<10);
+    const shape=activeBands.join(',')+'|'+!!v.warmth+'|'+!!v.muffle;
+    const rebuild=shape!==topology;
+    if(rebuild){
+      topology=shape;
+      [high,...eq.filter(Boolean),tone,shaper].forEach(n=>n.disconnect());
+      let node=high;
+      for(const i of activeBands){
+        eq[i]??=new BiquadFilterNode(ctx,{type:'peaking',frequency:[31,63,125,250,500,1000,2000,4000,8000,16000][i],Q:1.4});
+        node=node.connect(eq[i]);
+      }
+      if(v.warmth)node=node.connect(shaper);
+      if(v.muffle)node=node.connect(tone);
+      node.connect(split);
+    }
+    for(const i of activeBands)glide(ctx,eq[i].gain,bands[i],instant||rebuild);
+    if(v.muffle)glide(ctx,tone.frequency,19000*Math.pow(0.04,v.muffle/100),instant||rebuild);
+    if(v.warmth&&shaper.intensity!==v.warmth){
+      const drive=0.25+v.warmth*0.04;
+      shaper.curve=Float32Array.from({length:2049},(_,i)=>Math.tanh(drive*(i/1024-1))/Math.tanh(drive));
+      shaper.intensity=v.warmth;
+    }
+  }
   const mid = [],
     side = [];
   for (let c = 0; c < 2; c++) {
@@ -69,7 +98,8 @@ function rack(ctx, p) {
     set(dry.gain, 1 - 0.005 * v.reverb - 0.001 * v.echo);
     set(wet.gain, 0.013 * v.reverb);
     set(echo.gain, 0.007 * v.echo);
-    set(out.gain, Math.pow(10, (-Math.max(0, v.bass, v.treble) * 0.55) / 20));
+    extras(v,immediate);
+    set(out.gain, Math.pow(10, (-Math.max(0, v.bass, v.treble,...(v.eq||[])) * 0.55) / 20));
   };
   update(p, true);
   return {
@@ -77,7 +107,7 @@ function rack(ctx, p) {
     out,
     update,
     dispose() {
-      [input, merge, room, feedback, delay, out].forEach((n) => n.disconnect());
+      [input, high, ...eq.filter(Boolean),tone,shaper,merge,room,feedback,delay,out].forEach((n) => n.disconnect());
     },
   };
 }

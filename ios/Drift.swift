@@ -58,6 +58,11 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
     private var decoded: URL?
     private var picker: CheckedContinuation<[URL],Error>?
     private var mix: Mix?
+    private var batchFiles: [URL]?
+    private func discardBatch(){
+        for file in batchFiles ?? [] { try? files.removeItem(at:file) }
+        batchFiles = nil
+    }
     private var prefs = UserDefaults.standard.dictionary(forKey:"preferences") as? [String:String] ?? [:]
     private let account = Account()
     private let updates = IOSUpdates()
@@ -178,8 +183,25 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             }
         case "open":
             return try await pick([.audio,.movie],multiple:true).map { item($0) }
+        case "readPreset":
+            guard let file = try await pick([.json],multiple:false).first else { return nil }
+            let access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            let input = try FileHandle(forReadingFrom:file)
+            defer { try? input.close() }
+            guard let bytes = try input.read(upToCount:16385),bytes.count <= 16384,
+                  let text = String(data:bytes,encoding:.utf8) else { throw DriftError("Choose a preset of at most 16 KB.") }
+            return text
+        case "writePreset":
+            let bytes = Data(m.text("data").utf8)
+            guard bytes.count <= 16384 else { throw DriftError("Invalid preset size.") }
+            let file = temporary.appendingPathComponent(UUID().uuidString).appendingPathExtension("json")
+            try bytes.write(to:file)
+            defer { try? files.removeItem(at:file) }
+            return try await save(file,title:"Preset")
         case "picture":
-            guard let file = try await pick([.jpeg,.png,.gif,.heic,.webP],multiple:false).first else { return nil }
+            let types: [UTType] = m.text("format") == "mp4" ? [.mpeg4Movie] : [.jpeg,.png,.gif,.heic,.webP]
+            guard let file = try await pick(types,multiple:false).first else { return nil }
             let access = file.startAccessingSecurityScopedResource()
             defer { if access { file.stopAccessingSecurityScopedResource() } }
             let dest = temporary.appendingPathComponent(UUID().uuidString).appendingPathExtension(file.pathExtension)
@@ -218,6 +240,15 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
                     self?.web?.evaluateJavaScript("window.driftProgress?.(\(upload),\(done),\(length))",completionHandler:nil)
                 }
             }
+        case "batchBegin":
+            guard batchFiles == nil, mix == nil else { throw DriftError("Export already active.") }
+            batchFiles = []
+            return true
+        case "batchEnd":
+            guard let batch = batchFiles,!batch.isEmpty,mix == nil else { throw DriftError("No completed batch.") }
+            defer { discardBatch() }
+            let saved = try await choose(UIDocumentPickerViewController(forExporting:batch,asCopy:true))
+            return !saved.isEmpty
         case "target":
             guard mix == nil else { throw DriftError("An export is already in progress.") }
             if m["inside"] as? Bool == true { _ = try account.library() }
@@ -228,6 +259,7 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             guard let mix else { throw DriftError("Export canceled.") }
             try await mix.chunk(m)
         case "abort":
+            discardBatch()
             let previous = mix
             mix = nil
             UIApplication.shared.isIdleTimerDisabled = false
@@ -241,6 +273,13 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             }
             let file = try await current.finish()
             guard current === mix else { throw DriftError("Export canceled.") }
+            if let batch = batchFiles {
+                guard batch.count < 50 else { throw DriftError("Choose up to 50 tracks.") }
+                let dest = temporary.appendingPathComponent(String(format:"%02d - ",batch.count+1)+file.lastPathComponent)
+                try files.moveItem(at:file,to:dest)
+                batchFiles?.append(dest)
+                return true
+            }
             #if targetEnvironment(simulator)
             if testMode { return try await testFile(file) }
             #endif

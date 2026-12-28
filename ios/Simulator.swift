@@ -50,7 +50,7 @@ extension Studio {
           async function run(){
             report('Opening studio');
             await until(()=>window.driftTransport && !loading && deck.buf && deck.stretch && art.length>=7);
-            if(!ios || !isSecureContext || !deck.ctx.audioWorklet || presets.length!==24)throw Error('Studio initialization');
+            if(!ios || !isSecureContext || !deck.ctx.audioWorklet || presets.length!==28)throw Error('Studio initialization');
             document.querySelector('#splash')?.click();
             $('prefs').click();
             if(!$('reopen')||!inner.textContent.includes('Control Center')||$('tray'))throw Error('Settings');
@@ -65,7 +65,9 @@ extension Studio {
             for(let i=0;i<2;i++)clip.copyToChannel(deck.buf.getChannelData(i).subarray(0,22050),i);
             await deck.load(clip);
             beatMap=analyze(clip);
-            params={...neutral,speed:1.05,pitch:1};update();
+            await applyEdit({start:0,end:.5,cuts:[[.2,.25]],fadeIn:.04,fadeOut:.05});
+            if(Math.abs(deck.buf.duration-.45)>.001)throw Error('Trim and fade');
+            params={...neutral,speed:1.05,pitch:1,eq:[0,0,0,0,2,-3,0,0,0,0],warmth:10,muffle:5};update();
             for(const ext of ['wav','flac','mp3','mp4']){
               report('Rendering '+ext);
               format=ext;exportDialog(false);

@@ -13,6 +13,7 @@ async function api(route,method='GET',key=session,signal,confirmKey){
   if(!r.ok){
     if(r.status===401&&session&&session===key){reset();throw Error('Your session expired. Sign in again.')}
     if(r.status===403)throw Error('Check your admin key.');
+    if(r.status===409&&route.startsWith('codes/'))throw Error('Revoke an unused code before generating another.');
     if(r.status===409)throw Error('A transfer or backup is in progress. Try again shortly.');
     throw Error(r.status===401?'Check the admin key.':r.status===429?'Too many attempts. Wait a minute.':'Server unavailable. Please retry.');
   }
@@ -23,7 +24,7 @@ function reset(){
   for(const id of ['people','premium','mixes','size'])$(id).textContent='';
   clearTimeout(expiry);generation++;session='';accounts=[];filter='all';
   $('search').value='';$('key').value='';$('rows').replaceChildren();
-  $('manage').close();clearManage();$('confirm').close();$('change').textContent='';$('message').textContent='';
+  $('manage').close();clearManage();$('confirm').close();clearPlan();$('change').textContent='';$('message').textContent='';
   $('board').hidden=$('logout').hidden=true;$('login').hidden=false;
   $('loginError').textContent='';
   for(const button of $('filters').children)button.setAttribute('aria-pressed',button.dataset.plan===filter);
@@ -50,7 +51,9 @@ function show(){
     manage.setAttribute('aria-label','Manage '+a.name);
     manage.onclick=()=>manageAccount(a);actions.append(manage,button);
     const last=make('span',fmt.format(a.seen),'date');last.title='Joined '+fmt.format(a.joined);
-    row.append(who,make('span',a.plan,'tag '+a.plan),make('span',a.mixes+' '+(a.mixes===1?'mix':'mixes')),make('span',bytes(a.bytes)),last,actions);
+    const badge=make('span',a.plan==='premium'?'Drift+':'Free','tag '+a.plan);
+    if(a.expires)badge.title='Ends '+fmt.format(a.expires);
+    row.append(who,badge,make('span',a.mixes+' '+(a.mixes===1?'mix':'mixes')),make('span',bytes(a.bytes)),last,actions);
     $('rows').append(row);
   }
 }
@@ -142,6 +145,8 @@ async function refresh(automatic=false){
     $('backup').textContent=(b.failed?'Backup needs attention':b.active?'Verifying backup':b.count?b.count+' of 7 daily backups on this server':'First server backup pending')+last;
     $('backup').classList.toggle('low',!!b.failed);
   }
+  const dates=new Map((data.grants||[]).map(x=>[x.owner,x.expires]));
+  for(const a of data.accounts)if(dates.has(a.id))a.expires=dates.get(a.id);
   watchUploads();
   if(automatic&&JSON.stringify(accounts)===JSON.stringify(data.accounts))return;
   accounts=data.accounts;
@@ -152,15 +157,58 @@ async function refresh(automatic=false){
   $('message').textContent='Updated '+new Date().toLocaleTimeString();
   show();
 }
+let planRequest=0;
+function clearPlan(){
+  planRequest++;
+  $('accessForm').onsubmit=null;$('planKey').value='';$('planError').textContent='';
+  $('activeCodes').replaceChildren();$('issued').replaceChildren();$('change').textContent='';
+}
+$('closePlan').onclick=()=>$('confirm').close();
+$('codes').onclick=()=>change(null);
+$('confirm').onclose=()=>{clearPlan();refreshVisible()};
 function change(account){
-  const plan=account.plan==='free'?'premium':'free',dialog=$('confirm');
-  $('change').textContent='Move @'+account.name+' to '+plan+'? This only changes the plan label on your server.';
-  dialog.returnValue='';
-  dialog.onclose=async()=>{
-    if(dialog.returnValue!=='ok'||!session){refreshVisible();return}
-    try{await api('accounts/'+account.id+'/'+plan,'POST');await refresh()}catch(e){error(e)}
+  clearPlan();
+  const id=planRequest,select=$('duration'),button=$('applyPlan');
+  const showError=e=>{if(id===planRequest)$('planError').textContent=e.message};
+  $('planTitle').textContent=account?'Manage Drift+':'Membership codes';
+  $('change').textContent=account?'@'+account.name+' · '+(account.plan==='free'?'Free':account.expires?'Drift+ until '+fmt.format(account.expires):'Drift+ without expiry')+'. A grant replaces the current term. All features stay free.':
+    'Each code can be used once within 30 days. Membership adds a profile badge. All tools are free and there is no billing.';
+  for(const opt of select.options)opt.hidden=opt.disabled=!account&&['0','free'].includes(opt.value);
+  select.value='30';button.textContent=account?'Apply membership':'Create code';
+  button.disabled=false;
+  $('confirm').showModal();
+  let revoke='';
+  async function list(){
+    const {codes}=await api('codes');
+    if(id!==planRequest)return;
+    $('activeCodes').replaceChildren(make('h3','Unused codes · '+codes.length));
+    for(const code of codes){
+      const row=make('div','','recordLine'),remove=make('button','Revoke');
+      row.append(make('span',code.id.slice(0,8)+' · '+code.days+' days · use by '+fmt.format(code.validUntil)),remove);
+      remove.onclick=()=>{
+        revoke=code.id;button.textContent='Revoke '+revoke.slice(0,8);$('planKey').value='';
+        $('planKey').focus();select.disabled=true;
+      };
+      $('activeCodes').append(row);
+    }
+  }
+  select.disabled=false;
+  if(!account)list().catch(showError);
+  $('accessForm').onsubmit=async e=>{
+    e.preventDefault();button.disabled=true;$('planError').textContent='';
+    const path=account?'accounts/'+account.id+'/'+(select.value==='free'?'free':select.value==='0'?'premium':'premium/'+select.value):
+      'codes/'+(revoke?'revoke/'+revoke:select.value);
+    try{
+      const submitted=api(path,'POST',session,undefined,$('planKey').value);$('planKey').value='';
+      const result=await submitted;if(id!==planRequest)return;
+      if(account){$('confirm').close();await refresh();return}
+      if(result.code){
+        $('issued').replaceChildren(make('p','Save this code now. It will only appear once. ID '+result.id.slice(0,8)),make('code',result.code));
+      }else $('issued').textContent='Code revoked.';
+      revoke='';select.disabled=false;button.textContent='Create code';
+      await list();
+    }catch(err){showError(err)}finally{if(id===planRequest)button.disabled=false}
   };
-  dialog.showModal();
 }
 $('access').onsubmit=async e=>{
   e.preventDefault();const btn=e.currentTarget.querySelector('button');btn.disabled=true;

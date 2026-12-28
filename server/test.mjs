@@ -51,8 +51,8 @@ test('verified sign-ins appear once on the private dashboard without a library r
   for(const s of [app,server]){s.listen(0,'127.0.0.1');await once(s,'listening')}
   await checkClientListener(app);
   await assert.rejects(checkClientListener(server),/Client listener check failed/);
-  const request=async (s,method,route,status,key,from)=>{
-    const headers={};if(key)headers.Authorization='Bearer '+key;if(from)headers.Origin=from;
+  const request=async (s,method,route,status,key,from,confirmation)=>{
+    const headers={};if(confirmation)headers['X-Drift-Confirm']=confirmation;if(key)headers.Authorization='Bearer '+key;if(from)headers.Origin=from;
     const res=await fetch('http://127.0.0.1:'+s.address().port+route,{method,headers});
     assert.equal(res.status,status,method+' '+route);return res.json();
   };
@@ -74,7 +74,8 @@ test('verified sign-ins appear once on the private dashboard without a library r
   };
   const first={id:one,name:username,plan:'free',joined:time,seen:time,mixes:0,bytes:0};
   assert.deepEqual(await register(),[first]);
-  await request(server,'POST','/admin/accounts/'+one+'/premium',200,admin,origin);
+  await request(server,'POST','/admin/accounts/'+one+'/premium',403,admin,origin);
+  await request(server,'POST','/admin/accounts/'+one+'/premium',200,admin,origin,adminKey);
   username='renamed';time+=30000;
   assert.deepEqual(await register(),[{...first,name:username,seen:time,plan:'premium'}]);
   const session=(await request(app,'POST','/v1/session',200,discord)).session;
@@ -207,7 +208,7 @@ test('authorized accounts, copy-only sync, quota, plans, isolation and restart',
   assert.equal(details.find(r=>r.id===one).bytes,media.length*2);
   assert.ok(!JSON.stringify(details).includes('Short QA'));
   await req('/admin/accounts/'+one+'/premium',a,401,'POST');
-  await req('/admin/accounts/'+one+'/premium',key,200,'POST');
+  await req('/admin/accounts/'+one+'/premium',key,200,'POST',undefined,{'X-Drift-Confirm':adminKey});
   await req('/v1/session',phone,200,'DELETE');
   await req('/v1/items',phone,401);
   time+=3600001;
@@ -259,9 +260,33 @@ test('2.1 database upgrade, two devices, management controls, daily encrypted re
   await call(app,'/admin/manage/'+one+'/details',a,404);
   await call(app,'/admin/backup',admin,404);
   await ws(admin,{op:'read'},401);
+  const codes=(path,expected=200,key=adminKey)=>call(server,'/admin/codes'+path,admin,expected,path?'POST':'GET',{'X-Drift-Confirm':key});
+  await call(app,'/admin/codes',a,404);
+  await codes('/30',403,secret());
+  const issued=await codes('/30');
+  const listed=await codes('');
+  assert.ok(!JSON.stringify(listed).includes(issued.code));
+  assert.equal(listed.codes.length,1);
+  const redeem=(token,code)=>ws(token,{op:'redeem',code});
+  assert.ok((await redeem(a,issued.code)).accepted);
+  assert.equal((await ws(second)).member.expires,clock+30*86400000);
+  assert.equal((await redeem(b,issued.code)).accepted,false);
+  const cancel=await codes('/7');
+  await codes('/revoke/'+cancel.id);
+  assert.equal((await redeem(b,cancel.code)).accepted,false);
+  const extra=await codes('/7');
+  assert.equal((await redeem(a,extra.code)).member.expires,clock+37*86400000);
+  assert.equal((await ws(b)).member.plan,'free');
+  assert.equal((await ws(b)).editorVersion,1);
   assert.equal((await call(app,'/v1/items',a)).items[0].name,'Original');
   const save=(kind,id,value)=>({kind,op:'save',id,rev:0,value});
-  const p={speed:.75,pitch:-2,reverb:10,echo:15,bass:1,treble:3,width:150};
+  const p={speed:.75,pitch:-2,reverb:10,echo:15,bass:1,treble:3,width:150,eq:[0,0,0,-1,1,0,0,0,2,0],warmth:12,muffle:25};
+  const edit={start:0,end:3,fadeIn:.5,fadeOut:.2,cuts:[[1,2]]};
+  const freeProject=save('project','c'.repeat(32),{name:'Free tools',track:'Tone',p,edit,visual:1,enabled:true,spectrum:true,particles:true,reactive:true,dancer:true});
+  assert.deepEqual((await ws(b,freeProject)).documents[0].value.edit,edit);
+  await ws(b,{...freeProject,value:{...freeProject.value,edit:{...edit,cuts:[[2,1]]}}},400);
+  await ws(b,{...freeProject,value:{...freeProject.value,p:{...p,eq:[1000]}}},400);
+  await ws(b,{op:'remove',kind:'project',id:freeProject.id,rev:1});
   const preset=save('preset','a'.repeat(32),{name:'Custom',p});
   await ws(a,preset);
   await ws(a,save('project','b'.repeat(32),{name:'Edit',track:'Tone',p,visual:5,enabled:true,spectrum:true,particles:false,reactive:true,dancer:false}));
@@ -312,9 +337,15 @@ test('2.1 database upgrade, two devices, management controls, daily encrypted re
     'X-Drift-Meta':Buffer.from(JSON.stringify(meta)).toString('base64')},media);
   assert.equal(stale.added,false);
   await ws(live,{op:'erase'},400);
+  await call(server,'/admin/accounts/'+two+'/premium/7',admin,200,'POST',{'X-Drift-Confirm':adminKey});
+  assert.equal((await ws(b)).member.plan,'premium');
+  const unused=await codes('/30');
   await ws(live,{op:'erase',confirm:'DELETE'});await login(one,410);
   assert.equal((await ws(b)).documents.length,0);
   for(let i=0;i<7;i++){clock+=86400000;await server.backups.run()}
+  assert.equal((await ws(await login(two))).member.plan,'free');
+  clock+=24*86400000;
+  assert.equal((await redeem(await login(two),unused.code)).accepted,false);
   assert.equal(server.backups.status().count,7);assert.equal(existsSync(blob),false);
   assert.equal(names().filter(n=>n.endsWith('.media')).length,0);
   await restore(directory,path.join(root,'clean'));

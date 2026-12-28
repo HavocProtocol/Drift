@@ -1,4 +1,5 @@
 # Build a deployable server ZIP from a strict list of public files. Never package the project.
+param([string]$Destination=(Join-Path $PSScriptRoot '..\bin\Drift-Home.zip'))
 $ErrorActionPreference='Stop'
 $root=(Resolve-Path "$PSScriptRoot\..").Path
 $stage=Join-Path $root ('bin\home-build-'+[guid]::NewGuid().ToString('N'))
@@ -7,7 +8,7 @@ $html=Get-Content "$root\ui\index.html" -Raw
 $ids=[regex]::Matches($html,'name="discord-application-id" content="([1-9][0-9]{14,20})"')
 if($ids.Count -ne 1){throw 'Missing Discord application ID'}
 @{applicationId=$ids[0].Groups[1].Value}|ConvertTo-Json|Set-Content "$stage\application.json" -Encoding utf8NoBOM
-foreach($name in 'server.mjs','workspace.mjs','recovery.mjs','README.md','package.json'){
+foreach($name in 'server.mjs','workspace.mjs','membership.mjs','recovery.mjs','README.md','package.json'){
     Copy-Item -LiteralPath "$root\server\$name" -Destination $stage
 }
 foreach($name in 'index.html','admin.css','admin.js'){
@@ -17,12 +18,12 @@ foreach($name in 'manrope.woff2','inter.woff2'){
     Copy-Item -LiteralPath "$root\ui\$name" -Destination "$stage\public"
 }
 Copy-Item -LiteralPath "$root\Notices.txt" -Destination $stage
-$archive=Join-Path $root 'bin\Drift-Home.zip'
+$archive=[IO.Path]::GetFullPath($Destination)
 $tmp="$stage.zip"
 [IO.Compression.ZipFile]::CreateFromDirectory($stage,$tmp)
 $z=[IO.Compression.ZipFile]::OpenRead($tmp)
 try{
- if($z.Entries.Count -ne 12 -or !($z.GetEntry('public/index.html')) -or !$z.GetEntry('server.mjs')){throw 'Invalid package'}
+ if($z.Entries.Count -ne 13 -or !($z.GetEntry('public/index.html')) -or !$z.GetEntry('server.mjs')){throw 'Invalid package'}
 }finally{$z.Dispose()}
 Move-Item -LiteralPath $tmp -Destination $archive -Force
 Write-Host "Created $archive"

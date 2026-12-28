@@ -8,6 +8,10 @@ try {
     if ($LASTEXITCODE) { throw 'Could not create audio fixture' }
     & ffmpeg.exe -v error -f lavfi -i "testsrc2=size=320x180:rate=10:duration=1" "$qa\test-visual.gif"
     if ($LASTEXITCODE) { throw 'Could not create video fixture' }
+    & ffmpeg.exe -v error -f lavfi -i "testsrc2=size=320x180:rate=30:duration=0.2" -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$qa\loop.mp4"
+    if ($LASTEXITCODE) { throw 'Could not create background fixture' }
+    & ffmpeg.exe -v error -f lavfi -i "sine=frequency=500:duration=0.4" "$qa\short.wav"
+    if ($LASTEXITCODE) { throw 'Could not create batch fixture' }
     # Keep the fixture tools in the parent. Drift must work when Explorer has no FFmpeg on PATH.
     $oldPath=$env:Path
     try {
@@ -36,6 +40,30 @@ try {
         & ffmpeg.exe -v error -xerror -i $file -f null -
         if($LASTEXITCODE){throw "Invalid media in $name"}
     }
+    foreach($short in 1440,2160){
+        $file="$qa\quality-$short.mp4"
+        $data=& ffprobe.exe -v error -show_entries stream=codec_name,width,height,duration -of json $file | ConvertFrom-Json
+        $video=$data.streams | Where-Object codec_name -eq 'h264'
+        if ($LASTEXITCODE -or $video.width -ne $short*16/9 -or $video.height -ne $short -or 'aac' -notin $data.streams.codec_name){throw "Invalid $short export"}
+        & ffmpeg.exe -v error -xerror -i $file -f null -
+        if ($LASTEXITCODE) {throw "Invalid video at $short"}
+        Write-Host "Verified short $short video"
+    }
+    Expand-Archive -LiteralPath "$qa\batch.zip" -DestinationPath "$qa\batch"
+    $entries=@(Get-ChildItem -LiteralPath "$qa\batch" -File | Sort-Object Name)
+    if (($entries.Name -join ',') -ne '01 - Test.mp4,02 - Short.mp4'){throw 'Unexpected batch contents'}
+    foreach ($i in 0,1) {
+        $file=$entries[$i].FullName
+        $data=& ffprobe.exe -v error -show_entries stream=codec_name,width,height,duration -of json $file | ConvertFrom-Json
+        $video=$data.streams | Where-Object codec_name -eq 'h264'
+        if ($LASTEXITCODE -or $video.width -ne 720 -or $video.height -ne 1280 -or 'aac' -notin $data.streams.codec_name){throw 'Invalid portrait batch'}
+        foreach ($stream in $data.streams) {
+            if ([Math]::Abs($stream.duration-(0.3+0.1*$i)) -gt 0.06){throw 'Incorrect batch duration'}
+        }
+        & ffmpeg.exe -v error -xerror -i $file -f null -
+        if ($LASTEXITCODE) {throw 'Invalid batch file'}
+    }
+    Write-Host 'Verified portrait batch with edited current track and untrimmed second track.'
     Write-Host "Test files and screenshot saved in $qa"
 } finally {Pop-Location}
 

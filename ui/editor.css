@@ -1,0 +1,37 @@
+.editAudio{background:#bfa6ff16;border:1px solid #bfa6ff28;border-radius:9px;font-size:12px;padding:7px 11px;color:var(--accent);white-space:nowrap}
+.editAudio:hover,.editAudio.edited{background:#c4abff30;color:#ede2ff}
+.plusMark{display:inline-block;font-size:12px;letter-spacing:.1px;line-height:1.2;background:#c9baff1a;border:1px solid #bcaaff47;color:#d8c8ff;border-radius:15px;padding:4px 9px}
+.audioTabs,.editPair{display:grid;grid-template-columns:1fr 1fr;gap:9px}
+.audioTabs{margin:16px 0;background:#101016;border-radius:13px;padding:4px}
+.audioTabs button{color:#b2adc3;font-size:13px;padding:10px 5px;border-radius:10px}
+.audioTabs .here{background:#3a304d;color:#eee6ff}
+.clipHeader{display:flex;justify-content:space-between;font-size:12px;color:#c0bbd1;margin-bottom:8px}
+.clipHeader strong{color:var(--accent);font-variant-numeric:tabular-nums}
+#clipWave{display:block;width:100%;height:76px;border-radius:12px;touch-action:none;cursor:crosshair;background:#111016}
+.editPair>*{min-width:0}
+.editPair button{font-size:13px;padding-inline:4px}
+#cuts{display:flex;flex-wrap:wrap;gap:6px}
+#cuts button{font-size:12px;color:#ffb9cd}
+#editIssue,#codeMessage{color:#ffb9cd;overflow-wrap:anywhere}
+.eqRow{display:grid;grid-template-columns:65px minmax(40px,1fr) 58px;gap:9px;align-items:center;font-size:12px;min-height:32px}
+.eqRow input[type=range]{width:100%;margin:0;min-width:0}
+.eqRow output{text-align:right;font-variant-numeric:tabular-nums;color:#cfb8ff}
+#eqBank h3{margin:14px 0 5px}
+#details select{min-width:0;max-width:65%}
+#details .row{flex-wrap:wrap}
+#details .row strong{flex:1}
+@media(min-width:760px) and (max-width:1200px){
+  aside .sectiontitle h2 svg,aside .sectiontitle .sep{display:none}
+  aside .sectiontitle #reset{flex:none;margin:0 3px}
+  .editAudio{padding-inline:8px}
+}
+@media(max-width:420px){.editAudio{padding:7px;font-size:11px}.eqRow{min-height:37px}}
+
+.fileActions{margin:16px 0}
+.batchList{max-height:24vh;overflow:auto;margin:12px 0}
+.batchList label{display:flex;align-items:center;gap:10px;padding:9px 6px;color:#e3deef;font-size:14px;cursor:pointer}
+.batchList span{overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.batchList input{accent-color:var(--accent);width:18px;height:18px;flex:none}
+#batchOpen{margin-top:12px}
+#batchIssue{color:#ffb9cd}
+#qualityHint:empty,#batchIssue:empty{display:none}

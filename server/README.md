@@ -2,6 +2,12 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Phone readiness and private HTTPS have been checked. Public operation is untested. Do not launch a paid service from this build.
 
+## Development preview after 2.2.0
+
+Upgrade the server before syncing the new EQ, color controls and non-destructive edit decisions. Clients keep source audio and custom visuals locally. Existing library and project formats remain readable. Run the backup and recovery checks with isolated data before deploying. Keep the previous server package and a current backup available.
+
+The optional Drift+ label only adds a profile badge. All tools and export formats remain free. The private dashboard can replace a membership with a timed or indefinite grant, remove it, or issue and revoke unused codes. Each change requires administrator confirmation. Share a new code privately when it appears. Only its verifier is stored. Unused codes expire after 30 days. A signed-in user can redeem a code once in **Account → Membership & codes**. It extends a timed membership from its current end date. Permanent grants are preserved. There are no charges or automatic renewals.
+
 ## What it does
 
 - Connected builds verify Discord sign-in and update one record per Discord ID. The first connection date and existing plan are preserved.

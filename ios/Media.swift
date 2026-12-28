@@ -79,12 +79,13 @@ final class Video {
     private var count: Int64 = 0
     let url: URL
     init(_ url: URL, width: Int,height: Int) throws {
-        guard [720,1080].contains(height), width == height*16/9 else { throw DriftError("Invalid video dimensions.") }
+        let short = min(width,height)
+        guard [720,1080,1440,2160].contains(short), max(width,height) == short*16/9 else { throw DriftError("Invalid video dimensions.") }
         self.width = width; self.height = height; self.url = url
         writer = try AVAssetWriter(outputURL:url,fileType:.mp4)
         let settings: [String:Any] = [
             AVVideoCodecKey:AVVideoCodecType.h264, AVVideoWidthKey:width, AVVideoHeightKey:height,
-            AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:height == 1080 ? 9500000 : 5500000,
+            AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:[720:5500000,1080:9500000,1440:18000000,2160:35000000][short] ?? 9500000,
                                               AVVideoExpectedSourceFrameRateKey:30,AVVideoMaxKeyFrameIntervalKey:60]
         ]
         input = AVAssetWriterInput(mediaType:.video,outputSettings:settings)

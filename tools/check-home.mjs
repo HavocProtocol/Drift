@@ -70,7 +70,15 @@ try{
   console.log('Live storage notifications passed at 4 KB and 8 KB with no refresh click.');
   await page.click('#refresh');
   await page.getByRole('button',{name:'Change plan for violet.demo'}).click();
+  await page.fill('#planKey',key);
   await page.locator('#confirm .primary').click();
+  await page.click('#codes');
+  await page.fill('#planKey',key);await page.click('#applyPlan');
+  await page.waitForSelector('#issued code');
+  await page.waitForSelector('#activeCodes button');await page.click('#activeCodes button');
+  await page.fill('#planKey',key);await page.click('#applyPlan');
+  await page.getByText('Code revoked.').waitFor();await page.click('#closePlan');
+  assert.equal(await page.locator('#issued code').count(),0);
   await page.waitForSelector('#rows .premium');
   for(const [name,width,height] of [['dashboard-preview',1280,800],['dashboard-phone',393,850]]){
     await page.setViewportSize({width,height});

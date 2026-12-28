@@ -1,6 +1,7 @@
 // Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
 import http from 'node:http';
 import {workspace} from './workspace.mjs';
+import {memberships} from './membership.mjs';
 import {recovery} from './recovery.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -101,7 +102,6 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const register=query('INSERT INTO accounts(owner,name,joined,seen) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET name=excluded.name, seen=excluded.seen');
   const insert=query('INSERT INTO items(owner,file,name,format,visual,created,seconds,size,sha256) VALUES(?,?,?,?,?,?,?,?,?)');
   const summary=query('SELECT a.owner AS id,a.name,a.plan,a.joined,a.seen,count(i.file) AS mixes,coalesce(sum(i.size),0) AS bytes FROM accounts a LEFT JOIN items i ON i.owner=a.owner GROUP BY a.owner ORDER BY a.seen DESC');
-  const plan=query('UPDATE accounts SET plan=? WHERE owner=?');
   // Only one process owns this directory. Remove only abandoned upload fragments.
   for(const entry of fs.readdirSync(content,{withFileTypes:true})){
     if(!entry.isDirectory()||!idPattern.test(entry.name))continue;
@@ -131,10 +131,12 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     watchers.add(wake);
   }
   const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
+    membership.clean();
     db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
     db.prepare('DELETE FROM actions WHERE at<?').run(now()-30*86400000);
   }});
-  const work=workspace({db,content,quota,now,busy,changed:storageChanged,locked:backups.locked,
+  const membership=memberships({db,now,budget,changed:storageChanged,audit:(owner,action)=>work.audit(owner,action)});
+  const work=workspace({db,content,quota,now,busy,membership,changed:storageChanged,locked:backups.locked,
     revoke:owner=>{for(const [key,s] of sessions)if(s.owner===owner)sessions.delete(key)}});
   let reserved=0;
   function budget(kind,limit){
@@ -256,25 +258,31 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         sessions.delete(key);return json(res,{signedOut:true});
       }
       if(admin){
+        const confirm=()=>{
+          budget('adminConfirm',15);
+          if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
+        };
+        if(method==='GET'&&uri==='/admin/codes')return json(res,membership.list());
+        const code=/^\/admin\/codes\/(7|30|90|365|revoke\/[a-f0-9]{16})$/.exec(uri);
+        if(method==='POST'&&code){
+          confirm();
+          return json(res,code[1].startsWith('revoke/')?membership.revoke(code[1].slice(7)):membership.create(+code[1]));
+        }
         if(method==='GET'&&uri==='/admin/accounts'){
+          membership.clean();
           const stat=fs.statfsSync(directory);
-          return json(res,{accounts:summary.all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
+          return json(res,{accounts:summary.all(),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
         const manage=/^\/admin\/manage\/([1-9][0-9]{14,20})\/(details|suspend|resume|erase|remove|limit)(?:\/([a-z0-9.]{1,36}))?$/.exec(uri);
         if(manage&&method===(manage[2]==='details'?'GET':'POST')){
-          if(method==='POST'){
-            budget('adminConfirm',15);
-            if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
-          }
+          if(method==='POST')confirm();
           return json(res,work.manage(manage[1],manage[2],manage[3]));
         }
-        const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)$/.exec(uri);
+        const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)(?:\/(7|30|90|365))?$/.exec(uri);
         if(method==='POST'&&edit){
-          if(!plan.run(edit[2],edit[1]).changes)fail(404,'No such account.');
-          work.audit(edit[1],'Plan label changed to '+edit[2]);
-          return json(res,{plan:edit[2]});
+          confirm();return json(res,membership.grant(edit[1],edit[2],Number(edit[3]||0)));
         }
         fail(404,'Unknown route.');
       }

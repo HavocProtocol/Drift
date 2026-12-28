@@ -36,13 +36,25 @@ function acceptWorkspace(u,data){
   if(!Array.isArray(data.documents))throw Error('Drift Home needs an update.');
   const changed=JSON.stringify(data.documents)!==JSON.stringify(u.docs)||JSON.stringify(u.deleted)!==JSON.stringify(data.deleted);
   u.docs=data.documents;u.devices=data.devices||[];u.deleted=data.deleted||[];u.hasAvatar=data.avatar;
+  u.member=data.member||null;
   if(!data.avatar)u.avatar=null;
   return changed;
 }
 async function refreshWorkspace(user){
   if(!user.docs)return false;
   let changed=false;
-  for(const d of [...user.pending]){
+  // Older servers silently strip unfamiliar project fields. Keep those drafts local
+  // while still syncing finished mixes, profiles and compatible presets.
+  const advanced=d=>!!(d.value?.edit||d.value?.p?.eq||d.value?.p?.warmth!=null||d.value?.p?.muffle!=null);
+  const pending=[...user.pending];
+  user.awaitingEditor=false;
+  if(pending.some(advanced)){
+    const server=await changeServer(user,{op:'read'});
+    changed=acceptWorkspace(user,server)||changed;
+    user.awaitingEditor=!(server.editorVersion>=1);
+  }
+  for(const d of pending){
+    if(user.awaitingEditor&&advanced(d))continue;
     if(user!==account||user.leaving)return false;
     const latest=user.docs.find(row=>row.id===d.id&&row.kind===d.kind);
     if(latest&&latest.rev!==d.rev&&JSON.stringify(latest.value)!==JSON.stringify(d.value)){
@@ -121,11 +133,13 @@ function confirmRemoval(title,description,command){
 }
 function profileTools(){
   const user=account,profile=documentFor('profile','me'),info=profile?.value||{};
-  $('profileExtras').innerHTML='<div class="identity"><span id="avatar">'+h(user.name.replace(/^@/,'').slice(0,1).toUpperCase())+'</span><div><strong>'+h(info.name||user.name)+'</strong><small>'+h(info.name?user.name:'Discord account')+'</small></div></div>'+
+  $('profileExtras').innerHTML='<div class="identity"><span id="avatar">'+h(user.name.replace(/^@/,'').slice(0,1).toUpperCase())+'</span><div><strong>'+h(info.name||user.name)+(hasMembership(user)?' <span class="plusMark">Drift+</span>':'')+'</strong><small>'+h(info.name?user.name:'Discord account')+'</small></div></div>'+
     (info.bio?'<p class="shortBio">'+h(info.bio)+'</p>':'')+
     '<button id="editProfile" class="subbtn full">Profile &amp; devices</button>'+
+    (user.member?'<button id="membership" class="subbtn full">Membership &amp; codes</button>':'')+
     (user.conflict?'<button class="secondary full" id="review">Review unsynced edit</button>':'');
   if($('review'))$('review').onclick=reviewChanges;
+  if($('membership'))$('membership').onclick=()=>showMembership(user);
   $('editProfile').onclick=()=>editProfile(user,profile);
   const avatar=$('avatar');
   function draw(){if(user.avatar&&avatar.isConnected){const image=new Image();image.alt='Discord avatar';image.src=user.avatar;avatar.replaceChildren(image)}}
@@ -169,7 +183,7 @@ function projectEditor(record){
     '<button id="writeProject" class="primary full">'+(record?'Replace project settings':'Save editable project')+'</button>');
   $('writeProject').onclick=()=>{
     const name=$('projectTitle').value.trim();if(!name)return;
-    saveDocument('project',record?.id||randomId(),{name,p:{...params},track:track.name.slice(0,260),visual,enabled,spectrum,particles,reactive,dancer},record?.rev);
+    saveDocument('project',record?.id||randomId(),{name,p:{...params},track:track.name.slice(0,260),visual,enabled,spectrum,particles,reactive,dancer,edit:audioEdit},record?.rev);
     dialog.close();if(viewName==='shelf')showShelf(true);toast('Project saved');
   };
 }
@@ -178,7 +192,10 @@ function projectDetails(record){
   popup(v.name,'<p>Original track · '+h(v.track)+'</p><p>Reopen the source or apply these settings to the current track.</p>'+
     '<button id="reopenProject" class="primary full">Open project</button><button id="useProject" class="secondary full">Apply to current track</button>'+
     '<button id="editProject" class="subbtn full">Update with current settings</button><button id="dropProject" class="subbtn full danger">Delete project</button>');
-  function apply(){
+  async function apply(){
+    if(v.edit||audioEdit){
+      try{await applyEdit(v.edit||null)}catch(err){toast(err.message);return}
+    }
     setParams(v.p);enabled=v.enabled;update();
     spectrum=v.spectrum;particles=v.particles;reactive=v.reactive;dancer=v.dancer;
     if(v.visual<7&&art[v.visual])changeArt(v.visual);
@@ -247,3 +264,33 @@ window.driftProgress=(upload,done,length)=>{
   showConnection();
 };
 window.driftResume=()=>{if(account&&viewName==='shelf')showShelf(true)};
+
+function hasMembership(u){
+  return u?.member?.plan==='premium'&&(!u.member.expires||u.member.expires>Date.now());
+}
+function showMembership(user){
+  const active=hasMembership(user),permanent=active&&!user.member.expires;
+  const term=active?(permanent?'No expiry':'Ends '+new Date(user.member.expires).toLocaleString()):'Free';
+  popup('Membership','<p>'+(active?'<span class="plusMark">Drift+</span> · ':'')+h(term)+'</p>'+
+    '<p>All editing, sync and export features are free. Drift+ adds a profile badge. No billing or automatic renewal.</p>'+
+    (permanent?'':'<label class="field">Membership code<input id="passCode" maxlength="64" spellcheck="false" autocomplete="off" placeholder="DRIFT-…"></label>'+
+    '<button class="primary full" id="redeemPass">Redeem code</button>')+
+    '<p id="codeMessage" role="status"></p><button class="subbtn full" id="backProfile">Back to account</button>');
+  $('backProfile').onclick=profile;
+  if(permanent)return;
+  const input=$('passCode'),submit=$('redeemPass'),message=$('codeMessage');
+  submit.onclick=async()=>{
+    if(user.busy||syncing){message.textContent='Wait for the current transfer to finish.';return}
+    const code=input.value.trim();
+    if(!code)return;
+    submit.disabled=true;input.value='';user.busy=true;
+    try{
+      const result=await changeServer(user,{op:'redeem',code});
+      if(!result.accepted){message.textContent='This code is invalid, expired or already used.';return}
+      user.member=result.member;
+      if(submit.isConnected&&dialog.open)showMembership(user);
+      toast('Drift+ membership activated');
+    }catch{message.textContent='Could not redeem the code. Check your connection and try again later.'}
+    finally{submit.disabled=false;user.busy=false;if(account===user)queueHome()}
+  };
+}
