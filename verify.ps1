@@ -23,6 +23,12 @@ try {
     if(!(Select-String -SimpleMatch 'WAV imported with bundled FFmpeg' -Quiet -Path "$qa\native.log")){throw 'Standalone import failed.'}
     if(!(Select-String -SimpleMatch 'QR round trip passed' -Quiet -Path "$qa\native.log")){throw 'Library or QR test did not complete.'}
     if(!(Select-String -SimpleMatch 'Windows tests complete' -Quiet -Path "$qa\native.log")){throw 'Playback, mini player or tray test did not complete.'}
+    foreach($item in @(@('output.m4a','aac',''),@('output.webm','opus,vp9','24/1'),@('fast.mp4','aac,h264','60/1'))){
+        $streams=(& ffprobe.exe -v error -show_entries stream=codec_name,avg_frame_rate,codec_type -of json (Join-Path $qa $item[0]) | ConvertFrom-Json).streams
+        if($LASTEXITCODE -or ($streams.codec_name|Sort-Object) -join ',' -ne $item[1]){throw "Invalid creator export $($item[0])"}
+        if($item[2] -and ($streams|Where-Object codec_type -eq video).avg_frame_rate -ne $item[2]){throw "Wrong frame rate for $($item[0])"}
+        Write-Output "Verified $($item[0]) $($item[1]) $($item[2])"
+    }
     foreach($name in @('output.wav','output.mp3','output.flac','output.mp4','extra.mp4')){
         $file=Join-Path $qa $name
         if (-not (Test-Path $file)) {throw "Missing $file"}

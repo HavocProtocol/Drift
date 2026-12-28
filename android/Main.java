@@ -161,15 +161,16 @@ public class Main extends Activity {
         if(batchFile!=null)batchFile.delete();
         batch=null;batchFile=null;batchCount=0;
     }
-    String readPreset(Uri src)throws Exception{
+    String readPreset(Uri src,int kind)throws Exception{
+        int size=kind==8?256000:kind==9?2097152:16384;
         try(InputStream input=getContentResolver().openInputStream(src)){
             ByteArrayOutputStream out=new ByteArrayOutputStream();
             byte[] block=new byte[4096];int n;
             while((n=input.read(block))!=-1){
-                if(out.size()+n>16384)throw new IOException("Preset limit is 16 KB.");
+                if(out.size()+n>size)throw new IOException("Selected file is too large.");
                 out.write(block,0,n);
             }
-            return new String(out.toByteArray(),StandardCharsets.UTF_8);
+            return kind==9?android.util.Base64.encodeToString(out.toByteArray(),android.util.Base64.NO_WRAP):new String(out.toByteArray(),StandardCharsets.UTF_8);
         }
     }
     private static final int CAMERA_PERMISSION=91;
@@ -189,19 +190,21 @@ public class Main extends Activity {
         runOnUiThread(()->{
             if(pending!=null){reply(m,null,"A picker is already open.");return;}
             pending=m;
-            Intent it=new Intent(kind<3||kind==5?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+            Intent it=new Intent(kind<3||kind==5||kind==8||kind==9?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
             it.addCategory(Intent.CATEGORY_OPENABLE);
             if(kind==1){
                 it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
             else if(kind==2)it.setType("mp4".equals(m.optString("format"))?"video/mp4":"image/*");
+            else if(kind==8||kind==9)it.setType("*/*");
+            else if(kind==10){it.setType("image/jpeg");it.putExtra(Intent.EXTRA_TITLE,"Drift.jpg");}
             else if(kind==5){it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});}
             else if(kind==6){it.setType("application/json");it.putExtra(Intent.EXTRA_TITLE,"Drift preset.json");}
             else if(kind==7){it.setType("application/zip");it.putExtra(Intent.EXTRA_TITLE,"Drift mixes.zip");}
             else {
                 String ext=kind==4?suffix(m.optString("file")):m.optString("format");
-                it.setType(ext.equals("mp4")?"video/mp4":ext.equals("mp3")?"audio/mpeg":"audio/"+ext);
+                it.setType(ext.equals("mp4")?"video/mp4":ext.equals("m4a")?"audio/mp4":ext.equals("mp3")?"audio/mpeg":"audio/"+ext);
                 it.putExtra(Intent.EXTRA_TITLE,m.optString("name")+" - Drift."+ext);
             }
             try{startActivityForResult(it,kind);}catch(Exception e){pending=null;reply(m,null,"No file manager available.");}
@@ -232,7 +235,13 @@ public class Main extends Activity {
                     String e=suffix(label(u));if(!e.matches("mp4".equals(m.optString("format"))?"mp4":"png|gif|jpe?g|webp"))throw new IOException("Unsupported visual format.");
                     File f=temp(e);copyUri(u,f);reply(m,new JSONObject().put("url",expose(f)),null);
                 }else if(k==3){startMix(m,u);reply(m,true,null);}
-                else if(k==5)reply(m,readPreset(u),null);
+                else if(k==5||k==8||k==9)reply(m,readPreset(u,k),null);
+                else if(k==10){
+                    byte[] bytes=android.util.Base64.decode(m.getString("data"),android.util.Base64.DEFAULT);
+                    if(bytes.length<4||bytes.length>2097152||bytes[0]!=(byte)255||bytes[1]!=(byte)216)throw new IOException("Invalid JPEG.");
+                    try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){out.write(bytes);}
+                    reply(m,true,null);
+                }
                 else if(k==6){
                     byte[] bytes=m.getString("data").getBytes(StandardCharsets.UTF_8);
                     if(bytes.length>16384)throw new IOException("Invalid preset size.");
@@ -254,8 +263,11 @@ public class Main extends Activity {
         }
     }
     void startMix(JSONObject m,Uri destination)throws Exception{
-        if(m.optBoolean("inside"))account.folder();
-        if(!m.getString("format").matches("mp3|mp4|flac|wav"))throw new IOException("Invalid format");
+        if(m.optBoolean("inside")){
+            account.folder();
+            if(!m.optString("format").matches("mp3|mp4"))throw new IOException("Invalid library format");
+        }
+        if(!m.getString("format").matches("mp3|mp4|flac|wav|m4a"))throw new IOException("Invalid format");
         cancel=false;render=m;saveAs=destination;
         pcm=temp("pcm");pcmStream=new FileOutputStream(pcm);frames=null;frameStream=null;
         runOnUiThread(()->web.setKeepScreenOn(true));
@@ -269,15 +281,20 @@ public class Main extends Activity {
     String finish(JSONObject m)throws Exception{
         if(cancel||render==null)throw new IOException("Canceled");
         String ext=render.getString("format");
+        int fps=m.optInt("fps",30),audio=m.optInt("audioKbps",ext.equals("mp3")?320:256);
+        if(fps!=24&&fps!=60)fps=30;
+        if(audio!=128&&audio!=192&&audio!=256&&audio!=320)audio=256;
+        int bitrate=Math.max(500,Math.min(60000,m.optInt("videoKbps",5500)));
         pcmStream.close();if(frameStream!=null)frameStream.close();mixed=temp(ext);
         List<String> args=new ArrayList<>(Arrays.asList("-f","s16le","-ar","44100","-ac","2","-i",pcm.getPath()));
         if(ext.equals("mp4")){
             if(frames==null)throw new IOException("Video is missing.");
-            Collections.addAll(args,"-r","30","-f",vcodec,"-i",frames.getPath(),"-map","1:v","-map","0:a","-c:v");
+            Collections.addAll(args,"-r",Integer.toString(fps),"-f",vcodec,"-i",frames.getPath(),"-map","1:v","-map","0:a","-c:v");
             if(vcodec.equals("h264"))args.add("copy");
-            else Collections.addAll(args,"libx264","-preset","ultrafast","-crf","19","-pix_fmt","yuv420p");
-            Collections.addAll(args,"-c:a","aac","-b:a","256k","-movflags","+faststart");
-        }else if(ext.equals("mp3"))Collections.addAll(args,"-c:a","libmp3lame","-b:a","320k");
+            else Collections.addAll(args,"libx264","-preset","ultrafast","-b:v",bitrate+"k","-pix_fmt","yuv420p");
+            Collections.addAll(args,"-c:a","aac","-b:a",audio+"k","-movflags","+faststart");
+        }else if(ext.equals("mp3"))Collections.addAll(args,"-c:a","libmp3lame","-b:a",audio+"k");
+        else if(ext.equals("m4a"))Collections.addAll(args,"-c:a","aac","-b:a",audio+"k");
         else Collections.addAll(args,"-c:a",ext.equals("wav")?"pcm_s16le":"flac");
         args.add(mixed.getPath());ff(args.toArray(new String[0]));
         if(cancel)throw new IOException("Canceled");
@@ -310,6 +327,9 @@ public class Main extends Activity {
                     switch(op){
                         case "open":picker(m,1);return;
                         case "picture":picker(m,2);return;
+                        case "readLyrics":picker(m,8);return;
+                        case "readFont":picker(m,9);return;
+                        case "thumbnail":picker(m,10);return;
                         case "readPreset":picker(m,5);return;
                         case "writePreset":picker(m,6);return;
                         case "batchBegin":
@@ -362,6 +382,7 @@ public class Main extends Activity {
                                 decoded.delete();
                             }
                             decoded=wav;v=expose(wav);break;
+                        case "freeSpace":v=Main.this.getCacheDir().getUsableSpace();break;
                         case "target":if(!m.optBoolean("inside")&&batch==null){picker(m,3);return;}startMix(m,null);v=true;break;
                         case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "frame":

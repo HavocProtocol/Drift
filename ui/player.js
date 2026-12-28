@@ -65,7 +65,7 @@ function saveListening(){
   }
 }
 function forgetListening(){
-  lastOrder=lastPosition='';put('listening',null);recently=[];
+  lastOrder=lastPosition='';put('listening',null);put('renderQueue',[]);put('layerDraft',null);put('composition',null);recently=[];
   if(native)request('saveQueue',{data:'[]'}).catch(()=>{});
 }
 async function resumeListening(){
@@ -195,7 +195,7 @@ function automaticAdvance(){
     const {track,player,map}=prepared;
     prepared=priming=null;
     deck.pause();deck.stretch?.port.close();
-    Object.assign(deck,player);index=queue.indexOf(track);beatMap=map;
+    arrangements.delete(queue[index]);Object.assign(deck,player);index=queue.indexOf(track);beatMap=map;
     editSource=audioEdit=null;$('editAudio').classList.remove('edited');
     $('format').textContent=track.format;trackChanged(track);drawWave();transport();
     return;
@@ -204,7 +204,7 @@ function automaticAdvance(){
   if(target<0||priming||prepared||!get('gapless',true)||deck.length<2||
      (deck.length-deck.time)/deck.p.speed>fade+5)return;
   // Bound the overlap on memory-constrained devices. Long files use normal advance.
-  if(deck.length>300&&(navigator.deviceMemory||4)<=4)return;
+  if(compactMemory&&deck.length>(previewMode==="low"?90:300))return;
   const t=queue[target],token=priming={};
   decodeTrack(t).then(buffer=>{
     if(priming===token)return scheduleNext(t,buffer,fade,token);

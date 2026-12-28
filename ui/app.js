@@ -113,6 +113,7 @@ const dialog = $("dialog"),
   inner = $("inner");
 let locked = false;
 function popup(title, code) {
+  dialog.classList.remove("creatorWide");
   inner.innerHTML =
     "<h2>" +
     h(title) +
@@ -125,10 +126,10 @@ function popup(title, code) {
   dialog.scrollTop = 0;
 }
 dialog.oncancel = (e) => {
-  if (locked) e.preventDefault();
+  if (locked||arrangementBusy) e.preventDefault();
 };
 dialog.onclick = (e) => {
-  if (e.target === dialog && !locked) dialog.close();
+  if (e.target === dialog && !locked && !arrangementBusy) dialog.close();
 };
 function fail(err) {
   const msg = err?.message || String(err);
@@ -514,8 +515,9 @@ function showVisuals() {
       names.map((name, i) => tile(name, i, i === 7 ? custom.poster || custom.url : art[i], visual === i)).join("") +
       '<button id="custom" class="secondary" style="height:92px">' +
       icon("image-plus") +
-      'Image or GIF</button><button class="secondary" id="movie" style="height:92px">'+icon("film")+'MP4 video</button></div><button class="secondary full" id="customizeScene">Design your visual</button><button class="secondary full" id="albumScene">Use album cover</button><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
+      'Image or GIF</button><button class="secondary" id="movie" style="height:92px">'+icon("film")+'MP4 video</button></div><button class="primary full" id="creator25">Video creator &amp; lyrics</button><button class="secondary full" id="customizeScene">Design your visual</button><button class="secondary full" id="albumScene">Use album cover</button><p class="hint" style="margin-top:16px">The selected scene will also appear in video exports.</p>',
   );
+  $('creator25').onclick=videoCreator25;
   $('customizeScene').onclick=designScene;
   $('albumScene').disabled=!coverArt;
   $('albumScene').onclick=async()=>{if(coverArt)await useCustom(URL.createObjectURL(await (await fetch(coverArt.src)).blob()))};
@@ -609,7 +611,7 @@ $("prefs").onclick = () => {
           on +
           '"></button></div>',
       )
-      .join("") +
+      .join("") + performancePanel()+
       (mobile ?
         '<h3>Phone controls</h3><div class="phoneTips">'+
         (ios?'<p><strong>Playback</strong>Open Control Center or use the Lock Screen to pause, skip or seek.</p>':
@@ -631,6 +633,7 @@ $("prefs").onclick = () => {
       (native ? '<button class="subbtn full" id="checkUpdate">Check for updates</button>' : '')+
       '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button>',
   );
+  bindPerformance();
   for (const [k] of opts)
     $(k).onclick = () => {
       const on = $(k).classList.toggle("on");
@@ -652,7 +655,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.4.0",
+      "Drift 2.5.0",
       '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -895,7 +898,7 @@ async function decodeTrack(track) {
   return buf;
 }
 async function loadTrack(idx, autoplay = false, restoring = false) {
-  if (loading || locked) return;
+  if (loading || locked || arrangementBusy) return;
   cancelNext();playAfterLoad=autoplay;
   busy(true);
   deck.pause();
@@ -904,6 +907,7 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
   let notice = setTimeout(() => toast("Opening " + track.name + "…", 45000), 350);
   try {
     const buf = await decodeTrack(track);
+    arrangements.delete(queue[index]);
     await deck.load(buf);beatMap=analyze(buf);
     editSource=audioEdit=null;$('editAudio').classList.remove('edited');
     index = idx;
@@ -1046,13 +1050,13 @@ window.addEventListener("keydown", (e) => {
   }
 });
 const bins = new Uint8Array(deck.meter.frequencyBinCount);
-const compactMemory = ios || (navigator.deviceMemory || 8) <= 4;
+let compactMemory = ios || (navigator.deviceMemory || 8) <= 4;
 let dust,
   meter,
   last = 0;
 function resize() {
   // Limit only the transparent live effects surface on small-memory high-DPI devices.
-  dust = size($("dust"), compactMemory ? 1.5 : 2);
+  dust = size($("dust"), compactMemory ? (previewMode==="low"?1:1.5) : 2);
   meter = size($("meter"));
   const g = meter.ctx.createLinearGradient(0, meter.h, 0, 0);
   g.addColorStop(0, "#ddbdff");
@@ -1087,7 +1091,7 @@ function trail(c, w, h, t) {
   c.stroke();
 }
 function paint(t) {
-  if (!meter || t - last < (reduced ? 80 : 13)) return;
+  if (!meter || t - last < (reduced ? 80 : powerSave ? 32 : 13)) return;
   last = t;
   if(dust&&dust.w>0&&dust.h>0){
     const playing=deck.playing;
@@ -1137,10 +1141,10 @@ document.addEventListener("visibilitychange", () => {
   if (!document.hidden) last = 0;
 });
 let format = get("format", "mp3");
-function exportDialog(saveInside=false,batch=null) {
+function exportDialog(saveInside=false,batch=null,jobId=null) {
   const t = queue[index],
     secs = renderLength(deck.buf, active());
-  const names = saveInside?["mp3","mp4"]:["mp3","wav","flac","mp4"];if(!names.includes(format))format="mp3";
+  const names = saveInside?["mp3","mp4"]:["mp3","wav","flac","mp4","m4a",...(!mobile?["webm"]:[])];if(!names.includes(format))format="mp3";
   popup(
     batch?"Batch export":saveInside?"Save to library":"Export mix",
     (batch?batchSelection(batch):"<p>" + h(t.name) + " · " + time(secs) + " · Stereo</p>") +
@@ -1153,7 +1157,7 @@ function exportDialog(saveInside=false,batch=null) {
             '" data-kind="' +
             k +
             '">' +
-            k.toUpperCase() +
+            (k==="m4a"?"AAC":k.toUpperCase()) +
             "</button>",
         )
         .join("") +
@@ -1166,12 +1170,18 @@ function exportDialog(saveInside=false,batch=null) {
       (batch?"Export selected tracks":saveInside?"Save to library":"Choose where to save")+"</button>",
   );
   if(!saveInside&&!batch)batchButton();
+  if(!saveInside&&native){
+    inner.insertAdjacentHTML('beforeend','<div class="editPair"><button class="secondary" id="queueJob">Queue settings</button><button id="showJobs" class="secondary">Export queue · '+jobs().length+'</button></div>');
+    $('queueJob').onclick=()=>{try{addJob(batch)}catch(err){toast(err.message)}};
+    $('showJobs').onclick=renderQueue;
+  }
   function details() {
     const labels = {
-      mp3: "MP3 audio · 320 kbps",
+      mp3: "MP3 audio",
       wav: "WAV audio · 16-bit PCM",
       flac: "FLAC audio · lossless 16-bit",
       mp4: "MP4 video · H.264 + AAC",
+      m4a: "AAC audio · M4A",webm: "WebM video · VP9 + Opus",
     };
     $("details").innerHTML =
       '<div class="row">' +
@@ -1179,10 +1189,12 @@ function exportDialog(saveInside=false,batch=null) {
       "<strong>" +
       labels[format] +
       "</strong></div>" +
-      (format === "mp4"
+      (["mp4","webm"].includes(format)
         ? videoSettings()
         : "");
-    if(format==="mp4")orientationOptions();
+    $('details').insertAdjacentHTML('beforeend',encodingControls(format,batch));
+    if($("quality"))orientationOptions();
+    $('details').oninput=$('details').onchange=updateEstimate;updateEstimate();
   }
   details();
   inner.querySelectorAll("[data-kind]").forEach(
@@ -1200,7 +1212,7 @@ function exportDialog(saveInside=false,batch=null) {
     }
     const height = +($("quality")?.value || 720),vertical=$("orientation")?.value==="portrait";
     let outputSize;
-    if(format==='mp4'){
+    if($('quality')){
       try{outputSize=exportSize()}catch(err){$('qualityHint').textContent=err.message;return}
     }
     const tracks=batch?Array.from(inner.querySelectorAll("[data-batch]:checked"),el=>batch[+el.dataset.batch]):[t];
@@ -1208,11 +1220,14 @@ function exportDialog(saveInside=false,batch=null) {
       $("batchIssue").textContent="Choose between 2 and 50 tracks.";
       return;
     }
+    let opt;
+    try{opt=outputOptions()}catch(err){$('estimate').textContent=err.message;return}
     $("render").disabled = true;
     const p = { ...active() };
     let cancelled = false;
     try {
-      let ok = batch ? await request("batchBegin") : await request("target", { name: t.name, format,inside:saveInside,visual });
+      await capacity(format,opt,renderLength({duration:opt.end-opt.start},p));
+      let ok = batch ? await request("batchBegin") : await request("target", { name: t.name, format,inside:saveInside,visual,...opt });
       if (!ok) {
         $("render").disabled = false;
         return;
@@ -1227,12 +1242,14 @@ function exportDialog(saveInside=false,batch=null) {
           icon("loader-circle") +
           '<strong id="status">Rendering effects</strong><small id="percent">0%</small></div><div class="bar"><div id="bar"></div></div><p>' +
           '<span id="exportTitle">'+h(tracks[0].name)+'</span>' +
-          '</p><button id="cancel" class="secondary full">Cancel export</button>',
+          '</p><p class="hint" id="remaining">Estimating time…</p><div class="editPair"><button id="pauseJob" class="secondary">Pause</button><button id="cancel" class="secondary">Cancel export</button></div>',
       );
       $("dismiss").hidden = true;
       $("dismiss").style.display = "none";
       inner.querySelector(".row svg").classList.add("busy");
+      runningJob=jobControl();
       $("cancel").onclick = () => {
+        runningJob?.resume();
         cancelled = true;
         $("cancel").disabled = true;
         $("cancel").textContent = "Canceling…";
@@ -1249,17 +1266,24 @@ function exportDialog(saveInside=false,batch=null) {
           const progress=(label,n)=>report(label,(i*100+n)/tracks.length);
           $("exportTitle").textContent=(batch?(i+1)+" of "+tracks.length+" · ":"")+track.name;
           progress("Opening track",0);
-          const buf=track===t?deck.buf:await decodeTrack(track);
+          let buf=track===t?deck.buf:await decodeTrack(track);
+          if(!batch&&(opt.start>0||opt.end<buf.duration))buf=editedBuffer(buf,{start:opt.start,end:opt.end,fadeIn:0,fadeOut:0,cuts:[]});
+          if(batch)await capacity(format,opt,renderLength(buf,p));
+          await runningJob.step(check);
           check();
-          if(batch&&!await request("target",{name:track.name,format,inside:false,visual}))throw Error("Cannot start this export.");
+          if(batch&&!await request("target",{name:track.name,format,inside:false,visual,...opt}))throw Error("Cannot start this export.");
           check();
-          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize,track);
+          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize,track,opt);
           check();
+          await runningJob.step(check);
+          $('pauseJob').disabled=true;
           progress("Encoding " + format.toUpperCase(),92);
-          file=await request("finish",{format,visual,height,spectrum,seconds});
+          file=await request("finish",{format,visual,height,spectrum,seconds,...opt});
+          $("pauseJob").disabled=false;
           check();
         }
       } finally {
+        runningJob=null;
         if(parked)await deck.restoreStretch();
       }
       check();
@@ -1267,12 +1291,14 @@ function exportDialog(saveInside=false,batch=null) {
         report("Saving files",99);
         $("cancel").hidden=true;
         const savedBatch=await request("batchEnd");
+        if(jobId&&savedBatch)dropJob(jobId);
         locked=false;
         dialog.close();
         toast(savedBatch?tracks.length+" mixes exported":"Export canceled");
         return;
       }
       locked = false;
+      if(jobId&&(!ios||file))dropJob(jobId);
       if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
       if(mobile){dialog.close();toast(ios&&!file?"Export canceled":"Export saved");return}
       popup(
@@ -1299,6 +1325,7 @@ function exportDialog(saveInside=false,batch=null) {
   };
 }
 function report(label, n) {
+  runningJob?.status(n);
   if (!$("status")) return;
   if($("status").textContent!==label)$("status").textContent = label;
   if($("percent").textContent===Math.floor(n)+"%")return;
@@ -1306,9 +1333,12 @@ function report(label, n) {
   $("percent").textContent = Math.floor(n) + "%";
 }
 $("export").onclick=()=>exportDialog(false);
-update();
-requestAnimationFrame(frame);
-loadArt();
+// A slow device can paint between deferred scripts, before visual.js has loaded.
+window.addEventListener('DOMContentLoaded',()=>{
+  update();
+  requestAnimationFrame(frame);
+  loadArt();
+},{once:true});
 // player.js restores native bookmarks once all shared scripts are ready.
 
 let updateOffer=null, checkingUpdate=false;

@@ -44,14 +44,14 @@ enum Audio {
         guard reader.status == .completed, output.length > 2205 else { throw DriftError("The audio is incomplete.") }
     }
 
-    static func encode(_ raw: URL, _ output: URL) throws {
+    static func encode(_ raw: URL, _ output: URL, kbps: Int) throws {
         if output.pathExtension == "mp3" {
-            guard drift_mp3(raw.path,output.path) == 0 else { throw DriftError("MP3 encoding failed.") }
+            guard drift_mp3(raw.path,output.path,Int32(kbps)) == 0 else { throw DriftError("MP3 encoding failed.") }
             return
         }
         var settings = pcm
         if output.pathExtension == "m4a" {
-            settings = [AVFormatIDKey:kAudioFormatMPEG4AAC,AVSampleRateKey:44100,AVNumberOfChannelsKey:2,AVEncoderBitRateKey:256000]
+            settings = [AVFormatIDKey:kAudioFormatMPEG4AAC,AVSampleRateKey:44100,AVNumberOfChannelsKey:2,AVEncoderBitRateKey:kbps*1000]
         } else if output.pathExtension == "flac" {
             settings = [AVFormatIDKey:kAudioFormatFLAC,AVSampleRateKey:44100,AVNumberOfChannelsKey:2,AVEncoderBitDepthHintKey:16]
         }
@@ -78,15 +78,17 @@ final class Video {
     private let height: Int
     private var count: Int64 = 0
     let url: URL
-    init(_ url: URL, width: Int,height: Int) throws {
+    private let fps: Int32
+    init(_ url: URL, width: Int,height: Int, rate: Int, bitrate: Int) throws {
         let short = min(width,height)
         guard short >= 240, max(width,height) <= 3840, width % 2 == 0, height % 2 == 0, width*height <= 3840*2160 else { throw DriftError("Invalid video dimensions.") }
+        fps = Int32(rate)
         self.width = width; self.height = height; self.url = url
         writer = try AVAssetWriter(outputURL:url,fileType:.mp4)
         let settings: [String:Any] = [
             AVVideoCodecKey:AVVideoCodecType.h264, AVVideoWidthKey:width, AVVideoHeightKey:height,
-            AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:[720:5500000,1080:9500000,1440:18000000,2160:35000000][short] ?? 9500000,
-                                              AVVideoExpectedSourceFrameRateKey:30,AVVideoMaxKeyFrameIntervalKey:60]
+            AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:bitrate*1000,
+                                              AVVideoExpectedSourceFrameRateKey:rate,AVVideoMaxKeyFrameIntervalKey:rate*2]
         ]
         input = AVAssetWriterInput(mediaType:.video,outputSettings:settings)
         input.mediaTimeScale = 600
@@ -115,14 +117,14 @@ final class Video {
             bytesPerRow:CVPixelBufferGetBytesPerRow(pixel),space:CGColorSpaceCreateDeviceRGB(),bitmapInfo:flags)
         context?.draw(image,in:CGRect(x:0,y:0,width:width,height:height))
         CVPixelBufferUnlockBaseAddress(pixel,[])
-        guard context != nil, pixels.append(pixel,withPresentationTime:CMTime(value:count,timescale:30)) else {
+        guard context != nil, pixels.append(pixel,withPresentationTime:CMTime(value:count,timescale:fps)) else {
             throw DriftError("Couldn’t write the video frame.")
         }
         count += 1
     }
     func finish(audio: URL, output: URL) async throws {
         input.markAsFinished()
-        writer.endSession(atSourceTime:CMTime(value:count,timescale:30))
+        writer.endSession(atSourceTime:CMTime(value:count,timescale:fps))
         await writer.finishWriting()
         guard writer.status == .completed else { throw DriftError("The video couldn’t be finalized.") }
         let composition = AVMutableComposition()
@@ -156,11 +158,17 @@ actor Mix {
     let name: String
     private var handle: FileHandle?
     private var video: Video?
+    private let fps, videoKbps, audioKbps: Int
     private var cancelled = false
     init(_ m: Message) throws {
         let ext = m.text("format")
+        let rate = m["fps"] as? Int ?? 30
+        fps = [24,30,60].contains(rate) ? rate : 30
+        let kbps = m["audioKbps"] as? Int ?? (ext == "mp3" ? 320 : 256)
+        audioKbps = [128,192,256,320].contains(kbps) ? kbps : 256
+        videoKbps = min(60000,max(500,m["videoKbps"] as? Int ?? 5500))
         inside = m["inside"] as? Bool == true
-        guard (inside ? ["mp3","mp4"] : ["wav","mp3","flac","mp4"]).contains(ext) else { throw DriftError("Invalid format.") }
+        guard (inside ? ["mp3","mp4"] : ["wav","mp3","flac","mp4","m4a"]).contains(ext) else { throw DriftError("Invalid format.") }
         name = String(m.text("name").prefix(120))
         folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
         try FileManager.default.createDirectory(at:folder,withIntermediateDirectories:true)
@@ -180,7 +188,7 @@ actor Mix {
                   let source = CGImageSourceCreateWithData(bytes as CFData,nil),let image = CGImageSourceCreateImageAtIndex(source,0,nil) else {
                 throw DriftError("Couldn’t read a video frame.")
             }
-            if video == nil { video = try Video(folder.appendingPathComponent("silent.mp4"),width:image.width,height:image.height) }
+            if video == nil { video = try Video(folder.appendingPathComponent("silent.mp4"),width:image.width,height:image.height,rate:fps,bitrate:videoKbps) }
             try await video!.append(image)
         }
     }
@@ -191,9 +199,9 @@ actor Mix {
         if file.pathExtension == "mp4" {
             guard let video else { throw DriftError("No frames received.") }
             let audio = folder.appendingPathComponent("track.m4a")
-            try Audio.encode(raw,audio)
+            try Audio.encode(raw,audio,kbps:audioKbps)
             try await video.finish(audio:audio,output:file)
-        } else { try Audio.encode(raw,file) }
+        } else { try Audio.encode(raw,file,kbps:audioKbps) }
         guard !cancelled else { throw DriftError("Export canceled.") }
         return file
     }

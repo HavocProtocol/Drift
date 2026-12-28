@@ -183,6 +183,24 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             }
         case "open":
             return try await pick([.audio,.movie],multiple:true).map { item($0) }
+        case "thumbnail":
+            guard let bytes = Data(base64Encoded:m.text("data")),bytes.count <= 2097152,
+                  bytes.starts(with:[0xff,0xd8]) else { throw DriftError("Invalid JPEG.") }
+            let file = temporary.appendingPathComponent(UUID().uuidString).appendingPathExtension("jpg")
+            try bytes.write(to:file)
+            defer { try? files.removeItem(at:file) }
+            return try await save(file,title:"Thumbnail")
+        case "readLyrics","readFont":
+            guard let file = try await pick([.data],multiple:false).first else { return nil }
+            let access = file.startAccessingSecurityScopedResource()
+            defer { if access { file.stopAccessingSecurityScopedResource() } }
+            let input = try FileHandle(forReadingFrom:file)
+            defer { try? input.close() }
+            let bound = op == "readFont" ? 2097152 : 256000
+            guard let bytes = try input.read(upToCount:bound+1),bytes.count <= bound else { throw DriftError("Selected file is too large.") }
+            if op == "readFont" { return bytes.base64EncodedString() }
+            guard let text = String(data:bytes,encoding:.utf8) else { throw DriftError("Choose a UTF-8 subtitle file.") }
+            return text
         case "readPreset":
             guard let file = try await pick([.json],multiple:false).first else { return nil }
             let access = file.startAccessingSecurityScopedResource()
@@ -273,6 +291,9 @@ final class Studio: UIViewController, WKNavigationDelegate, WKScriptMessageHandl
             defer { discardBatch() }
             let saved = try await choose(UIDocumentPickerViewController(forExporting:batch,asCopy:true))
             return !saved.isEmpty
+        case "freeSpace":
+            let attrs = try FileManager.default.attributesOfFileSystem(forPath:NSTemporaryDirectory())
+            return attrs[.systemFreeSize] as? NSNumber
         case "target":
             guard mix == nil else { throw DriftError("An export is already in progress.") }
             if m["inside"] as? Bool == true { _ = try account.library() }

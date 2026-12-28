@@ -3,7 +3,7 @@
 #include "MP3.h"
 
 // The Web Audio renderer writes interleaved signed 16-bit stereo at 44.1 kHz.
-int drift_mp3(const char *pcm, const char *target) {
+int drift_mp3(const char *pcm, const char *target, int bitrate) {
     FILE *in = fopen(pcm, "rb");
     FILE *out = fopen(target, "wb+");
     lame_t encoder = lame_init();
@@ -14,7 +14,7 @@ int drift_mp3(const char *pcm, const char *target) {
     lame_set_num_channels(encoder, 2);
     lame_set_in_samplerate(encoder, 44100);
     lame_set_out_samplerate(encoder, 44100);
-    lame_set_brate(encoder, 320);
+    lame_set_brate(encoder, bitrate);
     lame_set_quality(encoder, 2);
     if (lame_init_params(encoder) < 0) goto done;
     for (;;) {

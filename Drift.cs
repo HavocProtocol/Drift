@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.4.0.0")]
+[assembly:AssemblyVersion("2.5.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -79,6 +79,9 @@ class MessageData {
     public int key {get;set;}
     public int visual {get;set;}
     public int height {get;set;}
+    public int fps {get;set;}
+    public int audioKbps {get;set;}
+    public int videoKbps {get;set;}
     public double seconds {get;set;}
     public bool spectrum {get;set;}
 }
@@ -300,6 +303,25 @@ partial class Studio:Form {
             picture=dest;return new {url=Expose(dest)};
         }
     }
+    object CreatorFile(MessageData m){
+        if(m.op=="thumbnail"){
+            byte[] jpeg=Convert.FromBase64String(m.data);
+            if(jpeg.Length<4||jpeg.Length>2097152||jpeg[0]!=255||jpeg[1]!=216)throw new IOException("Invalid thumbnail.");
+            using(var d=new SaveFileDialog{Title="Save thumbnail",Filter="JPEG|*.jpg",DefaultExt="jpg",FileName="Drift.jpg",OverwritePrompt=true}){
+                if(d.ShowDialog(this)!=DialogResult.OK)return false;
+                if(!Path.GetExtension(d.FileName).Equals(".jpg",StringComparison.OrdinalIgnoreCase))throw new IOException("Use a JPG file.");
+                File.WriteAllBytes(d.FileName,jpeg);return true;
+            }
+        }
+        bool font=m.op=="readFont";
+        using(var d=new OpenFileDialog{Filter=font?"Font|*.ttf;*.otf;*.woff2":"Timed text|*.srt;*.lrc;*.txt"}){
+            if(d.ShowDialog(this)!=DialogResult.OK)return null;
+            string ext=Path.GetExtension(d.FileName).ToLowerInvariant();
+            if(!(font?new[]{".otf",".ttf",".woff2"}:new[]{".txt",".lrc",".srt"}).Contains(ext)||
+                new FileInfo(d.FileName).Length>(font?2097152:256000))throw new IOException("Unsupported file type or size.");
+            return font?Convert.ToBase64String(File.ReadAllBytes(d.FileName)):File.ReadAllText(d.FileName,Encoding.UTF8);
+        }
+    }
     object PresetFile(bool write,string data){
         using(FileDialog picker=write?(FileDialog)new SaveFileDialog{FileName="Drift preset.json",OverwritePrompt=true}:new OpenFileDialog()){
             picker.Filter="Drift preset|*.json";picker.DefaultExt="json";picker.AddExtension=true;
@@ -360,7 +382,7 @@ partial class Studio:Form {
         Delete(currentWav);currentWav=dest;return Expose(dest);
     }
     bool ChooseTarget(string name,string format,bool inside){
-        if(!new[]{"mp3","wav","flac","mp4"}.Contains(format))throw new Exception("Unsupported output format.");
+        if(!new[]{"mp3","wav","flac","mp4","m4a","webm"}.Contains(format))throw new Exception("Unsupported output format.");
         if(target!=null)throw new Exception("Another export is running.");
         string safe=new string(name.Where(c=>!Path.GetInvalidFileNameChars().Contains(c)).Take(115).ToArray());
         toLibrary=inside;mixName=name;
@@ -427,7 +449,7 @@ partial class Studio:Form {
     string videoPath,videoCodec,mixName;
     bool toLibrary;
     void Frame(MessageData m){
-        if(pcm==null||kind!="mp4"||aborted)throw new Exception("No video render in progress.");
+        if(pcm==null||(kind!="mp4"&&kind!="webm")||aborted)throw new Exception("No video render in progress.");
         if(frames==null){
             videoPath=Path.Combine(session,TempName("raw"));frames=File.Create(videoPath);
             videoCodec=m.codec=="h264"?"h264":"mjpeg";
@@ -437,9 +459,16 @@ partial class Studio:Form {
     string VideoArgs(MessageData m){
         if(frames==null)throw new Exception("Missing video frames.");
         frames.Dispose();frames=null;
-        return "-r 30 -f "+videoCodec+" -i "+Quote(videoPath)+" -map 1:v -map 0:a -c:v "+
-         (videoCodec=="h264"?"copy":"libx264 -threads 4 -preset veryfast -pix_fmt yuv420p -crf 18")+
-         " -c:a aac -b:a 256k -movflags +faststart ";
+        int fps=m.fps==60||m.fps==24?m.fps:30;
+        int rate=Math.Max(500,Math.Min(60000,m.videoKbps));
+        string audio=AudioRate(m,256);
+        string input="-r "+fps+" -f "+videoCodec+" -i "+Quote(videoPath)+" -map 1:v -map 0:a -c:v ";
+        if(kind=="webm")return input+"libvpx-vp9 -row-mt 1 -threads 3 -deadline realtime -cpu-used 6 -pix_fmt yuv420p -b:v "+rate+"k -c:a libopus -b:a "+audio;
+        return input+(videoCodec=="h264"?"copy":"libx264 -threads 4 -preset veryfast -pix_fmt yuv420p "+(m.videoKbps>0?"-b:v "+rate+"k":"-crf 18"))+
+         " -c:a aac -b:a "+audio+"-movflags +faststart ";
+    }
+    static string AudioRate(MessageData m,int fallback){
+        return (new[]{128,192,256,320}.Contains(m.audioKbps)?m.audioKbps:fallback)+"k ";
     }
     async Task<string> Finish(MessageData m){
         if(pcm==null||aborted||m.format!=kind)throw new Exception("The export is no longer active.");
@@ -447,13 +476,14 @@ partial class Studio:Form {
         if(seconds<=0||seconds>2410)throw new Exception("The render length is invalid.");m.seconds=seconds;
         string args="-f s16le -ar 44100 -ac 2 -i "+Quote(pcmPath)+" ";
         switch(kind){
-            case "mp3": args+="-c:a libmp3lame -b:a 320k ";break;
+            case "mp3": args+="-c:a libmp3lame -b:a "+AudioRate(m,320);break;
+            case "m4a":args+="-c:a aac -b:a "+AudioRate(m,256);break;
             case "wav": args+="-c:a pcm_s16le ";break;
             case "flac":args+="-c:a flac ";break;
-            case "mp4":args+=VideoArgs(m);break;
+            case "webm":case "mp4":args+=VideoArgs(m);break;
         }
         args+=Quote(part);
-        await Task.Run(()=>RunFF(args,kind=="mp4"?seconds:0));
+        await Task.Run(()=>RunFF(args,(kind=="mp4"||kind=="webm")?seconds:0));
         if(aborted||closing)throw new Exception("Canceled.");
         if(File.Exists(target))File.Replace(part,target,null);else File.Move(part,target);
         completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;Delete(videoPath);videoPath=null;
@@ -478,7 +508,7 @@ partial class Studio:Form {
         try{
             m=json.Deserialize<MessageData>(e.WebMessageAsJson);
             object v=null;
-            if(m.op=="open"||m.op=="picture"||m.op=="target"||m.op=="close"||m.op=="copy"||m.op=="batchEnd"||m.op=="readPreset"||m.op=="writePreset")await Task.Yield();
+            if(m.op=="open"||m.op=="picture"||m.op=="target"||m.op=="close"||m.op=="copy"||m.op=="batchEnd"||m.op=="readPreset"||m.op=="writePreset"||m.op=="readLyrics"||m.op=="readFont"||m.op=="thumbnail")await Task.Yield();
             switch(m.op){
                 case "min":WindowState=FormWindowState.Minimized;return;
                 case "max":WindowState=WindowState==FormWindowState.Maximized?FormWindowState.Normal:FormWindowState.Maximized;return;
@@ -503,6 +533,7 @@ partial class Studio:Form {
                     break;
                 case "open":v=OpenTracks();break;
                 case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
+                case "readFont":case "readLyrics":case "thumbnail":v=CreatorFile(m);break;
                 case "picture":v=Picture(m.format=="mp4");break;
                 case "readPreset":case "writePreset":v=PresetFile(m.op=="writePreset",m.data);break;
                 case "batchBegin":
@@ -510,6 +541,7 @@ partial class Studio:Form {
                     batching=true;v=true;break;
                 case "batchEnd":v=await SaveBatch();break;
                 case "decode":v=await Decode(m.key);break;
+                case "freeSpace":v=new DriveInfo(Path.GetPathRoot(session)).AvailableFreeSpace;break;
                 case "target":v=ChooseTarget(m.name,m.format,m.inside);break;
                 case "frame":Frame(m);break;
                 case "tray":hideToTray=m.enabled;tray.Visible=hideToTray||isMini;break;
@@ -598,6 +630,11 @@ partial class Studio:Form {
         await WaitForCheck("window.testCustom && custom.video?.muted","MP4 background");
         await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.push({key:1,name:'Short',format:'WAV'});setParams({...neutral,warmth:12,eq:[0,0,0,0,3,0,0,0,0,0]});await applyEdit({start:.1,end:.55,cuts:[[.2,.35]],fadeIn:.03,fadeOut:.05});format='mp4';showQueue();$('batchOpen').click();$('orientation').value='portrait';$('orientation').onchange();await $('render').onclick();window.testDone=!dialog.open&&!locked&&index===1&&Math.abs(deck.length-.3)<.001})()");
         await WaitForCheck("window.testDone","Portrait batch export",120000);
+        foreach(var kind25 in new[]{"m4a","webm","mp4"}){
+            await web.ExecuteScriptAsync("window.testDone=false;(async()=>{changeArt(0);v25.lyrics=lyrics25('[00:00.00] Test');format='"+kind25+"';exportDialog();if($('fps'))$('fps').value=format==='mp4'?'60':'24';$('audioKbps').value='192';await $('render').onclick();window.testDone=!!$('done');v25.lyrics=[];dialog.close()})()");
+            await WaitForCheck("window.testDone",kind25+" creator export",180000);
+            if(kind25=="mp4")File.Move("quality.mp4","fast.mp4");
+        }
         foreach(var quality in new[]{1440,2160}){
             await web.ExecuteScriptAsync("window.testDone=false;(async()=>{await applyEdit({start:0,end:.1,cuts:[],fadeIn:0,fadeOut:0});format='mp4';exportDialog();$('quality').value='"+quality+"';await $('render').onclick();window.testDone=!!$('done');dialog.close()})()");
             await WaitForCheck("window.testDone || !!$('ok')","High resolution export "+quality,120000);

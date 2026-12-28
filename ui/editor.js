@@ -96,7 +96,7 @@ function editAudio(){
   const initial=audioEdit||{start:0,end:len,fadeIn:0,fadeOut:0,cuts:[]};
   let cuts=initial.cuts.map(x=>x.slice());
   const number=(id,name,v)=>'<label class="field">'+name+'<input id="'+id+'" type="number" step="0.001" min="0" max="'+(Math.round(len*1000)/1000)+'" inputmode="decimal" value="'+(Math.round(v*1000)/1000)+'"></label>';
-  popup('Edit audio',editTabs()+'<div class="clipHeader"><strong id="clipDuration"></strong><span>Source seconds</span></div>'+
+  popup('Edit audio',editTabs()+'<button class="secondary full" id="layers">Multitrack &amp; automation</button><div class="clipHeader"><strong id="clipDuration"></strong><span>Source seconds</span></div>'+
     '<div class="clipTools"><button id="clipUndo" class="subbtn">Undo</button><button class="subbtn" id="clipRedo">Redo</button><button id="zoomOut" aria-label="Zoom out">−</button><input aria-label="Waveform zoom" type="range" min="1" max="16" value="1" id="clipZoom"><button id="zoomIn" aria-label="Zoom in">+</button></div>'+
     '<div id="clipScroll"><canvas id="clipWave" width="800" height="148" aria-label="Original waveform. Drag to select a range."></canvas></div>'+
     '<div class="clipTools"><small id="tempo"></small><label><input id="snapBeat" type="checkbox"> Snap to beat</label></div>'+
@@ -107,6 +107,7 @@ function editAudio(){
     '<div id="cuts"></div><div class="editPair">'+number('fadeIn','Fade in',initial.fadeIn)+number('fadeOut','Fade out',initial.fadeOut)+'</div>'+
     '<p class="hint">Apply keeps the selected range and removes listed cuts. Fades apply to the remaining audio. Your source file stays unchanged.</p>'+
     '<p id="editIssue" role="alert"></p><button id="applyClip" class="primary full">Apply edits</button><button id="resetClip" class="subbtn full">Restore original audio</button>');
+  $('layers').onclick=()=>{stop();layers25()};
   const hits=(editSource?analyze(src):beatMap).hits,bpm=bpmOf(hits);
   $('tempo').textContent=bpm?'≈ '+bpm+' BPM':'No steady beat';
   $('snapBeat').disabled=!hits.length;
@@ -394,15 +395,17 @@ function batchSelection(items){
     items.map((t,i)=>'<label><input type="checkbox" data-batch="'+i+'" '+(i<50?'checked':'')+'><span>'+h(t.name)+(t===queue[index]?' · current':'')+'</span></label>').join('')+
     '</div><p role="alert" id="batchIssue"></p>';
 }
-async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,track){
-  const video=kind==='mp4';
-  let mixed=await renderMix(buf,p,x=>progress('Rendering effects',(video?20:63)*x));
+async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,track,opt){
+  const video=kind==='mp4'||kind==='webm';
+  // Avoid an extra full-length stereo allocation when the unedited source is already the output.
+  const bypass=buf.numberOfChannels===2&&Object.keys(p).every(k=>p[k]===neutral[k]||(!Object.hasOwn(neutral,k)&&(k==='eq'?!p.eq.some(Boolean):!p[k])));
+  let mixed=bypass?buf:await renderMix(buf,p,x=>progress('Rendering effects',(video?20:63)*x));
   check();
-  await sendPCM(mixed,data=>{check();return sendMedia('pcm',data)},
+  await sendPCM(mixed,async data=>{if(runningJob)await runningJob.step(check);check();return sendMedia('pcm',data)},
     x=>progress('Writing audio',video?20+6*x:63+28*x));
   check();
   const seconds=mixed.duration,map=video?analyze(mixed):null;
   mixed=null;
-  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize,track);
+  if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize,track,opt);
   return seconds;
 }

@@ -1,0 +1,345 @@
+'use strict';
+// Composition timestamps are output seconds. The same compositor serves studio,
+// thumbnail and every exported video frame. Original media stays device-local.
+const v25={layers:[],lyrics:[],style:'none',scenes:[],period:6,fade:1,lyricY:80,lyricSize:5,lyricColor:'#f5b5ef',karaoke:true};
+const sceneImages=new Map();
+const layerKinds={text:'Text',image:'Image',vinyl:'Vinyl',tape:'Cassette'};
+const style25={none:'Off',rings:'Frequency rings',mirror:'Mirror',neon:'Neon wave',scope:'Oscilloscope',pulse:'Radial sparks',water:'Liquid',grid:'Pulse grid',stars:'Starfield'};
+const typefaces={Inter:'Inter',Manrope:'Manrope',serif:'Serif',monospace:'Monospace',cursive:'Cursive'};
+function lyrics25(text){
+  if(text.length>256000)throw Error('Choose a subtitle file under 256 KB.');
+  const cues=[];
+  const secs=s=>s.replace(',','.').split(':').reduce((n,x)=>n*60+Number(x),0);
+  const source=text.replace(/^\uFEFF/,'').replace(/\r/g,'').trim();
+  if(source.includes('-->')){
+    for(const block of source.split(/\n[ \t]*\n/)){
+      const lines=block.split('\n'),i=lines.findIndex(s=>s.includes('-->'));
+      const pair=lines[i]?.match(/(\d+:\d{2}:\d{2}[.,]\d+)\s*-->\s*(\d+:\d{2}:\d{2}[.,]\d+)/);
+      if(pair)cues.push({start:secs(pair[1]),end:secs(pair[2]),text:lines.slice(i+1).join(' ').replace(/<[^>]+>/g,'').trim()});
+    }
+  }else{
+    for(const line of source.split('\n')){
+      const label=line.replace(/\[\d+:\d+(?:\.\d+)?\]/g,'').trim();
+      for(const match of line.matchAll(/\[(\d+:\d+(?:\.\d+)?)\]/g))cues.push({start:secs(match[1]),text:label});
+    }
+  }
+  const list=cues.filter(c=>Number.isFinite(c.start)&&c.start>=0&&c.start<86400&&(!('end'in c)||c.end>c.start)).sort((a,b)=>a.start-b.start);
+  if(!list.length||list.length>3000)throw Error('Use LRC [00:12.50] text or SRT time ranges, up to 3,000 cues.');
+  return list.map((v,i)=>({...v,end:v.end??list[i+1]?.start??v.start+6,text:v.text.slice(0,400)}));
+}
+function draft25(){
+  if(!shouldRemember())return;
+  const clean={...v25,layers:v25.layers.filter(l=>!l.image)};
+  const text=JSON.stringify(clean);
+  if(text.length<115000)put('composition',clean);
+}
+function restore25(){
+  const d=get('composition',null);
+  if(shouldRemember()&&d&&Array.isArray(d.layers)&&Array.isArray(d.lyrics)&&Array.isArray(d.scenes)){
+    for(const k of Object.keys(v25))if(Object.hasOwn(d,k))v25[k]=d[k];
+    v25.layers=v25.layers.filter(l=>l&&['text','vinyl','tape'].includes(l.kind)&&!l.image).slice(0,8);
+    v25.scenes=v25.scenes.filter(n=>Number.isInteger(n)&&n>=0&&n<7).slice(0,12);
+    v25.lyrics=v25.lyrics.slice(0,3000);
+  }
+}
+function overlayScene25(c,w,h,t){
+  const list=v25.scenes;
+  if(!list.length)return;
+  const step=Math.floor(t/v25.period),fade=clamp(t%v25.period/Math.max(.001,v25.fade),0,1);
+  function paint(i,opacity){
+    const n=list[(i+list.length)%list.length];
+    if(!art[n])return;
+    if(!sceneImages.has(n)){const img=new Image();img.src=art[n];sceneImages.set(n,img)}
+    const img=sceneImages.get(n);
+    if(!img.naturalWidth)return;
+    const z=Math.max(w/img.width,h/img.height)*(1.035+.03*Math.sin(t*.7));
+    c.save();c.globalAlpha=opacity;
+    c.drawImage(img,(w-img.width*z)/2,(h-img.height*z)/2,img.width*z,img.height*z);c.restore();
+  }
+  if(step&&fade<1)paint(step-1,1);
+  paint(step,step?fade:1);
+}
+function spectral25(c,w,h,t,b){
+  if(v25.style==='none')return;
+  const unit=Math.min(w,h),amp=i=>b.bands?.[b.offset+Math.floor(i%64/4)]||.08;
+  c.save();c.lineCap='round';c.lineWidth=unit*.004;c.strokeStyle=c.fillStyle=look.accent;
+  c.translate(w/2,h/2);
+  const style=v25.style;
+  if(style==='stars'||style==='pulse'){
+    for(let i=0;i<115;i++){
+      const radius=(.06+frac(t*.18+seed(i))**2*.9)*unit*(1+b.kick*.15);
+      const x=Math.sin(i*31.1),y=Math.cos(i*31.1);
+      c.globalAlpha=.26+seed(i*24)*.68;
+      if(style==='stars')c.fillRect(x*radius*w/unit,y*radius*h/unit,unit*.004,unit*.004);
+      else {c.beginPath();c.moveTo(x*radius,y*radius);c.lineTo(x*(radius+amp(i)*unit*.09),y*(radius+amp(i)*unit*.09));c.stroke()}
+    }
+  }else if(style==='rings'){
+    for(let j=1;j<=4;j++){
+      c.beginPath();for(let i=0;i<128;i++){
+        const a=i*Math.PI/64,r=unit*(.06*j+.06*amp(i)+.022*Math.sin(5*a+t*j));
+        c.lineTo(Math.cos(a)*r,Math.sin(a)*r);
+      }c.closePath();c.globalAlpha=1-j*.13;c.stroke();
+    }
+  }else if(style==='grid'){
+    for(let i=0;i<25;i++)for(let j=0;j<13;j++){
+      c.globalAlpha=.1+.8*amp(2*i)*Math.abs(Math.sin(i+j+t));
+      const r=unit*(.002+.007*b.kick);c.fillRect((i-12)*w/26,(j-6)*h/14,r,r);
+    }
+  }else{
+    if(style==='neon'){c.shadowColor=look.accent;c.shadowBlur=unit*.03;c.strokeStyle='#fff'}
+    for(let j=0;j<(style==='water'?4:1);j++){
+      c.beginPath();c.globalAlpha=1-j*.19;
+      for(let i=0;i<128;i++){
+        const x=w*(i/127-.5)*.9,s=amp(i/2)*unit*.24;
+        if(style==='mirror'){c.moveTo(x,-s);c.lineTo(x,s)}
+        else if(style==='scope')c.lineTo(x,s*Math.sin(i*.31+t*9)*Math.cos(i*.45+t));
+        else c.lineTo(x,s*Math.sin(i*.12+t*3+j*.75));
+      }
+      c.stroke();
+    }
+  }
+  c.restore();
+}
+function position25(l,t){
+  const f=l.end>l.start?clamp((t-l.start)/(l.end-l.start),0,1):0;
+  const lerp=k=>l[k]+(l[k+'2']-l[k])*f;
+  return {x:lerp('x'),y:lerp('y'),size:lerp('size')};
+}
+function drawLayers25(c,w,h,t,b){
+  spectral25(c,w,h,t,b);
+  const u=Math.min(w,h);
+  for(const l of v25.layers){
+    if(t<l.start||t>l.end)continue;
+    const p=position25(l,t),size=p.size*u/100;
+    const entrance=l.enter==='none'?1:clamp((t-l.start)/.55,0,1);
+    c.save();c.globalAlpha=entrance*l.opacity/100;
+    c.translate(w*p.x/100,h*p.y/100+(l.enter==='rise'?u*.08*(1-entrance):0));
+    if(l.spin)c.rotate(t*.7);
+    const zoom=(l.enter==='pop'?.6+.4*entrance:1)*(l.pulse?1+b.kick*.12:1);
+    c.scale(zoom,zoom);c.fillStyle=l.color;c.strokeStyle='#130e21';
+    if(l.glow){c.shadowColor=l.color;c.shadowBlur=u*.02}
+    if(l.kind==='text'){
+      c.font='800 '+size+'px '+(Object.hasOwn(typefaces,l.font)?l.font:'Inter');
+      c.textAlign='center';c.textBaseline='middle';c.lineWidth=size*.105;
+      if(l.outline)c.strokeText(l.text,0,0,w*.94);
+      c.fillText(l.text,0,0,w*.94);
+    }else if(l.kind==='image'&&l.image){
+      c.drawImage(l.image,-size/2,-size*l.image.height/l.image.width/2,size,size*l.image.height/l.image.width);
+    }else if(l.kind==='vinyl'){
+      c.fillStyle='#12111c';c.beginPath();c.arc(0,0,size*.5,0,Math.PI*2);c.fill();
+      c.lineWidth=size*.005;c.strokeStyle='#413a51';
+      for(let i=22;i<50;i+=2){c.beginPath();c.arc(0,0,size*i/100,0,Math.PI*2);c.stroke()}
+      c.fillStyle=l.color;c.beginPath();c.arc(0,0,size*.2,0,Math.PI*2);c.fill();
+      c.fillStyle='#141120';c.fillRect(-.015*size,-.015*size,.03*size,.03*size);c.fillRect(0,-.15*size,.04*size,.08*size);
+    }else if(l.kind==='tape'){
+      c.scale(size,size);c.beginPath();c.roundRect(-.5,-.32,1,.64,.045);c.fill();
+      c.fillStyle='#201831';c.fillRect(-.45,-.26,.9,.47);
+      c.fillStyle=l.color;c.fillRect(-.34,-.2,.68,.07);c.lineWidth=.016;
+      for(const x of [-.21,.21]){
+        c.save();c.translate(x,.025);c.rotate(t*2);
+        c.beginPath();c.arc(0,0,.105,0,7);c.fill();
+        for(let i=0;i<6;i++){c.rotate(Math.PI/3);c.fillStyle='#251d34';c.fillRect(-.015,.035,.03,.06)}
+        c.restore();
+      }
+    }
+    c.restore();
+  }
+  let lo=0,hi=v25.lyrics.length;
+  while(lo<hi){const mid=(lo+hi)>>1;if(v25.lyrics[mid].start<=t)lo=mid+1;else hi=mid}
+  const cue=v25.lyrics[lo-1];
+  if(cue?.text&&cue.end>t){
+    const size=u*v25.lyricSize/100,progress=clamp((t-cue.start)/(cue.end-cue.start),0,1);
+    c.save();c.translate(w/2,h*v25.lyricY/100);c.font='800 '+size+'px Manrope';c.textAlign='center';c.textBaseline='middle';
+    const wide=Math.min(w*.9,c.measureText(cue.text).width);
+    c.fillStyle='#fff';c.lineWidth=size*.1;c.strokeStyle='#140e26';
+    c.globalAlpha=Math.min(1,(t-cue.start)*8,(cue.end-t)*8);c.strokeText(cue.text,0,0,wide);c.fillText(cue.text,0,0,wide);
+    if(v25.karaoke){
+      c.beginPath();c.rect(-wide*.5,-size,wide*progress,size*2);c.clip();c.fillStyle=v25.lyricColor;c.fillText(cue.text,0,0,wide);
+    }
+    c.restore();
+  }
+}
+function videoCreator25(){
+  if(!deck.buf||loading||locked)return;
+  deck.pause();transport();
+  const length=deck.length/active().speed;
+  let now=Math.min(length,deck.time/active().speed),selection=0,raf=0;
+  popup('Video creator','<div id="composer">'+
+    '<canvas id="creatorCanvas" width="960" height="540" aria-label="Video preview. Drag the selected layer to move it."></canvas>'+
+    '<input type="range" aria-label="Video position" step=".01" min="0" max="'+length+'" value="'+now+'" id="movieHead">'+
+    '<div class="creatorGrid"><button id="playCreator" class="secondary">Play</button>'+select25('aspect','Preview',{wide:'16:9',portrait:'9:16',square:'1:1'},'wide')+
+    select25('spectrum25','Extra visualizer',style25,v25.style)+'<button id="poster25" class="secondary">Save thumbnail</button></div>'+
+    '<p class="hint">Drag the selected layer on the preview. Choose the matching size under Export. Times follow the processed track.</p>'+
+    buttons25({type25:'Add text',logo25:'Add image',vinyl25:'Vinyl',tape25:'Cassette',font25:'Load font'})+
+    '<div id="layerControls"></div>'+
+    '<details><summary>Background playlist</summary><div class="creatorGrid">'+select25('scene25','Scene',scenes,visual)+field25('period25','Seconds per scene',v25.period,1,120)+field25('fade25','Crossfade',v25.fade,0,5)+
+    '<button class="secondary" id="sceneAdd">Add scene</button></div><div id="sceneList" class="tools"></div></details>'+
+    '<details><summary>Lyrics &amp; subtitles</summary><p>Import your LRC or SRT file, or type a line and time it at the playhead.</p>'+
+    '<div class="tools"><button class="secondary" id="readText25">Import LRC or SRT</button><button id="stamp25" class="secondary">Add timed line</button></div>'+
+    '<label class="field">Line<input id="line25" type="text" maxlength="250"></label><label class="field">Timed text<textarea id="subtitles25" placeholder="[00:04.50] Your line"></textarea></label>'+
+    '<div class="creatorGrid">'+field25('lyricY','Position %',v25.lyricY,0,100)+field25('lyricSize','Size %',v25.lyricSize,1,15)+
+    '<label class="field">Highlight<input type="color" id="lyricColor" value="'+h(v25.lyricColor)+'"></label></div>'+
+    '<label><input id="karaoke25" type="checkbox" '+(v25.karaoke?'checked':'')+'> Karaoke sweep</label>'+
+    '<button id="useText25" class="secondary full">Apply subtitles</button></details>'+
+    '<p id="issue25" role="status"></p><p class="hint">Saved locally for this studio. Reopen images and fonts after restarting. Clear the design before using a different track.</p>'+
+    '<div class="editPair"><button id="clearDesign" class="secondary">Clear design</button><button class="primary" id="finishCreator">Done</button></div></div>');
+  dialog.classList.add('creatorWide');
+  const cv=$('creatorCanvas'),c=cv.getContext('2d'),source=$('back').lastElementChild;
+  function paint(){
+    if(!cv.isConnected||!dialog.open||!source)return;
+    const point=beatMap?.sample(Math.min(deck.length,now*active().speed))||still;
+    scenery(c,cv.width,cv.height,now,point,visual,source,motionOptions(),true);
+    $('movieHead').value=now;
+    $('playCreator').textContent=(deck.playing?'Pause · ':'Play · ')+time(now);
+  }
+  function tick(){
+    if(!cv.isConnected||!dialog.open)return;
+    now=deck.time/active().speed;paint();if(deck.playing)raf=requestAnimationFrame(tick);
+  }
+  function stop(){cancelAnimationFrame(raf);deck.pause();transport()}
+  function save(){draft25();last=0;paint()}
+  function issue(msg){$('issue25').textContent=msg}
+  dialog.addEventListener('close',()=>{stop();draft25();last=0},{once:true});
+  $('playCreator').onclick=()=>{if(deck.playing){stop();paint()}else{deck.seek(now*active().speed);deck.play();tick()}};
+  $('movieHead').oninput=async e=>{
+    stop();now=+e.target.value;deck.seek(now*active().speed);
+    if(source instanceof HTMLVideoElement)await seekFrame(source,now%source.duration);
+    paint();
+  };
+  $('aspect').onchange=e=>{
+    const mode=e.target.value;cv.width=mode==='portrait'?540:960;cv.height=mode==='wide'?540:960;cv.classList.toggle('portrait',mode!=='wide');paint();
+  };
+  $('spectrum25').onchange=e=>{v25.style=e.target.value;save()};
+  async function read25(op,accept){
+    if(native)return request(op);
+    const file=document.createElement('input');file.type='file';file.accept=accept;
+    return new Promise((resolve,reject)=>{
+      file.oncancel=()=>resolve(null);
+      file.onchange=async()=>{
+        try{
+          const f=file.files[0];if(!f)return resolve(null);
+          if(op==='readLyrics')return resolve(await f.text());
+          if(op==='readFont')return resolve(binary64(new Uint8Array(await f.arrayBuffer())));
+          resolve({url:URL.createObjectURL(f)});
+        }catch(e){reject(e)}
+      };
+      file.click();
+    });
+  }
+  function add(kind,image){
+    if(v25.layers.length>=8)return issue('Use up to eight layers.');
+    const size=kind==='text'?8:33;
+    selection=v25.layers.push({kind,image,text:'Your title',font:'Manrope',color:'#ffffff',outline:true,glow:false,spin:kind==='vinyl',
+      pulse:kind==='vinyl',x:50,y:50,x2:50,y2:50,size,size2:size,opacity:100,start:0,end:num25(length),enter:'none'})-1;
+    panel();save();
+  }
+  $('type25').onclick=()=>add('text');
+  $('vinyl25').onclick=()=>add('vinyl');$('tape25').onclick=()=>add('tape');
+  $('logo25').onclick=async()=>{
+    try{
+      const info=await read25('picture','image/png,image/jpeg,image/webp');if(!info)return;
+      const image=new Image();image.src=info.url;await image.decode();
+      if(image.width*image.height>12000000)throw Error('Choose an image below 12 megapixels.');
+      add('image',image);
+    }catch(e){issue(e.message)}
+  };
+  $('font25').onclick=async()=>{
+    try{
+      const bytes=await read25('readFont','.ttf,.otf,.woff2');if(!bytes)return;
+      const font=new FontFace('DriftCustom',Uint8Array.from(atob(bytes),c=>c.charCodeAt(0)).buffer);
+      await font.load();
+      for(const f of [...document.fonts])if(f.family==='DriftCustom')document.fonts.delete(f);
+      document.fonts.add(font);typefaces.DriftCustom='Custom';
+      if(v25.layers[selection]?.kind==='text')v25.layers[selection].font='DriftCustom';
+      panel();save();issue('Font loaded for this session.');
+    }catch(e){issue(e.message)}
+  };
+  function panel(){
+    const l=v25.layers[selection],out=$('layerControls');
+    if(!l){out.replaceChildren();return}
+    const toggles={pulse:'Beat pulse',spin:'Rotate',outline:'Outline',glow:'Glow'};
+    out.innerHTML='<div class="creatorGrid">'+select25('layer25','Layer',v25.layers.map((v,i)=>(i+1)+' · '+layerKinds[v.kind]),selection)+
+      (l.kind==='text'?'<label class="field">Text<input type="text" maxlength="160" id="word25"></label>'+select25('fontStyle','Font',typefaces,l.font):'')+
+      select25('enter25','Entrance',{none:'None',fade:'Fade',rise:'Rise',pop:'Pop'},l.enter)+
+      '<label class="field">Color<input id="color25" type="color" value="'+h(l.color)+'"></label></div>'+
+      '<div class="creatorGrid">'+[['x','X %'],['y','Y %'],['size','Size %'],['opacity','Opacity %'],['start','Start'],['end','End']].map(([k,label])=>field25('v_'+k,label,l[k],k==='size'?1:0,['start','end'].includes(k)?86400:100)).join('')+'</div>'+
+      '<details><summary>End keyframe</summary><div class="creatorGrid">'+['x','y','size'].map(k=>field25('v_'+k+'2','End '+k+' %',l[k+'2'],k==='size'?1:0,100)).join('')+'</div></details>'+
+      '<div class="tools">'+Object.entries(toggles).map(([key,label])=>'<label><input type="checkbox" id="v_'+key+'" '+(l[key]?'checked':'')+'> '+label+'</label>').join('')+'</div>'+
+      buttons25({front25:'Bring forward',removeLayer:'Remove layer'});
+    $('layer25').onchange=e=>{selection=+e.target.value;panel()};
+    $('front25').onclick=()=>{v25.layers.splice(selection,1);selection=v25.layers.push(l)-1;panel();save()};
+    $('removeLayer').onclick=()=>{v25.layers.splice(selection,1);selection=0;panel();save()};
+    if($('word25')){$('word25').value=l.text;$('word25').oninput=e=>{l.text=e.target.value;save()};$('fontStyle').onchange=e=>{l.font=e.target.value;save()}}
+    $('enter25').onchange=e=>{l.enter=e.target.value;save()};
+    $('color25').oninput=e=>{l.color=e.target.value;save()};
+    for(const input of out.querySelectorAll('[id^="v_"]')){
+      const k=input.id.slice(2);
+      input.onchange=()=>{
+        if(input.type==='checkbox')l[k]=input.checked;
+        else{
+          const n=clamp(+input.value,+input.min,+input.max);
+          if(l[k+'2']===l[k]){l[k+'2']=n;$('v_'+k+'2').value=n}
+          input.value=l[k]=n;
+        }
+        save();
+      };
+    }
+  }
+  cv.onpointerdown=e=>{
+    const l=v25.layers[selection];if(!l)return;
+    cv.setPointerCapture(e.pointerId);
+    const rect=cv.getBoundingClientRect(),start=position25(l,now),original={...l};
+    cv.onpointermove=v=>{
+      if(!cv.hasPointerCapture(v.pointerId))return;
+      for(const [k,n] of [['x',(v.clientX-rect.left)*100/rect.width],['y',(v.clientY-rect.top)*100/rect.height]]){
+        for(const field of [k,k+'2'])$('v_'+field).value=l[field]=num25(clamp(original[field]+n-start[k],0,100));
+      }
+      paint();
+    };
+    cv.onpointerup=cv.onpointercancel=()=>{cv.onpointermove=null;save()};
+  };
+  function playlist(){
+    $('sceneList').innerHTML=v25.scenes.map((n,i)=>'<button class="secondary" data-cut="'+i+'">'+h(scenes[n])+' ×</button>').join('');
+    $('sceneList').querySelectorAll('button').forEach((b,i)=>b.onclick=()=>{v25.scenes.splice(i,1);playlist();save()});
+    for(const n of v25.scenes)if(!sceneImages.has(n)){
+      const img=new Image();img.onload=paint;img.src=art[n];sceneImages.set(n,img);
+    }
+  }
+  $('sceneAdd').onclick=()=>{if(v25.scenes.length<12){v25.scenes.push(+$('scene25').value);playlist();save()}};
+  for(const [k,id] of [['period','period25'],['fade','fade25'],['lyricY','lyricY'],['lyricSize','lyricSize']]){
+    const el=$(id);el.onchange=()=>{el.value=v25[k]=clamp(+el.value,+el.min,+el.max);save()};
+  }
+  $('lyricColor').oninput=e=>{v25.lyricColor=e.target.value;save()};
+  $('karaoke25').onchange=e=>{v25.karaoke=e.target.checked;save()};
+  const stamp=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+(x%60).toFixed(3).padStart(6,'0');
+  const box=$('subtitles25');
+  const asSrt=x=>String(Math.floor(x/3600)).padStart(2,'0')+':'+stamp(x%3600).replace('.',',');
+  box.value=v25.lyrics.map((l,i)=>(i+1)+'\n'+asSrt(l.start)+' --> '+asSrt(l.end)+'\n'+l.text).join('\n\n');
+  function applyText(){
+    try{v25.lyrics=box.value.trim()?lyrics25(box.value):[];save();issue(v25.lyrics.length+' subtitle cues applied.')}
+    catch(e){issue(e.message)}
+  }
+  $('readText25').onclick=async()=>{
+    try{const s=await read25('readLyrics','.srt,.lrc,text/plain');if(s){box.value=s;applyText()}}catch(e){issue(e.message)}
+  };
+  $('stamp25').onclick=()=>{
+    const line=$('line25').value.trim();if(!line)return issue('Type a line first.');
+    box.value+=(box.value.includes('-->')?'\n\n'+asSrt(now)+' --> '+asSrt(now+3)+'\n':'\n['+stamp(now)+'] ')+line;
+    $('line25').value='';applyText();
+  };
+  $('useText25').onclick=applyText;
+  $('poster25').onclick=async()=>{
+    try{
+      paint();const url=cv.toDataURL('image/jpeg',.95);
+      if(native){if(await request('thumbnail',{data:url.split(',')[1]}))issue('Thumbnail saved.')}
+      else{const a=document.createElement('a');a.href=url;a.download='Drift.jpg';a.click()}
+    }catch(e){issue(e.message)}
+  };
+  $('clearDesign').onclick=()=>{
+    if(!confirm('Remove this design’s layers, scenes and subtitles?'))return;
+    v25.lyrics=[];v25.layers=[];v25.scenes=[];v25.style='none';box.value='';$('spectrum25').value='none';panel();playlist();save();
+  };
+  $('finishCreator').onclick=()=>dialog.close();
+  panel();playlist();paint();
+}
+document.addEventListener('DOMContentLoaded',restore25,{once:true});

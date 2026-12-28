@@ -75,8 +75,16 @@ final class ReleaseInfo {
     }
     void download(File file) throws Exception {
         MessageDigest sha=MessageDigest.getInstance("SHA-256");
-        try(OutputStream output=new DigestOutputStream(new FileOutputStream(file),sha)){
-            fetch(RELEASES+"download/v"+version+"/Drift.apk",output,size);
+        for(int attempt=0;;attempt++){
+            try(OutputStream output=new DigestOutputStream(new FileOutputStream(file),sha)){
+                fetch(RELEASES+"download/v"+version+"/Drift.apk",output,size);
+                if(file.length()!=size)throw new EOFException();
+                break;
+            }catch(IOException ex){
+                if(attempt!=0||Thread.currentThread().isInterrupted())throw ex;
+                sha.reset();
+                Thread.sleep(1200);
+            }
         }
         if(file.length()!=size || !String.format(java.util.Locale.ROOT,"%064x",new BigInteger(1,sha.digest())).equals(hash))
             throw new SignatureException();

@@ -116,7 +116,17 @@ sealed class Updates {
             staged=Application.ExecutablePath+"."+Guid.NewGuid().ToString("N")+".part";
             await Task.Run(()=>{
                 using(var file=new FileStream(staged,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None)){
-                    Fetch(Releases+"download/v"+version+"/Drift.exe",file,r.Length);
+                    for(int attempt=0;;attempt++){
+                        try{
+                            Fetch(Releases+"download/v"+version+"/Drift.exe",file,r.Length);
+                            if(file.Length!=r.Length)throw new EndOfStreamException();
+                            break;
+                        }catch(Exception ex){
+                            if(canceled||attempt!=0||!(ex is WebException||ex is IOException))throw;
+                            file.SetLength(0);file.Position=0;
+                            System.Threading.Thread.Sleep(1200);
+                        }
+                    }
                     file.Flush(true);Verify(file,r);
                 }
                 if(!r.Version.Equals(AssemblyName.GetAssemblyName(staged).Version))throw new InvalidDataException();
