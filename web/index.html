@@ -1,0 +1,82 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0d0b17">
+<title>Drift — Music remix studio &amp; visualizer</title>
+<meta name="description" content="Remix songs, design beat-reactive visuals and export music videos for free on Windows, Android and iPhone. Try Drift in your browser.">
+<link rel="icon" href="mark.svg">
+<link rel="preload" as="image" href="coast.webp">
+<link rel="stylesheet" href="site.css">
+<script src="site.js" defer></script>
+</head>
+<body>
+<svg width="0" height="0" aria-hidden="true" class="defs"><defs>
+<symbol id="down" viewBox="0 0 24 24"><path d="M12 3v12m-5-5 5 5 5-5M4 14v5q0 2 2 2h12q2 0 2-2v-5"/></symbol>
+<symbol id="arrow" viewBox="0 0 24 24"><path d="M5 12h14m-6-6 6 6-6 6"/></symbol>
+<symbol id="play" viewBox="0 0 24 24"><path fill="currentColor" stroke-width="2.8" d="M6 4.5 19 12 6 19.5Z"/></symbol>
+<symbol id="pause" viewBox="0 0 24 24"><path stroke-width="4" d="M8 5v14m8 0V5"/></symbol>
+</defs></svg>
+<header><div class="wrap nav">
+<a class="brand" href="#home"><img width="42" height="38" alt="" src="mark.svg">Drift</a>
+<nav id="menu"><a href="#studio">Studio</a><a href="#visuals">Visuals</a><a href="#faq">FAQ</a><a href="https://github.com/HavocProtocol/Drift">GitHub ↗</a></nav>
+<div class="right"><span class="soon" title="Discord server coming soon"><button type="button" disabled aria-label="Join Discord (coming soon)"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M20.2 4.1A20 20 0 0 0 15.3 2.6l-.6 1.3a19 19 0 0 0-5.4 0L8.7 2.6A20 20 0 0 0 3.8 4.1C.6 8.9-.3 13.5.2 18.1a19 19 0 0 0 6 3l1.2-2a11 11 0 0 1-1.9-1l.5-.4a15 15 0 0 0 12 0l.5.4-1.9 1 1.2 2a19 19 0 0 0 6-3c.5-5.4-.9-10-3.6-14ZM8 15.4a2.25 2.55 0 1 1 .01 0Zm8 0a2.25 2.55 0 1 1 .01 0Z" fill-rule="evenodd"/></svg><span>Discord</span></button></span>
+<a class="btn small" href="#download">Download<svg><use href="#down"/></svg></a>
+<button id="toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="menu">☰</button></div>
+</div></header>
+<main>
+<section id="home"><div id="sky"></div><div id="stars"></div>
+<div class="wrap lead">
+<div class="intro">
+<a class="tag" href="https://github.com/HavocProtocol/Drift/releases/latest"><i></i> Drift 2.4.0 is here <svg><use href="#arrow"/></svg></a>
+<h1>Remix music.<br><em>Make it move.</em></h1>
+<p>Shape your sound, animate your artwork, and turn any track into a music video. Free on Windows, Android, and iPhone.</p>
+<div class="actions"><a class="btn" href="#download"><svg><use href="#down"/></svg>Get Drift free</a><button class="ghost" data-play><svg><use href="#play"/></svg><span>Play demo</span></button></div>
+</div>
+<div class="foot"><a href="#studio" class="cue"><svg><use href="#arrow"/></svg>Scroll to explore</a>
+<div class="now"><div class="cover"></div><div><b>Midnight Drive</b><small id="track">Drift original</small></div><canvas width="240" height="76" id="wave" aria-hidden="true"></canvas><button class="circle" data-play aria-label="Play demo"><svg><use href="#play"/></svg></button></div>
+</div></div></section>
+<section id="studio" class="wrap split">
+<div class="reveal"><div class="kicker">01 &nbsp; / &nbsp; The studio</div><h2>Find your<br><em>signature sound.</em></h2>
+<p>Slow down a hook without changing its pitch. Cut to the beat, stack effects, or start with one of 28 presets.</p>
+<p class="tip">Try a mix right here. Press play and move the sliders.</p></div>
+<div class="deck reveal">
+<div class="record"><div></div></div>
+<div class="song"><button class="circle" data-play aria-label="Play demo"><svg><use href="#play"/></svg></button><b>Midnight Drive</b><output id="time">0:00</output></div>
+<input type="range" aria-label="Seek through demo" id="seek" min="0" step=".01" max="42" value="0">
+<div id="mixes" class="chips"><button aria-pressed="true">Original</button><button>Slow + space</button><button>Bass boost</button></div>
+<label>Speed<input id="speed" type="range" min="60" max="150" value="100"><output></output></label>
+<label>Bass<input id="bass" type="range" min="-10" max="10" value="0"><output></output></label>
+<label>Reverb<input id="verb" type="range" min="0" max="80" value="0"><output></output></label>
+<p id="audioError" role="status"></p>
+</div>
+</section>
+<section class="wrap reveal" id="visuals">
+<div class="kicker">02 &nbsp; / &nbsp; Visualizer</div>
+<h2>See the <em>beat.</em></h2>
+<p>Switch scenes as the demo plays. In Drift, add your own photos, GIFs, or videos, then export up to 4K.</p>
+<div class="theatre">
+<div class="scene"></div><div class="scene"></div>
+<canvas id="bars" width="960" height="160" aria-hidden="true"></canvas>
+<div class="controls"><button data-play class="circle" aria-label="Play demo"><svg><use href="#play"/></svg></button><div aria-live="polite"><small id="count">01 / 07</small><b id="name">Sunset Drive</b></div>
+<button id="prev" class="circle" aria-label="Previous scene"><svg><use href="#arrow"/></svg></button><button id="next" class="circle" aria-label="Next scene"><svg><use href="#arrow"/></svg></button></div>
+</div><div id="looks"></div>
+</section>
+<section class="wrap reveal" id="download">
+<div class="kicker">03 &nbsp; / &nbsp; Download</div><h2>Take Drift <em>with you.</em></h2>
+<p>Remix and export as a guest, or sign in with Discord to sync your saved mixes across devices.</p>
+<div class="platforms">
+<a href="https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe"><svg viewBox="0 0 24 24"><path d="M1 3.8l9-1.2v8.6H1zm10.5-1.4L23 1v10.2H11.5zM1 12.7h9v8.7L1 20zm10.5 0H23V23l-11.5-1.4z"/></svg><h3>Windows</h3><p>x64 · WebView2 and .NET 4.8</p><b>Download EXE <svg><use href="#down"/></svg></b></a>
+<a href="https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 17a11 11 0 0 1 22 0ZM7 13a1 1 0 1 0 0 .01Zm10 0a1 1 0 1 0 0 .01Z"/><path stroke="currentColor" d="m4 3 3 5m13-5-3 5"/></svg><h3>Android</h3><p>Android 9+ · 64-bit</p><b>Download APK <svg><use href="#down"/></svg></b></a>
+<a href="https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.ipa"><svg viewBox="0 0 24 24"><rect x="5" y="1" width="14" height="22" rx="3" fill="none" stroke="currentColor"/><path stroke="currentColor" d="M10 19h4"/></svg><h3>iPhone</h3><p>iOS 17+ · Personal signing required</p><b>Unsigned IPA <svg><use href="#down"/></svg></b></a>
+</div><a class="note" href="https://github.com/HavocProtocol/Drift/releases/latest">Release notes and checksums ↗</a></section>
+<section id="faq" class="wrap split reveal"><h2>Questions<em>?</em></h2><div>
+<details><summary>Is Drift free?</summary><p>Yes. All effects, editing tools, and exports are free. Drift+ adds an optional profile badge.</p></details>
+<details><summary>Where does my music go?</summary><p>Guest projects stay on your device. Signing in registers your Discord profile with Drift Home and automatically uploads saved library mixes and account settings. Original tracks and custom backgrounds stay local.</p></details>
+<details><summary>What can I export?</summary><p>MP3, WAV, FLAC, and MP4. Create landscape, square, vertical, or custom videos. Try 720p first on low-memory devices.</p></details>
+<details><summary>How do I install on iPhone?</summary><p>The IPA requires personal signing before installation. Keep the same signing identity for updates. <a href="https://github.com/HavocProtocol/Drift/blob/main/ios/README.md">iPhone guide ↗</a></p></details>
+</div></section></main>
+<footer class="wrap"><a href="#home" class="brand"><img src="mark.svg" width="40" height="36" alt="">Drift</a><a href="https://github.com/HavocProtocol/Drift">Source on GitHub ↗</a><a href="#home">Back to top ↑</a></footer>
+<audio id="audio" src="demo.mp3" preload="none" loop></audio>
+</body></html>
