@@ -2,11 +2,11 @@
 
 Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.4.0.
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.5.0.
 
-## 2.5.0 development preview
+## What's new in 2.5.0
 
-The following changes are in development. All editing and export tools remain free.
+All editing and export tools remain free on Windows and Android.
 
 - **Settings → Performance** adjusts preview quality and battery use. Automatic mode uses a device memory estimate. Low memory reduces preview work and limits advance loading. Start with 720p on a 4 GB laptop. Windows and Android can prefer a hardware video encoder when supported.
 - **Edit audio → Multitrack & automation** combines up to four source files and 32 clips. Drag, split, duplicate, trim, crossfade, set markers and snap to beats. Mute or solo clips, match approximate levels and check peaks with Preview mix. Volume, pan, tape speed and reverb can change from start to end. Tape speed also changes pitch. Other effects include EQ, 8D rotation, tremolo, vibrato, phaser, flanger, vinyl flutter, tape saturation, bitcrusher and telephone. Apply the mix to use it in the studio. In low memory mode, the arrangement including effect tails can last five minutes, with eight minutes of source audio in total.
@@ -59,7 +59,7 @@ Both clients authenticate a small signed release record using the public key bun
 1. Press **Play**, then try **Presets**. Tap a row to listen, filter by mood, search the 28 presets, or mark favorites with a heart. **My presets** lists your saved effects. Use **Share current** to save a JSON file with effects only. Use **Import file** to preview its name and apply it. Save separately to keep it.
 2. In **Studio**, adjust speed, pitch, reverb, echo, bass, treble and stereo width. Double-click a slider to reset it. **Edit audio** opens the waveform. Drag or enter source seconds to keep a range, remove up to 16 sections, and set fades on the result. **Restore original audio** undoes the audio edits. The Equalizer tab adds ten bands, Warmth and Low-pass. **Save preset** remembers effects. **Save** keeps a rendered song or video.
 3. Select **Visuals** to choose a scene or load a JPG, PNG, WebP, GIF or a compatible H.264 MP4. Video backgrounds loop silently and follow the output timeline. The background light, camera motion and scene details follow the audio. In **Settings**, toggle the beat effects, particles, spectrum and dancing headphone cat independently. Reduce motion simplifies the live preview and skips the opening sequence. The startup sound has its own switch.
-4. **Export** works for guests and signed-in users. Choose MP3 at 320 kbps, WAV, FLAC, or MP4 at 720p, 1080p, 1440p or 2160p (4K). MP4 supports 16:9 and 9:16 with H.264, 30 frames per second and stereo AAC. It uses the processed audio to drive the animated scene, dancing cat and spectrum according to your selections. The interface is excluded. Reduce motion affects the preview only.
+4. **Export** works for guests and signed-in users. Choose MP3, WAV, FLAC, M4A or MP4. Windows also supports WebM. For MP4, choose 24, 30 or 60 fps and a size up to 2160p (4K). Drift uses the processed audio to animate the scene, dancing cat and spectrum. The interface stays out of the video. Reduce motion affects the preview only.
 5. **Save** requires sign-in. It renders an MP3 or MP4 into **Library**. Tap a saved item to play it or use the download button for a copy. The library stores finished media. Keep original tracks and presets if you want to remix them later.
 6. Open two or more of your tracks. In **Track queue** or **Export**, choose **Batch export**. Pick 2–50 tracks and a format. Drift processes them sequentially using the same effects and visual. Only the current track uses its cuts, trim and fades. Both platforms save one ZIP. Batch exports stay on your device.
 
