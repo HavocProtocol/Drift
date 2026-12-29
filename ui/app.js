@@ -110,6 +110,16 @@ function toast(msg, ms = 2600) {
 }
 const dialog = $("dialog"),
   inner = $("inner");
+// The shared dialog dispatches close asynchronously. An old close must not
+// tear down the editor which has just taken its place.
+function onPanelClose(panel,cleanup){
+  function close(){
+    if(dialog.open&&panel.isConnected)return;
+    dialog.removeEventListener('close',close);
+    cleanup();
+  }
+  dialog.addEventListener('close',close);
+}
 let locked = false;
 function popup(title, code) {
   dialog.classList.remove("creatorWide");
@@ -705,14 +715,10 @@ function watchLibraryPlayer(el,item){
   libraryPlayer={el,name:item.name,seconds:item.seconds};
   const sync=()=>{if(libraryPlayer?.el===el)publishMedia()};
   for(const event of ["play","pause","loadedmetadata","seeked","ended"])el.addEventListener(event,sync);
-  // A previous dialog's close event can arrive after the preview has opened.
-  function closePreview(){
-    if(dialog.open&&el.isConnected)return;
-    dialog.removeEventListener("close",closePreview);
+  onPanelClose(el,()=>{
     if(libraryPlayer?.el===el){libraryPlayer=null;post("mediaStateClear")}
     el.pause();el.removeAttribute("src");el.load();
-  }
-  dialog.addEventListener("close",closePreview);
+  });
 }
 if(mobile){
   window.driftTransport=(op,ms=0)=>{
@@ -731,6 +737,7 @@ if(mobile){
       transport();return;
     }
     if(loading||locked||scrubbing||!deck.buf)return;
+    if(dialog.open&&$('layers25'))return;
     if(op==="play")deck.play();
     else if(op==="seek")deck.seek(ms*active().speed/1000);
     else if(op==="forward"||op==="rewind"){skip(op==="forward"?10:-10);return}
@@ -855,6 +862,7 @@ function skip(seconds) {
 $("rew").onclick = () => skip(-10);
 $("fwd").onclick = () => skip(10);
 $("play").onclick = () => {
+  if(dialog.open&&$('layers25'))return;
   if (deck.playing) deck.pause();
   else deck.play();
   transport();
@@ -1005,7 +1013,8 @@ function showQueue() {
     (b) =>
       (b.onclick = () => {
         const j = +b.dataset.remove;
-        cancelNext();queue.splice(j, 1);
+        const before=queue.slice();
+        cancelNext();queue.splice(j, 1);remapSources(before);
         if (index > j) index--;
         transport();
         showQueue();
@@ -1120,10 +1129,14 @@ function paint(t) {
 }
 function advance() {
   if (deck.playing) {
-    automaticAdvance();
+    // Creator timing belongs to this track. Never start a queued track or a
+    // crossfade behind the editor, even during background playback on Android.
+    const creating=dialog.open&&$('composer');
+    if(!creating)automaticAdvance();
     if(visual===7)syncMovie();
     if (deck.time >= deck.length && !deck.loop) {
       deck.pause();
+      if(creating){transport();return}
       deck.seek(0);
       transport();
       const n=nextIndex(1);if(n>=0)loadTrack(n,true);
@@ -1136,7 +1149,7 @@ setInterval(() => {
 function frame(t) {
   requestAnimationFrame(frame);
   advance();
-  if (locked || document.body.classList.contains("browsing")) return;
+  if (locked || document.body.classList.contains("browsing") || (dialog.open&&$('composer'))) return;
   if (!reduced || deck.playing || !last) paint(t);
 }
 document.addEventListener("visibilitychange", () => {

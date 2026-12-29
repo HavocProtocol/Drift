@@ -38,6 +38,19 @@ module.exports=async function check24(browser,url,phase){
       await page.reload();
       await page.waitForFunction(()=>!restoringList&&deck.buf);
       assert.ok(await page.evaluate(()=>index===1&&!deck.playing&&Math.abs(deck.length-2)<.001&&arrangements.get(queue[index])?.clips.length===2));
+      await page.evaluate(()=>layers25());
+      await page.click('#dup25');
+      await page.click('#dismiss');
+      await page.reload();
+      await page.waitForFunction(()=>!restoringList&&deck.buf);
+      await page.evaluate(()=>layers25());
+      await page.waitForFunction(()=>!arrangementBusy);
+      assert.equal(await page.locator('.region').count(),3);
+      assert.equal(await page.evaluate(()=>deck.length),2);
+      await page.evaluate(()=>window.driftTransport('previous'));
+      await page.waitForFunction(()=>!loading);
+      assert.equal(await page.evaluate(()=>index),1,'Media buttons must not swap out the active editor source');
+      await page.click('#dismiss');
       await page.evaluate(()=>{
         const saved=get('listening',null);
         saved.mix.names[0]='Unavailable fixture';

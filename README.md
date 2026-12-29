@@ -15,7 +15,9 @@ The following changes are in development. All editing and export tools remain fr
 
 With playback restoration enabled, Drift rebuilds the last applied mix from the original queue when it reopens. Keep the same files available. Unapplied layer edits, the current video design and up to ten export settings stay on this device. Reopen Multitrack to review the draft. Reopen custom images and fonts after restarting. The design applies across tracks until you clear it. Queued jobs use the current mix and ask for a destination when opened. Interrupted exports restart from the beginning. Save a rendered mix to share the result through your library.
 
-In Video creator, **Album art** appears when a supported track has an embedded cover. **Word glow** divides each subtitle interval evenly between words. Use **Line sweep** for continuous highlighting.
+**Multitrack** keeps up to 40 undo and redo steps while the panel is open. Removing the last clip for an extra source frees its slot. Keep the source in the queue so Undo can reload it. Reordering the queue moves saved export settings and the current draft with their source tracks. If you remove a required track, create a new export job after adding it back.
+
+In Video creator, **Album art** appears when a supported track has an embedded cover. **Word glow** follows inline word timestamps in enhanced LRC files. It divides a line evenly when it has only line timing. Use **Line sweep** for continuous highlighting. The creator stays on the current track when the preview ends.
 
 ## 2.4.0 features
 
@@ -129,10 +131,10 @@ For developers, extract the source ZIP and run the following in PowerShell 7 on 
 
 - `.\build.ps1` builds `bin\Drift.exe` with the .NET Framework x64 compiler and bundled WebView2 SDK libraries.
 - `.\build.ps1 -Preview` builds `bin\Drift-Preview.exe` with an isolated Windows profile and updates disabled. `.\tools\test-android.ps1` builds Drift Preview in the separate Android QA package. Stay signed out to try local editing with the demo. Signing in to either preview connects to the live service.
-- `node tools/check-ui.cjs --25` tests the mixer, video creator, local queue and render controls in a temporary browser profile. `.\verify.ps1` checks the native Windows host, including standalone encoder extraction and media formats. Run `.\tools\benchmark.ps1 -Runs 1` separately to measure playback and two short video exports.
+- `node tools/check-ui.cjs --25` tests the mixer, undo and redo, queued exports, caption recovery, the video creator and GIF timing in a temporary browser profile. It uses FFmpeg on PATH for a short animation fixture. Run `node tools/check-ui.cjs --24 resume` for queue and draft restoration with a simulated Android bridge. Run `.\tools\benchmark.ps1 -Runs 1` separately to measure playback and two short video exports.
 - To compare the preview modes on one Windows device, run `.\tools\benchmark.ps1 -Runs 1 -LowMemory` after the default benchmark. This selects Low memory in the temporary profile. Both runs check the same output sizes, audio duration and frame counts.
 - `node tools/check-transfer.mjs` also checks two saves, downloads and server storage against a temporary loopback service.
-- `.\verify.ps1` builds an isolated test executable. It generates fixtures from the included demo and checks playback, five exports, guest restrictions, account creation and login, Library save, local sync startup and QR decoding. It requires FFmpeg and ffprobe.
+- `.\verify.ps1` builds an isolated test executable. It generates fixtures from the included demo and checks playback, six export formats, guest restrictions, Library save, local sync startup and QR decoding. It requires FFmpeg and ffprobe.
 - `.\tools\test-android.ps1` builds a separately signed QA package with SDK Platform 36, Build Tools 36.0.0 and a JDK such as Temurin 21. It uses the bundled encoder archives. Use ANDROID_HOME and JAVA_HOME or pass -SdkDir and -JavaDir.
 - Production releases require the maintainer’s offline Android credentials, reference APK and separate update key. See [Releasing Drift](RELEASING.md).
 

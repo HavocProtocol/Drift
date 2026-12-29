@@ -190,7 +190,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
   if(!source)throw Error('Select a visual before saving a video.');
   const movie=source instanceof HTMLVideoElement,wasAt=source.currentTime;
   if(movie)source.pause();else await source.decode();
-  let gif=null,frame=null,until=0,gi=0;
+  let gif=null,frame=null,until=0,gi=0,loopDuration=0;
   if(!v25.scenes.length&&!movie&&visual===7&&window.ImageDecoder){
     const res=await fetch(source.src);const blob=await res.blob();
     if(blob.type==='image/gif'){gif=new ImageDecoder({type:'image/gif',data:await blob.arrayBuffer()});await gif.tracks.ready}
@@ -244,8 +244,20 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
       if(runningJob)await runningJob.step(check);
       let t=i/fps+(opt.start||0)/active().speed;
       if(movie&&!v25.scenes.length)await seekFrame(source,t%source.duration);
-      if(gif&&t>=until){
-        do{frame?.close();frame=(await gif.decode({frameIndex:gi})).image;until+=Math.max(.02,(frame.duration||100000)/1e6);gi=(gi+1)%gif.tracks.selectedTrack.frameCount}while(t>=until)
+      if(gif){
+        // Frame durations can differ. Measure one full loop in microseconds,
+        // then jump over whole loops before a late clip without caching images.
+        const target=Math.round(t*1e6);
+        while(target>=until){
+          check();frame?.close();
+          frame=(await gif.decode({frameIndex:gi})).image;
+          until+=Math.max(20000,frame.duration||100000);
+          gi=(gi+1)%gif.tracks.selectedTrack.frameCount;
+          if(gi===0&&!loopDuration){
+            loopDuration=until;
+            if(target>=until)until+=Math.floor((target-until)/loopDuration)*loopDuration;
+          }
+        }
       }
       scenery(c,W,H,t,map.sample(i/fps),visual,frame||source,options,true);
       if(enc){

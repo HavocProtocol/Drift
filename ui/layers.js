@@ -138,10 +138,12 @@ function layers25(){
   const buffers=[source],refs=[track],durationLimit=compactMemory?300:limit;
   let selected=0,pos=0,span=1,preview=null,busy=false;
   const clips=[clip25(0,source,0)],markers=[];
+  const undo=[],redo=[];
+  let current=null;
   const originalEdit=previous?previous.edit:audioEdit;
   const originalSource=previous?previous.source:editSource;
   popup('Multitrack', '<div id="layers25"><p>Drag a clip to move it. Select a clip to adjust its sound. Times are in seconds.</p>'+
-    '<div id="arrange"></div><div class="clipTools"><small id="clock25"></small><label><input type="checkbox" id="snap25"> Snap to beats</label></div>'+
+    '<div id="arrange"></div><div class="clipTools"><button id="undo25" class="subbtn" disabled>Undo</button><button id="redo25" class="subbtn" disabled>Redo</button><small id="clock25"></small><label><input type="checkbox" id="snap25"> Snap to beats</label></div>'+
     '<input type="range" min="0" step=".01" value="0" id="head25" aria-label="Playhead">'+
     '<div class="creatorGrid"><label class="field">Source<select id="source25"></select></label><button class="secondary" id="add25">Add at playhead</button><button class="secondary" id="import25">Import audio</button></div>'+
     buttons25({split25:'Split',dup25:'Duplicate',mute25:'Mute',solo25:'Solo',remove25:'Remove',cue25:'Add marker',cross25:'Crossfade',match25:'Match levels'})+
@@ -154,12 +156,12 @@ function layers25(){
     if(preview){preview.stop();preview.disconnect();preview=null}
     if($('preview25'))$('preview25').textContent='Preview mix';
   }
-  dialog.addEventListener('close',()=>{
+  onPanelClose(panel,()=>{
     stop();
     // Detached editor callbacks otherwise keep every decoded layer alive.
     buffers.length=0;
     panel.remove();
-  },{once:true});
+  });
   function alert25(err){if(panel.isConnected)$('issue25').textContent=err.message||String(err)}
   function wrap(fn){
     return async()=>{
@@ -185,9 +187,45 @@ function layers25(){
     if(!shouldRemember()||busy||!panel.isConnected||!dialog.open)return;
     const ids=refs.map(t=>queue.indexOf(t));
     if(ids.some(i=>i<0||i>=50))return;
-    put('layerDraft',{ids,names:refs.map(t=>t.name),clips,markers});
+    put('layerDraft',{ids,names:refs.map(t=>t.name),clips,markers,edit:originalEdit});
     saveListening();
   }
+  // History holds decisions and queue references only. Removing the last clip
+  // for a secondary source frees its PCM and its slot, even while undo is available.
+  function remember(){
+    const data=JSON.stringify({clips,markers});
+    if(current?.data===data)current.selected=selected;
+    else{
+      if(current){
+        undo.push(current);if(undo.length>40)undo.shift();
+        redo.length=0;store();
+      }
+      current={data,refs:refs.slice(),selected};
+    }
+    $('undo25').disabled=!undo.length;$('redo25').disabled=!redo.length;
+  }
+  async function recall(from,to){
+    if(!from.length)return;
+    stop();
+    const next=from[from.length-1],data=JSON.parse(next.data);
+    await work(async()=>{
+      const audio=[];
+      let seconds=0;
+      for(const t of next.refs){
+        const buf=buffers[refs.indexOf(t)]||await decodeTrack(t);
+        seconds+=buf.duration;
+        if(seconds>(compactMemory?480:limit*2)&&audio.length)throw Error('Use shorter clips on this device.');
+        audio.push(buf);
+      }
+      if(data.clips.some(c=>c.to>audio[c.source].duration+.001))throw Error('A source has changed.');
+      refs.splice(0,refs.length,...next.refs);buffers.splice(0,buffers.length,...audio);
+      clips.splice(0,clips.length,...data.clips);markers.splice(0,markers.length,...data.markers);
+      to.push(current);current=from.pop();selected=current.selected;
+    });
+    draw();store();
+  }
+  $('undo25').onclick=wrap(()=>recall(undo,redo));
+  $('redo25').onclick=wrap(()=>recall(redo,undo));
   function sources(){
     $('source25').innerHTML=queue.map((t,i)=>'<option value="'+i+'">'+h(t.name)+'</option>').join('');
     $('source25').value=String(index);
@@ -237,7 +275,7 @@ function layers25(){
     });
     $('cues25').innerHTML=markers.map((v,i)=>'<button class="subbtn" data-marker="'+i+'">◆ '+num25(v)+' s ×</button>').join('');
     $('cues25').querySelectorAll('button').forEach((b,i)=>b.onclick=wrap(()=>{at(markers[i]);markers.splice(i,1);draw()}));
-    at(pos);store();
+    at(pos);remember();
   }
   function draw(){
     const a=clips[selected];
@@ -279,13 +317,21 @@ function layers25(){
   }
   async function work(fn){
     controls(true);
-    try{await fn()}finally{controls(false);if(panel.isConnected){$('issue25').textContent='';store()}}
+    try{await fn()}finally{controls(false);if(panel.isConnected)$('issue25').textContent=''}
   }
   const commands={
     split25:a=>{if(clips.length>=32)throw Error('Keep up to 32 clips.');append(split25(a,pos))},
     dup25:a=>append({...a,start:end25(a)}),
     mute25:a=>a.muted=!a.muted,solo25:a=>a.solo=!a.solo,
-    remove25:()=>{if(clips.length>1){clips.splice(selected,1);selected=0}},
+    remove25:()=>{
+      if(clips.length===1)return;
+      const [removed]=clips.splice(selected,1);selected=0;
+      const id=removed.source;
+      if(id&&clips.every(c=>c.source!==id)){
+        refs.splice(id,1);buffers.splice(id,1);
+        for(const c of clips)if(c.source>id)c.source--;
+      }
+    },
     cue25:()=>{if(markers.length<32&&!markers.includes(pos))markers.push(pos)},
     cross25:a=>{
       const left=clips.filter(b=>b!==a&&b.start<=a.start).sort((x,y)=>end25(y)-end25(x))[0];
@@ -297,7 +343,10 @@ function layers25(){
       const levels=buffers.map(level25);
       for(const b of clips)b.level=b.endLevel=Math.min(200,Math.round(100*levels[0].rms/Math.max(.00001,levels[b.source].rms)));
     },
-    add25:()=>work(async()=>{const id=await resolve(queue[+$('source25').value]);append(clip25(id,buffers[id],freeLane(),snap(pos)))})
+    add25:()=>work(async()=>{
+      if(clips.length>=32)throw Error('Keep up to 32 clips.');
+      const id=await resolve(queue[+$('source25').value]);append(clip25(id,buffers[id],freeLane(),snap(pos)));
+    })
   };
   for(const [k,fn] of Object.entries(commands))$(k).onclick=wrap(async()=>{stop();await fn(clips[selected]);draw()});
   $('head25').oninput=e=>{stop();at(+e.target.value)};
@@ -343,7 +392,10 @@ function layers25(){
   $('reset25').onclick=wrap(async()=>{stop();await work(()=>use(source,true));put('layerDraft',null)});
   sources();
   const draft=shouldRemember()?get('layerDraft',null):null;
-  const local=previous||((draft?.ids?.[0]===index&&draft.ids.every((id,i)=>queue[id]?.name===draft.names[i]))?{...draft,refs:draft.ids.map(i=>queue[i])}:null);
+  const matches=Array.isArray(draft?.ids)&&draft.ids[0]===index&&
+    draft.ids.every((id,i)=>queue[id]&&queue[id].name===draft.names?.[i])&&
+    (!Object.hasOwn(draft,'edit')||JSON.stringify(draft.edit)===JSON.stringify(originalEdit));
+  const local=matches?{...draft,refs:draft.ids.map(i=>queue[i])}:previous;
   async function restore(){
     if(local){
       try{
@@ -353,7 +405,7 @@ function layers25(){
           if(local.clips.some(c=>!buffers[c.source]||c.to>buffers[c.source].duration+.001||!Number.isInteger(c.lane)||c.lane<0||c.lane>3))throw Error('A source has changed.');
           clips.splice(0,1,...structuredClone(local.clips));markers.push(...local.markers);
         });
-      }catch(e){alert25(e)}
+      }catch(e){refs.length=buffers.length=1;alert25(e)}
     }
     if(panel.isConnected)draw();
   }

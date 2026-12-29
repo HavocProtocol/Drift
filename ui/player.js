@@ -43,8 +43,27 @@ function checkSleep(){
 }
 function reorderTrack(from,to){
   if(!queue[from]||!queue[to]||from===to||locked||loading)return;
-  const current=queue[index];cancelNext();
-  queue.splice(to,0,queue.splice(from,1)[0]);index=queue.indexOf(current);transport();
+  const current=queue[index],before=queue.slice();cancelNext();
+  queue.splice(to,0,queue.splice(from,1)[0]);index=queue.indexOf(current);
+  remapSources(before);transport();
+}
+// Local jobs and drafts store queue positions, never native paths. Map by object
+// identity while both orders are available. A removed source stays unavailable,
+// even if another track with the same display name takes its former position.
+function remapSources(before){
+  if(!shouldRemember())return;
+  function locate(i,name){
+    const track=before[i];
+    return track&&track.name===name?queue.indexOf(track):-1;
+  }
+  const draft=get('layerDraft',null);
+  if(Array.isArray(draft?.ids)&&Array.isArray(draft.names)){
+    draft.ids=draft.ids.map((i,k)=>locate(i,draft.names[k]));
+    put('layerDraft',draft);
+  }
+  const list=jobs();
+  for(const job of list)for(const source of job.sources)source.index=locate(source.index,source.name);
+  if(list.length)put('renderQueue',list);
 }
 function saveListening(){
   if(restoringList||!queue[index]||!shouldRemember()||loading)return;
@@ -85,6 +104,7 @@ async function resumeListening(){
         const selected=items[s.selected];
         if(selected){
           queue=items.filter(Boolean);
+          if(queue.length!==items.length)remapSources(items);
           recently=(s.recent||[]).map(i=>items[i]).filter(Boolean);
           if(await loadTrack(queue.indexOf(selected),false,true)){
             try{
@@ -226,6 +246,7 @@ function automaticAdvance(){
   }).catch(()=>{ /* normal end-of-track fallback */ });
 }
 function jumpTrack(delta){
+  if(dialog.open&&($('layers25')||$('composer')))return;
   const n=nextIndex(delta);
   if(n>=0&&!loading&&!locked)return loadTrack(n,deck.playing);
 }

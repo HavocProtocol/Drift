@@ -102,7 +102,124 @@ module.exports=async(browser,url)=>{
     $('pauseJob').click();await p;dialog.close();return ok&&done;
   });
   assert.ok(paused);
+  await checkRecovery(p);
+  await checkCreator(p);
+  await checkGifClip(p);
   assert.deepEqual(errors,[]);
-  console.log('2.5 layers, timed effects, clip split, waveform mixer, caption and spectrum compositor, SRT/LRC, mobile width, quality controls, pause and queue passed');
+  console.log('2.5 layers, undo/redo, moved sources, clip split, effects, compositor, large drafts, SRT/LRC, mobile width, quality controls, paused queue and GIF clip timing passed');
  }finally{await p.close()}
 };
+
+async function checkRecovery(p){
+  p.setDefaultTimeout(15000);
+  const open=async()=>{
+    await p.evaluate(async()=>{
+      // A previous panel's close event may arrive after another panel has opened.
+      popup('Temporary','');dialog.close();layers25();
+      await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+      if(!$('layers25'))throw Error('A stale close event dismissed the new mixer');
+    });
+    await p.waitForFunction(()=>!!$('layers25')&&!arrangementBusy);
+  };
+  const close=async()=>{
+    await p.click('#dismiss');
+    await p.waitForFunction(()=>!$('layers25'));
+  };
+  await open();
+  await p.click('#dup25');
+  await close();
+  // A same-name neighbour must never become the target of the saved job.
+  const moved=await p.evaluate(()=>{
+    queue.push({key:23,name:queue[index].name,url:'demo.mp3',format:'MP3'});
+    reorderTrack(0,1);
+    return [jobs()[0].sources[0].index,get('layerDraft',null).ids[0]];
+  });
+  await open();
+  const reopened=await p.locator('.region').count();
+  assert.deepEqual({moved,reopened},{moved:[1,1],reopened:3});
+  await p.click('#remove25');
+  await p.waitForFunction(()=>document.querySelectorAll('.region').length===2);
+  await p.click('#undo25');
+  await p.waitForFunction(()=>document.querySelectorAll('.region').length===3);
+  await p.click('#redo25');
+  await p.waitForFunction(()=>document.querySelectorAll('.region').length===2);
+  await p.evaluate(async()=>{
+    $('source25').value='0';
+    await $('add25').onclick();
+    if($('issue25').textContent)throw Error($('issue25').textContent);
+    await $('remove25').onclick();
+  });
+  const remaining=await p.evaluate(()=>get('layerDraft',null).ids.length);
+  await p.click('#undo25');
+  await p.waitForFunction(()=>!arrangementBusy&&get('layerDraft',{}).ids?.length===2);
+  await p.click('#redo25');
+  await p.waitForFunction(()=>!arrangementBusy&&get('layerDraft',{}).ids?.length===1);
+  await close();
+  assert.equal(remaining,1);
+  await p.evaluate(()=>renderQueue());
+  await p.click('[data-run]');
+  assert.ok(await p.evaluate(()=>index===1&&queue[index].demo&&Math.abs(deck.length-2.25)<.001&&$('fps').value==='24'));
+  await p.click('#dismiss');
+}
+
+async function checkCreator(p){
+  await p.setViewportSize({width:1280,height:720});
+  await p.evaluate(async()=>{
+    popup('Temporary','');dialog.close();videoCreator25();
+    await new Promise(resolve=>dialog.addEventListener('close',resolve,{once:true}));
+    if(!$('composer'))throw Error('A stale close event dismissed the new creator');
+  });
+  const result=await p.evaluate(async()=>{
+    const bounds=$('creatorCanvas').getBoundingClientRect();
+    if(Math.abs(bounds.width-bounds.height*16/9)>1)throw Error('Drag coordinates include letterbox bars');
+    const input=$('subtitles25');
+    input.value='[00:00.00]<00:00.00>First <00:00.25>second<00:01.80>';
+    $('useText25').click();
+    const cue=v25.lyrics[0];
+    const activeWord=highlight25(cue,.26,.26/1.8).text;
+    input.value=Array.from({length:1600},(_,i)=>'['+Math.floor(i/60)+':'+String(i%60).padStart(2,'0')+'.00] '+('test caption '.repeat(6))).join('\n');
+    $('useText25').click();
+    v25.lyrics=[];restore25();
+    $('movieHead').value=2.17;
+    $('movieHead').dispatchEvent(new Event('input'));
+    $('playCreator').click();
+    return {text:cue.text,end:cue.end,activeWord,saved:v25.lyrics.length};
+  });
+  await p.waitForFunction(()=>!deck.playing);
+  assert.equal(await p.evaluate(()=>deck.time),2.25);
+  assert.deepEqual(result,{text:'First second',end:1.8,activeWord:'second',saved:1600});
+  await p.click('#finishCreator');
+  await p.reload();
+  await p.waitForFunction(()=>!restoringList&&deck.buf);
+  assert.equal(await p.evaluate(()=>v25.lyrics[1599]?.start),1599);
+}
+
+async function checkGifClip(p){
+  // Capture the real JPEG fallback at the native bridge. A late clip should
+  // skip whole animation loops and start at the same frame as the early clip.
+  const fixture=require('node:child_process').execFileSync('ffmpeg',[
+    '-v','error','-f','lavfi','-i','testsrc=size=64x48:rate=4:duration=1','-f','gif','pipe:1'
+  ]).toString('base64');
+  const result=await p.evaluate(async b64=>{
+    const image=new Image();
+    const url=URL.createObjectURL(new Blob([Uint8Array.from(atob(b64),c=>c.charCodeAt(0))],{type:'image/gif'}));
+    image.src=url;await image.decode();
+    const send=request,decode=ImageDecoder.prototype.decode;
+    let count=0,indices=[],frames=[];
+    try{
+      ImageDecoder.prototype.decode=function(options){
+        count++;indices.push(options.frameIndex);return decode.call(this,options);
+      };
+      request=async(op,{data})=>{if(op!=='frame'||!data)throw Error('Missing video frame');frames.push(indices.at(-1))};
+      $('back').append(image);visual=7;format='webm';v25.scenes=[];v25.lyrics=[];
+      await renderVideo(beatMap,.125,48,()=>{},()=>{},false,[64,48],null,{start:120.74*active().speed,fps:24});
+      return {count,frames};
+    }finally{
+      request=send;ImageDecoder.prototype.decode=decode;
+      image.remove();URL.revokeObjectURL(url);visual=0;
+    }
+  },fixture);
+  console.log('2.5 late GIF clip',result);
+  assert.deepEqual(result.frames,[2,3,3]);
+  assert.ok(result.count<=8,'Decode at most two GIF loops for this late clip');
+}

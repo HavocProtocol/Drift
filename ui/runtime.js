@@ -108,7 +108,7 @@ function renderQueue(){
   inner.querySelectorAll('[data-run]').forEach(b=>b.onclick=async()=>{
     const job=list[b.dataset.run];
     const sources=job.sources.map(s=>queue[s.index]?.name===s.name?queue[s.index]:null);
-    if(sources.includes(null))return toast('Restore the original queue order or create a new job.');
+    if(sources.includes(null))return toast('A source is missing. Open it again and create a new job.');
     if(sources.length===1&&queue[index]!==sources[0]&&!await loadTrack(queue.indexOf(sources[0])))return;
     format=job.kind;exportDialog(false,sources.length>1?sources:null,job.id);
     for(const el of inner.querySelectorAll('#details select,#details input')){

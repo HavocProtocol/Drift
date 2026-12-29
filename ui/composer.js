@@ -6,6 +6,28 @@ const sceneImages=new Map();
 const layerKinds={text:'Text',image:'Image',vinyl:'Vinyl',tape:'Cassette'};
 const style25={none:'Off',rings:'Frequency rings',mirror:'Mirror',neon:'Neon wave',scope:'Oscilloscope',pulse:'Radial sparks',water:'Liquid',grid:'Pulse grid',stars:'Starfield'};
 const typefaces={Inter:'Inter',Manrope:'Manrope',serif:'Serif',monospace:'Monospace',cursive:'Cursive'};
+let subtitleSource25='';
+// Enhanced LRC uses inline timestamps for the following word or syllable.
+// Keep offsets into the displayed text so punctuation and spacing survive.
+function timedLine25(cue,seconds){
+  const parts=cue.text.split(/<(\d{1,3}:\d{2}(?:[.,]\d{1,3})?)>/g);
+  if(parts.length===1)return cue;
+  let text=parts[0],end=cue.end,ordered=true;
+  const words=text.trim()?[{start:cue.start,at:0}]:[];
+  for(let i=1;i<parts.length;i+=2){
+    const start=seconds(parts[i]),fragment=parts[i+1];
+    if(start<cue.start||start<=(words[words.length-1]?.start??-1))ordered=false;
+    if(fragment.trim())words.push({start,at:text.length});
+    else if(i===parts.length-2&&start>cue.start)end=start;
+    text+=fragment;
+  }
+  cue.text=text.trimEnd().slice(0,400);
+  if(ordered&&words.length){
+    if(end!==undefined)cue.end=end;
+    cue.words=words.filter(w=>w.at<cue.text.length);
+  }
+  return cue;
+}
 function lyrics25(text){
   if(text.length>256000)throw Error('Choose a subtitle file under 256 KB.');
   const cues=[];
@@ -25,13 +47,20 @@ function lyrics25(text){
   }
   const list=cues.filter(c=>Number.isFinite(c.start)&&c.start>=0&&c.start<86400&&(!('end'in c)||c.end>c.start)).sort((a,b)=>a.start-b.start);
   if(!list.length||list.length>3000)throw Error('Use LRC [00:12.50] text or SRT time ranges, up to 3,000 cues.');
-  return list.map((v,i)=>({...v,end:v.end??list[i+1]?.start??v.start+6,text:v.text.slice(0,400)}));
+  return list.map((v,i)=>{
+    if(!('end' in v)&&v.text.includes('<'))timedLine25(v,secs);
+    const end=v.end??list[i+1]?.start??v.start+6;
+    return {...v,end,text:v.text.slice(0,400)};
+  });
 }
 function draft25(){
   if(!shouldRemember())return;
-  const clean={...v25,layers:v25.layers.filter(l=>!l.image)};
-  const text=JSON.stringify(clean);
-  if(text.length<115000)put('composition',clean);
+  // Store the original source once instead of expanding every timestamp into
+  // a JSON cue. Keep previously saved cue arrays readable.
+  const clean={...v25,layers:v25.layers.filter(l=>!l.image),subtitleSource:subtitleSource25};
+  if(subtitleSource25)clean.lyrics=[];
+  try{put('composition',clean)}
+  catch{toast('Not enough local storage to save the video draft.')}
 }
 function restore25(){
   const d=get('composition',null);
@@ -40,6 +69,11 @@ function restore25(){
     v25.layers=v25.layers.filter(l=>l&&['text','vinyl','tape'].includes(l.kind)&&!l.image).slice(0,8);
     v25.scenes=v25.scenes.filter(n=>Number.isInteger(n)&&n>=0&&n<7).slice(0,12);
     v25.lyrics=v25.lyrics.slice(0,3000);
+    subtitleSource25='';
+    if(typeof d.subtitleSource==='string'&&d.subtitleSource){
+      try{v25.lyrics=lyrics25(d.subtitleSource);subtitleSource25=d.subtitleSource}
+      catch{toast('Could not reopen the subtitles. Import the file again.')}
+    }
   }
 }
 function overlayScene25(c,w,h,t){
@@ -166,18 +200,28 @@ function drawLayers25(c,w,h,t,b){
     if(v25.karaoke){
       let left=-wide*.5,width=wide*progress;
       if(v25.wordHighlight&&measured){
-        // LRC and SRT cues give a line interval. Divide it evenly by word.
-        const words=cue.text.match(/\S+\s*/gu)||[],step=progress*words.length;
-        const i=Math.floor(step),before=words.slice(0,i).join(''),ratio=wide/measured;
-        left+=c.measureText(before).width*ratio;
-        width=c.measureText(words[i]||'').width*ratio;
-        c.globalAlpha*=.55+.45*Math.sin(Math.PI*(step-i));
+        const word=highlight25(cue,t,progress),ratio=wide/measured;
+        left+=c.measureText(word.before).width*ratio;
+        width=c.measureText(word.text).width*ratio;
+        c.globalAlpha*=.55+.45*Math.sin(Math.PI*word.progress);
         c.shadowColor=v25.lyricColor;c.shadowBlur=.25*size;
       }
       c.beginPath();c.rect(left,-size,width,size*2);c.clip();c.fillStyle=v25.lyricColor;c.fillText(cue.text,0,0,wide);
     }
     c.restore();
   }
+}
+function highlight25(cue,t,progress){
+  if(cue.words?.length){
+    let i=cue.words.length-1;
+    while(i>=0&&cue.words[i].start>t)i--;
+    if(i<0)return {before:'',text:'',progress:0};
+    const word=cue.words[i],next=cue.words[i+1];
+    return {before:cue.text.slice(0,word.at),text:cue.text.slice(word.at,next?.at),
+      progress:(t-word.start)/(Math.min(cue.end,next?.start??cue.end)-word.start)};
+  }
+  const words=cue.text.match(/\S+\s*/gu)||[],step=progress*words.length,i=Math.floor(step);
+  return {before:words.slice(0,i).join(''),text:words[i]||'',progress:step-i};
 }
 function videoCreator25(){
   if(!deck.buf||loading||locked)return;
@@ -201,7 +245,7 @@ function videoCreator25(){
     '<label class="field">Highlight<input type="color" id="lyricColor" value="'+h(v25.lyricColor)+'"></label></div>'+
     '<div class="editPair">'+select25('lyricFont','Subtitle font',typefaces,v25.lyricFont)+
     select25('karaoke25','Karaoke',{off:'Off',sweep:'Line sweep',words:'Word glow'},v25.karaoke?(v25.wordHighlight?'words':'sweep'):'off')+'</div>'+
-    '<p class="hint">Word glow gives each word equal time within the line.</p>'+
+    '<p class="hint">Word glow follows enhanced LRC timestamps. Other lines give each word equal time.</p>'+
     '<button id="useText25" class="secondary full">Apply subtitles</button></details>'+
     '<p id="issue25" role="status"></p><p class="hint">Saved locally for this studio. Reopen images and fonts after restarting. Clear the design before using a different track.</p>'+
     '<div class="editPair"><button id="clearDesign" class="secondary">Clear design</button><button class="primary" id="finishCreator">Done</button></div></div>');
@@ -214,14 +258,17 @@ function videoCreator25(){
     $('movieHead').value=now;
     $('playCreator').textContent=(deck.playing?'Pause · ':'Play · ')+time(now);
   }
-  function tick(){
+  let lastPreview=0;
+  function tick(stamp=0){
     if(!cv.isConnected||!dialog.open)return;
-    now=deck.time/active().speed;paint();if(deck.playing)raf=requestAnimationFrame(tick);
+    now=deck.time/active().speed;
+    if(!deck.playing||!stamp||stamp-lastPreview>=(powerSave||compactMemory?32:13)){lastPreview=stamp;paint()}
+    if(deck.playing)raf=requestAnimationFrame(tick);
   }
   function stop(){cancelAnimationFrame(raf);deck.pause();transport()}
   function save(){draft25();last=0;paint()}
   function issue(msg){$('issue25').textContent=msg}
-  dialog.addEventListener('close',()=>{stop();draft25();last=0;cv.width=1;cv.closest('#composer')?.remove()},{once:true});
+  onPanelClose(cv,()=>{stop();draft25();last=0;cv.width=1;cv.closest('#composer')?.remove()});
   $('playCreator').onclick=()=>{if(deck.playing){stop();paint()}else{deck.seek(now*active().speed);deck.play();tick()}};
   $('movieHead').oninput=async e=>{
     stop();now=+e.target.value;deck.seek(now*active().speed);
@@ -229,7 +276,7 @@ function videoCreator25(){
     paint();
   };
   $('aspect').onchange=e=>{
-    const mode=e.target.value;cv.width=mode==='portrait'?540:960;cv.height=mode==='wide'?540:960;cv.classList.toggle('portrait',mode!=='wide');paint();
+    const mode=e.target.value;cv.width=mode==='portrait'?540:960;cv.height=mode==='wide'?540:960;paint();
   };
   $('spectrum25').onchange=e=>{v25.style=e.target.value;save()};
   async function read25(op,accept){
@@ -345,9 +392,9 @@ function videoCreator25(){
   const stamp=x=>String(Math.floor(x/60)).padStart(2,'0')+':'+(x%60).toFixed(3).padStart(6,'0');
   const box=$('subtitles25');
   const asSrt=x=>String(Math.floor(x/3600)).padStart(2,'0')+':'+stamp(x%3600).replace('.',',');
-  box.value=v25.lyrics.map((l,i)=>(i+1)+'\n'+asSrt(l.start)+' --> '+asSrt(l.end)+'\n'+l.text).join('\n\n');
+  box.value=subtitleSource25||v25.lyrics.map((l,i)=>(i+1)+'\n'+asSrt(l.start)+' --> '+asSrt(l.end)+'\n'+l.text).join('\n\n');
   function applyText(){
-    try{v25.lyrics=box.value.trim()?lyrics25(box.value):[];save();issue(v25.lyrics.length+' subtitle cues applied.')}
+    try{v25.lyrics=box.value.trim()?lyrics25(box.value):[];subtitleSource25=v25.lyrics.length?box.value:'';save();issue(v25.lyrics.length+' subtitle cues applied.')}
     catch(e){issue(e.message)}
   }
   $('readText25').onclick=async()=>{
@@ -376,7 +423,7 @@ function videoCreator25(){
       return;
     }
     clearTimeout(armed);armed=0;clear.textContent='Clear design';issue('');
-    v25.lyrics=[];v25.layers=[];v25.scenes=[];v25.style='none';box.value='';$('spectrum25').value='none';panel();playlist();save();
+    subtitleSource25='';v25.lyrics=[];v25.layers=[];v25.scenes=[];v25.style='none';box.value='';$('spectrum25').value='none';panel();playlist();save();
   };
   $('finishCreator').onclick=()=>dialog.close();
   panel();playlist();paint();
