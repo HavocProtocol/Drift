@@ -4,6 +4,30 @@ Drift is a remix studio for Windows and Android. Start with the included track, 
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.5.0.
 
+## 2.6.0 development preview
+
+Windows and Android previews keep all editing tools free. The public release is still 2.5.0.
+
+### Projects
+
+Use **Projects → Save** after applying the mix in Studio. The project contains decoded source audio, audio edits, mixer settings, automation, visuals, subtitle timing and export settings. Stored projects are separate for guests and each account. Browse thumbnails, search, assign a folder, mark favorites, rename or duplicate. Existing settings-only saves stay in Library.
+
+With session restore enabled, Drift checks a named project for changes every five seconds and when the app goes into the background. Open its autosaved card after a restart. **Save point** keeps a version explicitly. The ten previous versions stay on that device. Press **Apply mix** before saving a multitrack arrangement. Unapplied timeline edits stay in the local editor draft.
+
+**Share a .drift file** includes names, lyrics and edit instructions. Check **Include audio, artwork, video and fonts** to make a self-contained project using material you have permission to share. Native source tracks are saved as decoded audio, including the audio track of imported videos. The original source file path and original video footage are omitted. A custom video background is included if selected. Packages are limited to 256 MiB with up to 252 MiB of media. To reopen a file without media, choose **Projects → Import**, open the project and select the missing files.
+
+Drift Home project sync is optional. Sign in before creating the project, open the project's Drift Home section and choose whether to include media. Changes to the latest version are sent when online. The other device can open that version and edit it. Media uploads require opt-in on each device. If a newer version arrives during editing, Drift preserves a separate local copy. Removing the server copy keeps a local copy. Older servers continue to handle the existing library, with project transfers pending until the service is upgraded.
+
+### Audio and video
+
+- In **Edit audio → Multitrack**, drag between layers, pinch or zoom the timeline, select multiple clips, copy, cut, paste and set a loop. Use up to eight layers and 32 clips, or four layers in low memory mode. Rename, color, resize and lock layers in the mixer. The meters estimate layer input peaks. Preview reports rendered sample peak and integrated loudness for audio at least 400 ms long. BPM and musical key are estimates.
+- Stretch speed and pitch are independent. Tape speed affects both. Use **Automation points** to choose a control, add and drag points, and choose the curve to the next point. Other tools include tempo matching, loudness targeting with peak protection, balance, EQ, gate, de-essing, sidechain ducking, echo, beat repeat, tape stop and reverse reverb.
+- **Video creator** includes a waveform timeline, scene clips, draggable timing edges, safe guides, layer duplication, visibility and locks, history, atmosphere effects, templates and keyframes. Lyrics support tap timing, translations, per-line motion and color, and export to SRT or enhanced LRC. The templates change visual and output settings. The Slowed and Nightcore looks leave the audio controls as set.
+
+### Preview verification
+
+Run `node tools/check-ui.cjs --26` with Node 24 and the browser dependencies in `tools`. It uses temporary browser profiles and a loopback Drift Home service with simulated Discord authorization. Run `node server/test.mjs` to verify compatibility, quota, isolation, recovery and project transfers. The Windows preview uses `./build.ps1 -Preview` and an isolated profile. The Android preview uses `./tools/test-android.ps1` and the separate QA package. Keep the regular installations in place.
+
 ## What's new in 2.5.0
 
 All editing and export tools remain free on Windows and Android.

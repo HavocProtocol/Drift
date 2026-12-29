@@ -667,7 +667,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.5.0",
+      "Drift 2.6.0",
       '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -1209,7 +1209,8 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
         : "");
     $('details').insertAdjacentHTML('beforeend',encodingControls(format,batch));
     if($("quality"))orientationOptions();
-    $('details').oninput=$('details').onchange=updateEstimate;updateEstimate();
+    projects26.exportFields();
+    $('details').oninput=$('details').onchange=()=>{projects26.exportFields(true);updateEstimate()};updateEstimate();
   }
   details();
   inner.querySelectorAll("[data-kind]").forEach(

@@ -37,6 +37,7 @@ async function changeServer(user,command){
 function acceptWorkspace(u,data){
   if(!Array.isArray(data.documents))throw Error('Drift Home needs an update.');
   const changed=JSON.stringify(data.documents)!==JSON.stringify(u.docs)||JSON.stringify(u.deleted)!==JSON.stringify(data.deleted);
+  u.studioVersion=data.studioVersion||0;
   u.docs=data.documents;u.devices=data.devices||[];u.deleted=data.deleted||[];u.hasAvatar=data.avatar;
   if(!data.avatar)u.avatar=null;
   return changed;

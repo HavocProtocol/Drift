@@ -56,10 +56,14 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
   const iw=photo?.videoWidth||photo?.naturalWidth||photo?.displayWidth||photo?.width,ih=photo?.videoHeight||photo?.naturalHeight||photo?.displayHeight||photo?.height;
   let X=cx*w,Y=cy*h;
   c.clearRect(0,0,w,h);
+  const timelineTime=record?t:deck.time/active().speed;
+  const camera=v25.layers.find(l=>!l.hide&&l.keys?.camera&&l.start<=timelineTime&&timelineTime<l.end);
+  const zoom=camera?position25(camera,timelineTime).camera/100:1;
+  const shake=v25.atmosphere==='shake'&&!stillMode?.016*Math.sin(t*48)*k:0;
   if(iw&&ih){
     const base=Math.max(w/iw,h/ih),z=stillMode?1:1.035+.015*Math.sin(t*.45)+.026*k+.009*b;
-    const W=iw*base*z,H=ih*base*z;
-    const left=(w-W)/2+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
+    const W=iw*base*z*zoom,H=ih*base*z*zoom;
+    const left=(w-W)/2+shake*w+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
     const filter=style&&(style.brightness!==100||style.blur||style.saturation!==100)?
       'brightness('+style.brightness+'%) saturate('+style.saturation+'%) blur('+(style.blur*Math.min(w,h)/400)+'px)':'none';
     if(record){
@@ -68,10 +72,13 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
         else c.drawImage(photo,left,top,W,H);
       }
     }else if(photo.style.filter!==filter)photo.style.filter=filter;
-    if(!record){photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+z+')';}
+    if(!record){photo.style.transform='translate3d('+(left-(w-W)/2)+'px,'+(top-(h-H)/2)+'px,0) scale('+(z*zoom)+')';}
     X=left+W*cx;Y=top+H*cy;
   }
-  if(v25.scenes.length)overlayScene25(c,w,h,record?t:deck.time/active().speed);
+  if(v25.scenes.length||v25.cuts.length){
+    c.save();c.translate(w*(.5+shake),h*.5);c.scale(zoom,zoom);c.translate(-w*.5,-h*.5);overlayScene25(c,w,h,timelineTime);c.restore();
+  }
+  if(!stillMode)cinema26(c,w,h,timelineTime,beat,photo);
   if(!stillMode){
     c.save();c.globalCompositeOperation='screen';
     light(c,X,Y,w*(.17+k*.055),warm,.13+.29*k+.05*Math.sin(1.7*t));

@@ -11,6 +11,7 @@ on:
     paths:
       - '.github/workflows/studio.yml'
       - 'ui/**'
+      - 'server/**'
       - 'web/**'
       - 'android/**'
       - '*.cs'
@@ -60,7 +61,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $failures = @()
-          foreach ($suite in '--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace') {
+          foreach ($suite in '--26','--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace') {
             Write-Host "Running $suite"
             $options = $suite.Split(' ')
             node tools/check-ui.cjs @options

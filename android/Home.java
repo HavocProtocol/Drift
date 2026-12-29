@@ -92,12 +92,21 @@ final class Home {
     }
     static class Removed extends IOException{Removed(){super("Account removed. Sign in again.");}}
     JSONObject workspace(String data,String device)throws Exception{
-        if(!device.matches("[a-f0-9]{32}")||data.length()>6000)throw new IOException("Invalid action.");
+        boolean studio=data.startsWith("#");
+        if(!device.matches("[a-f0-9]{32}")||data.length()>(studio?264001:6000))throw new IOException("Invalid action.");
         run(false);
         HttpsURLConnection c=request("workspace","POST",session);
         c.setRequestProperty("X-Drift-Device","Android/"+device);
-        c.setRequestProperty("X-Drift-Change",Base64.encodeToString(data.getBytes(UTF_8),Base64.NO_WRAP));
-        c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();
+        c.setDoOutput(true);
+        if(studio){
+            byte[] bytes=data.substring(1).getBytes(UTF_8);
+            c.setRequestProperty("X-Drift-Project","1");c.setRequestProperty("Content-Type","application/json");
+            c.setFixedLengthStreamingMode(bytes.length);
+            try(OutputStream out=c.getOutputStream()){out.write(bytes);}
+        }else{
+            c.setRequestProperty("X-Drift-Change",Base64.encodeToString(data.getBytes(UTF_8),Base64.NO_WRAP));
+            c.setFixedLengthStreamingMode(0);c.getOutputStream().close();
+        }
         return json(c);
     }
     void progress(InputStream in,OutputStream out,long size,boolean upload)throws Exception{

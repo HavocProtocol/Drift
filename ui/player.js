@@ -81,7 +81,7 @@ function saveListening(){
   if(mix){
     const ids=mix.refs.map(t=>items.indexOf(t));
     if(ids.every(i=>i>=0&&order[i]!==-2)){
-      state.mix={ids,names:mix.refs.map(t=>t.name),clips:mix.clips,markers:mix.markers,edit:mix.edit};
+      state.mix={ids,names:mix.refs.map(t=>t.name),clips:mix.clips,markers:mix.markers,mixer:mix.mixer,edit:mix.edit};
     }else state.edit=null;
   }
   const serialized=JSON.stringify(state);

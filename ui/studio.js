@@ -14,13 +14,14 @@ $("mini").onclick=()=>post("mini");$("restore").onclick=()=>post("restore");
 if(native&&!mobile)request("tray",{enabled:get("tray",false)});
 function navigate(name){
   viewName=name;page.hidden=name==="studio";document.body.classList.toggle("browsing",!page.hidden);
-  for(const n of ['studio','sounds','shelf'])$(n+"Tab").classList.toggle('here',n===name);
+  for(const n of ['studio','sounds','projects','shelf'])$(n+"Tab").classList.toggle('here',n===name);
   if(name==='sounds')showSounds();
+  if(name==='projects')projects26.list();
   if(name==='shelf')showShelf();
   if(name==='studio')setTimeout(resize,50);
   document.documentElement.scrollTop=0;page.scrollTop=0;
 }
-for(let name of ["studio","sounds","shelf"])$(name+"Tab").onclick=()=>navigate(name);
+for(let name of ["studio","sounds","projects","shelf"])$(name+"Tab").onclick=()=>navigate(name);
 const chip=(id,ico,label,cls='secondary')=>'<button class="'+cls+'" id="'+id+'">'+icon(ico,17)+h(label)+'</button>';
 function toolbar(title,extra){
   const image=art[0];
@@ -165,6 +166,7 @@ function profile(){
     try{
       await request('logout');
       account=hub=null;library=[];signed();dialog.close();
+      if(viewName==='projects')projects26.list();
       if(viewName==='shelf')showShelf();toast("Signed out");
     }catch(e){user.leaving=false;$('homeStatus').textContent=e.message;queueHome(3000)}
   };
@@ -174,6 +176,7 @@ function profile(){
 let homeRetry;
 function startAccountServices(){
   initWorkspace(account);
+  if(viewName==='projects')projects26.list();
   if(account.home)queueHome();
   else backgroundSync();
 }
@@ -196,7 +199,7 @@ function queueHome(delay=0){
 async function syncHome(user){
   user.busy=true;user.queued=false;
   if(!user.ready||user.dirty){user.status='Syncing your library…';showConnection()}
-  let delay=viewName==='shelf'?12000:45000;
+  let delay=viewName==='shelf'||viewName==='projects'?12000:45000;
   try{
     // Restore access even if downloading a large library takes minutes or storage is full.
     if(user.docs&&!memberState(user)){
@@ -206,10 +209,11 @@ async function syncHome(user){
     const message=await request('homeSync');
     if(user!==account)return;
     const metaChanged=await refreshWorkspace(user);
+    if(user===account&&user.studioVersion)await projects26.sync(user);
     if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
     user.status=user.conflict?'Review unsynced edits in Account':
-      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':'Library up to date';
+      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||'Library up to date';
     if(viewName==='shelf'&&(metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
   }catch(e){
     if(user!==account)return;

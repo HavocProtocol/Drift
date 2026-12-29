@@ -19,7 +19,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.5.0.0")]
+[assembly:AssemblyVersion("2.6.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -31,7 +31,7 @@ static class App {
 #if TEST
             Home=Path.Combine(Environment.CurrentDirectory,"qa-runtime");
 #elif PREVIEW
-            Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift-Preview-2.5");
+            Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift-Preview-2.6");
 #else
             Home=Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"Drift");
 #endif
@@ -313,6 +313,40 @@ partial class Studio:Form {
             picture=dest;return new {url=Expose(dest)};
         }
     }
+    string projectPart,projectInput;
+    async Task<object> ProjectFile(MessageData m){
+        if(m.op=="readProject"){
+            using(var d=new OpenFileDialog{Filter="Drift project|*.drift"}){
+                if(d.ShowDialog(this)!=DialogResult.OK)return null;
+                if(new FileInfo(d.FileName).Length>268435456)throw new IOException("Project exceeds 256 MB.");
+                Delete(projectInput);projectInput=Path.Combine(session,TempName("bin"));
+                await Task.Run(()=>File.Copy(d.FileName,projectInput));
+                return Expose(projectInput);
+            }
+        }
+        if(m.op=="startProject"){
+            Delete(projectPart);projectPart=Path.Combine(session,TempName("bin"));
+            using(File.Create(projectPart)){}return true;
+        }
+        if(projectPart==null)throw new IOException("No export in progress.");
+        if(m.op=="projectPart"){
+            byte[] bytes=Convert.FromBase64String(m.data);
+            using(var f=new FileStream(projectPart,FileMode.Append)){
+                if(f.Length+bytes.Length>268435456)throw new IOException("File exceeds 256 MB.");
+                f.Write(bytes,0,bytes.Length);
+            }
+            return true;
+        }
+        string tmp=projectPart;projectPart=null;
+        try{
+            if(!new[]{"drift","srt","lrc"}.Contains(m.format))throw new IOException("Unsupported file type.");
+            using(var d=new SaveFileDialog{FileName="Drift."+m.format,Filter="Drift|*."+m.format,OverwritePrompt=true}){
+                if(d.ShowDialog(this)!=DialogResult.OK)return false;
+                if(!Path.GetExtension(d.FileName).Equals("."+m.format,StringComparison.OrdinalIgnoreCase))throw new IOException("Keep the file extension.");
+                await Task.Run(()=>File.Copy(tmp,d.FileName,true));return true;
+            }
+        }finally{Delete(tmp);}
+    }
     object CreatorFile(MessageData m){
         if(m.op=="thumbnail"){
             byte[] jpeg=Convert.FromBase64String(m.data);
@@ -541,6 +575,8 @@ partial class Studio:Form {
                     using(var reader=new BinaryReader(File.OpenRead(paths[m.key])))
                         v=Convert.ToBase64String(reader.ReadBytes(1572864));
                     break;
+                case "readProject":case "startProject":case "projectPart":case "finishProject":
+                    await Task.Yield();v=await ProjectFile(m);break;
                 case "open":v=OpenTracks();break;
                 case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
                 case "readFont":case "readLyrics":case "thumbnail":v=CreatorFile(m);break;

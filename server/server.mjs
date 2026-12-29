@@ -101,7 +101,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const usage=query('SELECT coalesce(sum(size),0) AS bytes, count(*) AS count FROM items WHERE owner=?');
   const register=query('INSERT INTO accounts(owner,name,joined,seen) VALUES(?,?,?,?) ON CONFLICT(owner) DO UPDATE SET name=excluded.name, seen=excluded.seen');
   const insert=query('INSERT INTO items(owner,file,name,format,visual,created,seconds,size,sha256) VALUES(?,?,?,?,?,?,?,?,?)');
-  const summary=query('SELECT a.owner AS id,a.name,a.plan,a.joined,a.seen,count(i.file) AS mixes,coalesce(sum(i.size),0) AS bytes FROM accounts a LEFT JOIN items i ON i.owner=a.owner GROUP BY a.owner ORDER BY a.seen DESC');
+  const summaryRows=query('SELECT a.owner AS id,a.name,a.plan,a.joined,a.seen,count(i.file) AS mixes,coalesce(sum(i.size),0) AS bytes FROM accounts a LEFT JOIN items i ON i.owner=a.owner GROUP BY a.owner ORDER BY a.seen DESC');
   // Only one process owns this directory. Remove only abandoned upload fragments.
   for(const entry of fs.readdirSync(content,{withFileTypes:true})){
     if(!entry.isDirectory()||!idPattern.test(entry.name))continue;
@@ -131,7 +131,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     watchers.add(wake);
   }
   const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
-    membership.clean();
+    membership.clean();work.expire();
     db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
     db.prepare('DELETE FROM actions WHERE at<?').run(now()-30*86400000);
   }});
@@ -172,7 +172,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       req.resume();return json(res,{added:false});
     }
     const used=usage.get(owner);
-    if(used.bytes+size>work.limit(owner)||used.count>=5000)fail(413,'Account storage limit reached.');
+    if(used.bytes+work.studioUsage(owner)+size>work.limit(owner)||used.count>=5000)fail(413,'Account storage limit reached.');
     const stat=fs.statfsSync(directory);
     if(stat.bavail*stat.bsize<reserve+reserved+size)fail(507,'Insufficient free storage on the server.');
     const folder=path.join(content,owner);
@@ -233,7 +233,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         res.writeHead(200,{'Content-Type':type});return res.end(asset);
       }
       const premiumPost=method==='POST'&&uri==='/admin/premium';
-      if(!premiumPost&&method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
+      const projectPost=method==='POST'&&uri==='/v1/workspace'&&req.headers['x-drift-project']==='1';
+      if(!projectPost&&!premiumPost&&method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
       const token=/^Bearer ([^\s]{1,2048})$/.exec(req.headers.authorization||'')?.[1];
       if(!token)fail(401,'Sign in first.');
       if(!clientOnly&&method==='POST'&&uri==='/admin/session'){
@@ -287,7 +288,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(method==='GET'&&uri==='/admin/accounts'){
           membership.clean();
           const stat=fs.statfsSync(directory);
-          return json(res,{accounts:summary.all(),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
+          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
@@ -305,6 +306,20 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       work.allowed(owner);
       work.touch(owner,req.headers['x-drift-device']);
       if(method==='POST'&&uri==='/v1/workspace'){
+        if(projectPost){
+          budget('project-'+owner,1800);
+          const n=Number(req.headers['content-length']);
+          check(!req.headers['transfer-encoding']&&Number.isSafeInteger(n)&&n>0&&n<=264000,'Invalid project request.');
+          const body=[];for await(const chunk of req)body.push(chunk);
+          let cmd;
+          try{cmd=JSON.parse(Buffer.concat(body).toString('utf8'))}catch{fail(400,'Invalid project request.')}
+          authenticate(token,false,clientOnly);work.allowed(owner);
+          if(cmd?.op==='part'){
+            const stat=fs.statfsSync(directory);
+            if(stat.bavail*stat.bsize<reserve+reserved+2*MiB)fail(507,'Insufficient free storage.');
+          }
+          return json(res,work.project(owner,cmd));
+        }
         budget('changes-'+owner,120);
         return json(res,await work.change(owner,req.headers['x-drift-change'],()=>authenticate(token,false,clientOnly)));
       }

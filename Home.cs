@@ -95,12 +95,17 @@ partial class Studio {
             var bearer=homeBearer;
             string folder=sync?Vault():null;
             if(change!=null){
-                if(change.Length>6000||!Regex.IsMatch(device??"",@"\A[a-f0-9]{32}\z"))throw new IOException("Invalid library action.");
+                bool studio=change.StartsWith("#",StringComparison.Ordinal);
+                if(change.Length>(studio?264001:6000)||!Regex.IsMatch(device??"",@"\A[a-f0-9]{32}\z"))throw new IOException("Invalid library action.");
                 return await Task.Run(()=>{
                     RunHome(HomeOrigin,bearer,null,()=>homeBearer==bearer);
                     var req=HomeRequest(HomeOrigin,"workspace","POST",homeSession.session);
                     req.Headers["X-Drift-Device"]="Windows/"+device;
-                    req.Headers["X-Drift-Change"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(change));
+                    if(studio){
+                        byte[] bytes=Encoding.UTF8.GetBytes(change.Substring(1));
+                        req.Headers["X-Drift-Project"]="1";req.ContentType="application/json";req.ContentLength=bytes.Length;
+                        using(var stream=req.GetRequestStream())stream.Write(bytes,0,bytes.Length);
+                    }else req.Headers["X-Drift-Change"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(change));
                     return HomeJson<object>(req);
                 });
             }

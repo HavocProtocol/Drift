@@ -49,6 +49,13 @@ function registerWorkletProcessor(Module, audioNodeKey) {
 			}];
 			
 			let remoteMethods = {
+				// Drift 2.6 modification. Queue a complete clip before offline
+				// rendering. Live scheduling intentionally replaces future events.
+				driftMap: points => {
+					const defaults = this.timeMap[0];
+					this.timeMap = points.map(point => Object.assign({}, defaults, point, {active:true}));
+					return true;
+				},
 				configure: config => {
 					Object.assign(this.config, config);
 					this.configure();

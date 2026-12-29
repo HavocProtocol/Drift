@@ -153,6 +153,7 @@ public class Main extends Activity {
     void export(File from,Uri to)throws Exception{
         try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
     }
+    File projectPart,projectInput;
     File batchFile;
     java.util.zip.ZipOutputStream batch;
     int batchCount;
@@ -190,14 +191,15 @@ public class Main extends Activity {
         runOnUiThread(()->{
             if(pending!=null){reply(m,null,"A picker is already open.");return;}
             pending=m;
-            Intent it=new Intent(kind<3||kind==5||kind==8||kind==9?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+            Intent it=new Intent(kind<3||kind==5||kind==8||kind==9||kind==11?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
             it.addCategory(Intent.CATEGORY_OPENABLE);
             if(kind==1){
                 it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
             else if(kind==2)it.setType("mp4".equals(m.optString("format"))?"video/mp4":"image/*");
-            else if(kind==8||kind==9)it.setType("*/*");
+            else if(kind==8||kind==9||kind==11)it.setType("*/*");
+            else if(kind==12){it.setType("application/octet-stream");it.putExtra(Intent.EXTRA_TITLE,"Drift."+m.optString("format"));}
             else if(kind==10){it.setType("image/jpeg");it.putExtra(Intent.EXTRA_TITLE,"Drift.jpg");}
             else if(kind==5){it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"application/json","text/plain","application/octet-stream"});}
             else if(kind==6){it.setType("application/json");it.putExtra(Intent.EXTRA_TITLE,"Drift preset.json");}
@@ -236,6 +238,24 @@ public class Main extends Activity {
                     File f=temp(e);copyUri(u,f);reply(m,new JSONObject().put("url",expose(f)),null);
                 }else if(k==3){startMix(m,u);reply(m,true,null);}
                 else if(k==5||k==8||k==9)reply(m,readPreset(u,k),null);
+                else if(k==11){
+                    if(projectInput!=null){
+                        exposed.entrySet().removeIf(x->x.getValue().equals(projectInput));
+                        projectInput.delete();
+                    }
+                    projectInput=temp("bin");
+                    try(InputStream in=getContentResolver().openInputStream(u);OutputStream out=new FileOutputStream(projectInput)){
+                        byte[] b=new byte[65536];int n,total=0;
+                        while((n=in.read(b))>0){
+                            if((total+=n)>268435456)throw new IOException("Project exceeds 256 MB.");
+                            out.write(b,0,n);
+                        }
+                    }
+                    reply(m,expose(projectInput),null);
+                }else if(k==12){
+                    try{export(projectPart,u);}finally{projectPart.delete();projectPart=null;}
+                    reply(m,true,null);
+                }
                 else if(k==10){
                     byte[] bytes=android.util.Base64.decode(m.getString("data"),android.util.Base64.DEFAULT);
                     if(bytes.length<4||bytes.length>2097152||bytes[0]!=(byte)255||bytes[1]!=(byte)216)throw new IOException("Invalid JPEG.");
@@ -325,6 +345,18 @@ public class Main extends Activity {
                 try{
                     Object v=null;
                     switch(op){
+                        case "readProject":picker(m,11);return;
+                        case "startProject":
+                            if(projectPart!=null)projectPart.delete();
+                            projectPart=temp("bin");v=true;break;
+                        case "projectPart":
+                            byte[] part26=Base64.decode(m.getString("data"),Base64.DEFAULT);
+                            if(projectPart.length()+part26.length>268435456)throw new IOException("File exceeds 256 MB.");
+                            try(OutputStream out=new FileOutputStream(projectPart,true)){out.write(part26);}
+                            v=true;break;
+                        case "finishProject":
+                            if(!m.getString("format").matches("drift|srt|lrc"))throw new IOException("Unsupported file type.");
+                            picker(m,12);return;
                         case "open":picker(m,1);return;
                         case "picture":picker(m,2);return;
                         case "readLyrics":picker(m,8);return;

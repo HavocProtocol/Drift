@@ -64,6 +64,9 @@ function clean(kind,value){
 
 export function workspace({db,now,quota,content,busy,membership,changed,revoke,locked}){
   db.exec("PRAGMA secure_delete=ON;"+
+    "CREATE TABLE IF NOT EXISTS studios(owner TEXT,id TEXT,rev INTEGER,token TEXT,size INTEGER,PRIMARY KEY(owner,id));"+
+    "CREATE TABLE IF NOT EXISTS studio_pending(owner TEXT PRIMARY KEY,id TEXT,token TEXT,rev INTEGER,size INTEGER,part INTEGER,touched INTEGER);"+
+    "CREATE TABLE IF NOT EXISTS studio_parts(owner TEXT,id TEXT,token TEXT,part INTEGER,data BLOB,PRIMARY KEY(owner,id,token,part));"+
     "CREATE TABLE IF NOT EXISTS documents(owner TEXT,kind TEXT,id TEXT,rev INTEGER,value TEXT,PRIMARY KEY(owner,kind,id));"+
     "CREATE TABLE IF NOT EXISTS removed(owner TEXT,file TEXT,sha256 TEXT,PRIMARY KEY(owner,file));"+
     "CREATE TABLE IF NOT EXISTS devices(owner TEXT,id TEXT,platform TEXT,seen INTEGER,PRIMARY KEY(owner,id));"+
@@ -127,7 +130,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
   function erase(owner,action){
     guard(owner);
     transaction(()=>{
-      for(const table of ['documents','removed','devices','items','controls','accounts'])sql('DELETE FROM '+table+' WHERE owner=?').run(owner);
+      for(const table of ['studios','studio_pending','studio_parts','documents','removed','devices','items','controls','accounts'])sql('DELETE FROM '+table+' WHERE owner=?').run(owner);
       sql('INSERT OR IGNORE INTO retired VALUES(?)').run(subject(owner));
       audit(owner,action);
     });
@@ -135,8 +138,76 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     // Only this owner's validated server media directory belongs to the account.
     fs.rmSync(path.join(content,owner),{recursive:true,force:true});
   }
+  // Each owner may stage one package at a time. Publish by switching the
+  // pointer only after the final part is present, retaining the old revision
+  // through disconnects. SQLite snapshots include both metadata and bytes.
+  const partSize=196608;
+  const studioUsage=owner=>sql('SELECT coalesce(sum(size),0) AS n FROM studios WHERE owner=?').get(owner).n;
+  function expire(){
+    sql('DELETE FROM studio_parts WHERE (owner,id,token) IN (SELECT owner,id,token FROM studio_pending WHERE touched<?)').run(now()-86400000);
+    sql('DELETE FROM studio_pending WHERE touched<?').run(now()-86400000);
+  }
+  function project(owner,cmd){
+    check(cmd&&typeof cmd==='object');
+    const {op,id,token,rev,size,part}=cmd;
+    if(op==='list')return {items:sql('SELECT id,rev,token,size FROM studios WHERE owner=?').all(owner)};
+    check(typeof id==='string'&&uuid.test(id)&&typeof token==='string'&&uuid.test(token));
+    const live=sql('SELECT rev,token,size FROM studios WHERE owner=? AND id=?').get(owner,id);
+    const conflict=()=>fail(409,'Project changed. Refresh or save a separate copy.');
+    if((live?.rev??0)!==rev)conflict();
+    if(op==='get'){
+      if(!live||token!==live.token)conflict();
+      check(Number.isSafeInteger(part)&&part>=0&&part<Math.ceil(live.size/partSize));
+      const row=sql('SELECT data FROM studio_parts WHERE owner=? AND id=? AND token=? AND part=?').get(owner,id,token,part);
+      if(!row)fail(503,'Part unavailable.');
+      return {data:Buffer.from(row.data).toString('base64')};
+    }
+    guard(owner);
+    const clear=()=>sql('DELETE FROM studio_parts WHERE owner=? AND id=? AND token=?').run(owner,id,live.token);
+    if(op==='remove'){
+      if(!live||live.token!==token)conflict();
+      transaction(()=>{clear();sql('DELETE FROM studios WHERE owner=? AND id=?').run(owner,id)});
+      changed();return {removed:true};
+    }
+    check(Number.isSafeInteger(size)&&size>16&&size<=268435456&&token!==live?.token);
+    const pending=sql('SELECT * FROM studio_pending WHERE owner=?').get(owner);
+    const same=pending&&pending.token===token&&pending.id===id&&pending.size===size&&pending.rev===rev;
+    function capacity(){
+      const mixes=sql('SELECT coalesce(sum(size),0) AS bytes FROM items WHERE owner=?').get(owner).bytes;
+      if(mixes+studioUsage(owner)+size-(live?.size||0)>limit(owner))fail(413,'Account storage limit reached.');
+    }
+    if(op==='begin'){
+      if(same)return {part:pending.part};
+      capacity();
+      if(!live&&sql('SELECT count(*) AS n FROM studios WHERE owner=?').get(owner).n>=100)fail(413,'Project limit reached.');
+      transaction(()=>{
+        if(pending)sql('DELETE FROM studio_parts WHERE owner=? AND id=? AND token=?').run(owner,pending.id,pending.token);
+        sql('INSERT OR REPLACE INTO studio_pending VALUES(?,?,?,?,?,0,?)').run(owner,id,token,rev,size,now());
+      });
+      return {part:0};
+    }
+    if(!same)conflict();
+    if(op==='part'){
+      if(pending.part!==part)conflict();
+      const n=Math.min(size-part*partSize,partSize);
+      check(n>0&&typeof cmd.data==='string'&&cmd.data.length===4*Math.ceil(n/3));
+      const data=Buffer.from(cmd.data,'base64');check(data.length===n&&data.toString('base64')===cmd.data);
+      transaction(()=>{
+        sql('INSERT INTO studio_parts VALUES(?,?,?,?,?)').run(owner,id,token,part,data);
+        sql('UPDATE studio_pending SET part=part+1,touched=? WHERE owner=?').run(now(),owner);
+      });
+      return {part:part+1};
+    }
+    check(op==='commit'&&pending.part===Math.ceil(size/partSize));capacity();
+    transaction(()=>{
+      if(live)clear();
+      sql('INSERT OR REPLACE INTO studios VALUES(?,?,?,?,?)').run(owner,id,rev+1,token,size);
+      sql('DELETE FROM studio_pending WHERE owner=?').run(owner);
+    });
+    changed();return {rev:rev+1};
+  }
   function snapshot(owner){
-    return {editorVersion:2,member:membership.status(owner),documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
+    return {studioVersion:1,editorVersion:2,member:membership.status(owner),documents:sql('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(r=>({...r,value:JSON.parse(r.value)})),
       deleted:removed.all(owner).map(r=>r.file),devices:devices(owner),avatar:!!controls.get(owner)?.avatar,quota:limit(owner)};
   }
   function limit(owner){return controls.get(owner)?.cap??quota}
@@ -205,6 +276,6 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     }
     return {ok:true};
   }
-  return {allowed,login,touch,limit,deleted:owner=>removed.all(owner),change,manage,audit,
+  return {allowed,login,touch,limit,studioUsage,project,expire,deleted:owner=>removed.all(owner),change,manage,audit,
     blocked:(owner,file)=>!!sql('SELECT 1 FROM removed WHERE owner=? AND file=?').get(owner,file)};
 }
