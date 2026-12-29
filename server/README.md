@@ -1,8 +1,8 @@
 # Drift Home · Private deployment
 
-This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Phone readiness and private HTTPS have been checked. Public operation is untested. Do not launch a paid service from this build.
+This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
-## Drift 2.6.0 development preview
+## Drift 2.6.0
 
 Run `node --test server/test.mjs` and `node tools/check-ui.cjs --community` on an isolated machine with the development dependencies. Package with `./tools/package-home.ps1`. Use the package with its fonts and `features.mjs`. Preserve the previous bundle and a verified recovery snapshot. Test a restore into an empty directory before an approved upgrade. The service adds SQLite tables on first start. Old clients keep their existing library protocol.
 

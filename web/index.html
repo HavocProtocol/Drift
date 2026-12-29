@@ -20,7 +20,7 @@
 </defs></svg>
 <header><div class="wrap nav">
 <a class="brand" href="#home"><img width="42" height="38" alt="" src="mark.svg">Drift</a>
-<nav id="menu"><a href="#studio">Studio</a><a href="#visuals">Visuals</a><a href="#faq">FAQ</a><a href="https://github.com/HavocProtocol/Drift">GitHub ↗</a></nav>
+<nav id="menu"><a href="#studio">Studio</a><a href="#visuals">Visuals</a><a href="#community">Community</a><a href="#faq">FAQ</a><a href="https://github.com/HavocProtocol/Drift">GitHub ↗</a></nav>
 <div class="right"><span class="soon" title="Discord server coming soon"><button type="button" disabled aria-label="Join Discord (coming soon)"><svg viewBox="0 0 24 24" fill="currentColor" stroke="none"><path d="M20.2 4.1A20 20 0 0 0 15.3 2.6l-.6 1.3a19 19 0 0 0-5.4 0L8.7 2.6A20 20 0 0 0 3.8 4.1C.6 8.9-.3 13.5.2 18.1a19 19 0 0 0 6 3l1.2-2a11 11 0 0 1-1.9-1l.5-.4a15 15 0 0 0 12 0l.5.4-1.9 1 1.2 2a19 19 0 0 0 6-3c.5-5.4-.9-10-3.6-14ZM8 15.4a2.25 2.55 0 1 1 .01 0Zm8 0a2.25 2.55 0 1 1 .01 0Z" fill-rule="evenodd"/></svg><span>Discord</span></button></span>
 <a class="btn small" href="#download">Download<svg><use href="#down"/></svg></a>
 <button id="toggle" aria-label="Toggle menu" aria-expanded="false" aria-controls="menu">☰</button></div>
@@ -29,7 +29,7 @@
 <section id="home"><div id="sky"></div><div id="stars"></div>
 <div class="wrap lead">
 <div class="intro">
-<a class="tag" href="https://github.com/HavocProtocol/Drift/releases/latest"><i></i> Drift 2.5.0 is here <svg><use href="#arrow"/></svg></a>
+<a class="tag" href="https://github.com/HavocProtocol/Drift/releases/latest"><i></i> Drift 2.6.0 is here <svg><use href="#arrow"/></svg></a>
 <h1>Remix music.<br><em>Make it move.</em></h1>
 <p>Shape your sound, animate your artwork, and turn any track into a music video. Free on Windows and Android.</p>
 <div class="actions"><a class="btn" href="#download"><svg><use href="#down"/></svg>Get Drift free</a><button class="ghost" data-play><svg><use href="#play"/></svg><span>Play demo</span></button></div>
@@ -39,7 +39,7 @@
 </div></div></section>
 <section id="studio" class="wrap split">
 <div class="reveal"><div class="kicker">01 &nbsp; / &nbsp; The studio</div><h2>Find your<br><em>signature sound.</em></h2>
-<p>Start with one of 28 presets. Layer up to four tracks, snap cuts to the beat and fade from one clip into the next.</p>
+<p>Start with one of 28 presets. Mix up to eight tracks, snap cuts to the beat and draw automation curves. Low-memory mode supports four tracks.</p>
 <p class="tip">Try a mix right here. Press play and move the sliders.</p></div>
 <div class="deck reveal">
 <div class="record"><div></div></div>
@@ -55,7 +55,7 @@
 <section class="wrap reveal" id="visuals">
 <div class="kicker">02 &nbsp; / &nbsp; Visualizer</div>
 <h2>See the <em>beat.</em></h2>
-<p>Switch scenes as the demo plays. In Drift, animate your artwork, time lyrics to the music and export up to 4K.</p>
+<p>Switch scenes as the demo plays. Animate artwork with keyframes, tap along to time lyrics and export your video in up to 4K.</p>
 <div class="theatre">
 <div class="scene"></div><div class="scene"></div>
 <canvas id="bars" width="960" height="160" aria-hidden="true"></canvas>
@@ -72,14 +72,15 @@
 </section>
 <section class="wrap reveal" id="download">
 <div class="kicker">04 &nbsp; / &nbsp; Download</div><h2>Take Drift <em>with you.</em></h2>
-<p>Remix and export as a guest, or sign in with Discord to sync your saved mixes across devices.</p>
+<p>Save a project on Windows and continue on Android. Work offline with a .drift file or sign in with Discord for optional project sync.</p>
 <div class="platforms">
 <a href="https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe"><svg viewBox="0 0 24 24"><path d="M1 3.8l9-1.2v8.6H1zm10.5-1.4L23 1v10.2H11.5zM1 12.7h9v8.7L1 20zm10.5 0H23V23l-11.5-1.4z"/></svg><h3>Windows</h3><p>x64 · WebView2 and .NET 4.8</p><b>Download EXE <svg><use href="#down"/></svg></b></a>
 <a href="https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk"><svg viewBox="0 0 24 24"><path fill-rule="evenodd" d="M1 17a11 11 0 0 1 22 0ZM7 13a1 1 0 1 0 0 .01Zm10 0a1 1 0 1 0 0 .01Z"/><path stroke="currentColor" d="m4 3 3 5m13-5-3 5"/></svg><h3>Android</h3><p>Android 9+ · 64-bit</p><b>Download APK <svg><use href="#down"/></svg></b></a>
 </div><a class="note" href="https://github.com/HavocProtocol/Drift/releases/latest">Release notes and checksums ↗</a></section>
 <section id="faq" class="wrap split reveal"><h2>Questions<em>?</em></h2><div>
 <details><summary>Is Drift free?</summary><p>Yes. All effects, editing tools, and exports are free. Drift+ adds an optional profile badge.</p></details>
-<details><summary>Where does my music go?</summary><p>Guest projects stay on your device. Signing in registers your Discord profile with Drift Home and automatically uploads saved library mixes and account settings. Original tracks and custom backgrounds stay local.</p></details>
+<details><summary>Where does my music go?</summary><p>Guest projects stay on your device. Signing in registers your Discord profile and syncs saved library mixes to Drift Home. Choose whether to sync settings or projects and whether to include original media. Sharing a project gives your invited editor access to its contents.</p></details>
+<details><summary>Who can see my mixes?</summary><p>Your library is private by default. Community posts require approval. An approved mix stays out of search, but anyone with its link can play, copy or forward it. You can remove links from My posts &amp; links.</p></details>
 <details><summary>What can I export?</summary><p>Save a full mix or a short clip as MP3, WAV, FLAC, M4A or MP4. Windows also supports WebM. Choose 24, 30 or 60 fps for video. Try 720p first on low-memory devices.</p></details>
 </div></section></main>
 <footer class="wrap"><a href="#home" class="brand"><img src="mark.svg" width="40" height="36" alt="">Drift</a><a href="https://github.com/HavocProtocol/Drift">Source on GitHub ↗</a><a href="#home">Back to top ↑</a></footer>
