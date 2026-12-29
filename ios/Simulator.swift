@@ -15,10 +15,32 @@ extension Studio {
         let tracks = try await asset.loadTracks(withMediaType:.audio)
         guard !tracks.isEmpty,try await asset.load(.duration).seconds > 0.1 else { throw DriftError("Exported audio failed validation.") }
         if url.pathExtension == "mp4" {
-            guard let video = try await asset.loadTracks(withMediaType:.video).first,
-                  try await video.load(.naturalSize).height == 720,
-                  abs(try await video.load(.nominalFrameRate) - 24) < 0.5 else {
-                throw DriftError("Expected 720p video at 24 fps.")
+            guard let video = try await asset.loadTracks(withMediaType:.video).first else {
+                throw DriftError("Missing video track.")
+            }
+            // Measure the file's individual presentation times. An H.264
+            // reader can return frames in decoding order, so sort them first.
+            let size = try await video.load(.naturalSize)
+            let nominal = try await video.load(.nominalFrameRate)
+            let reader = try AVAssetReader(asset:asset)
+            let samples = AVAssetReaderTrackOutput(track:video,outputSettings:nil)
+            reader.add(samples)
+            guard reader.startReading() else { throw DriftError("Cannot read exported samples.") }
+            var stamps = [Double]()
+            while let sample = samples.copyNextSampleBuffer() {
+                stamps.append(CMSampleBufferGetPresentationTimeStamp(sample).seconds)
+            }
+            stamps.sort()
+            // 450 ms of audio at 1.05x needs ceil(0.45 / 1.05 * 24) frames.
+            let cadence = stamps.enumerated().allSatisfy { index,time in
+                abs(time - Double(index)/24) < 0.002
+            }
+            let message = "Video \(size.width)x\(size.height) nominal \(nominal), \(stamps.count) frames, PTS \(stamps.prefix(12))"
+            let dir = files.urls(for:.documentDirectory,in:.userDomainMask)[0]
+            try Data((message+"\n").utf8).write(to:dir.appendingPathComponent("frames.txt"),options:.atomic)
+            guard reader.status == .completed, size.width == 1280, size.height == 720,
+                  stamps.count == 11, cadence else {
+                throw DriftError(message)
             }
         }
         if url.pathExtension == "mp3" {
@@ -83,6 +105,7 @@ extension Studio {
                 v25.lyrics=lyrics25('[00:00.00] Test words');v25.wordHighlight=true;
               }
               await $('render').onclick();
+              if($('ok'))throw Error(inner.querySelector('p')?.textContent||'Export failed');
               await until(()=>!locked&&!dialog.open,ext+' export');
             }
             v25.lyrics=[];

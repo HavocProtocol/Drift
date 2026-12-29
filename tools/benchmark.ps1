@@ -1,5 +1,5 @@
 # Compares native WebView2 runs on the same device. Uses only QA profiles.
-param([ValidateRange(1,5)][int]$Runs=1)
+param([ValidateRange(1,5)][int]$Runs=1,[switch]$LowMemory)
 $ErrorActionPreference='Stop'
 $root=Split-Path -Parent $PSScriptRoot
 Push-Location $root
@@ -9,6 +9,7 @@ try {
         $dir=Join-Path $root ('bin\bench-'+[Guid]::NewGuid().ToString('N'))
         $null=New-Item -ItemType Directory -Path $dir
         $null=New-Item -ItemType File -Path "$dir\benchmark.flag"
+        if($LowMemory){$null=New-Item -ItemType File -Path "$dir\low-memory.flag"}
         & ffmpeg.exe -v error -ss 2 -i ui\demo.mp3 -t 5 "$dir\sample.wav"
         if($LASTEXITCODE){throw 'Fixture creation failed'}
         Write-Output $dir

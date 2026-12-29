@@ -52,6 +52,10 @@ partial class Studio {
         };
         try{
             await WaitForCheck("!loading && deck.length>40 && art.length===7 && !document.getElementById('splash')","demo",60000);
+            if(File.Exists("low-memory.flag")){
+                await web.ExecuteScriptAsync("$('prefs').click();$('previewMode').value='low';$('previewMode').dispatchEvent(new Event('change'));dialog.close()");
+                await WaitForCheck("previewMode==='low' && compactMemory && !dialog.open && $('dust').width===$('dust').clientWidth","low-memory preview");
+            }
             await web.ExecuteScriptAsync("volume(0);$('play').click()");
             await WaitForCheck("deck.time>1 && Math.max(...bins)>0","playback",45000);
             timer.Start();
@@ -64,7 +68,7 @@ partial class Studio {
                     gaps.push(t-prev); prev=t;
                     if(t-t0<8000)return requestAnimationFrame(next);
                     gaps.sort((a,b)=>a-b);
-                    window.perfPlay={width:innerWidth,height:innerHeight,dpr:devicePixelRatio,overlay:$('dust').width,ramClass:navigator.deviceMemory,
+                    window.perfPlay={width:innerWidth,height:innerHeight,dpr:devicePixelRatio,overlay:$('dust').width,ramClass:navigator.deviceMemory,previewMode,
                         ms:t-t0, audioSeconds:ctx.currentTime-start, underruns:glitches==null?null:stats.underrunEvents-glitches,
                         fps:gaps.length*1000/(t-t0),p95ms:gaps[Math.floor(.95*gaps.length)],
                         stalls50:gaps.filter(x=>x>50).length};

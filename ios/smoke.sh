@@ -41,6 +41,7 @@ xcrun simctl launch "$device" "$id" --drift-test
 data=$(xcrun simctl get_app_container "$device" "$id" data)
 for n in {1..210}; do
   if [ -s "$data/Documents/smoke.txt" ]; then
+    if [ -s "$data/Documents/frames.txt" ]; then cat "$data/Documents/frames.txt"; fi
     cat "$data/Documents/smoke.txt"
     xcrun simctl io "$device" screenshot "$out/studio.png"
     grep -q '^PASS' "$data/Documents/smoke.txt" || exit 1
