@@ -40,7 +40,7 @@ tailscale serve --bg --https=8443 http://127.0.0.1:8091</pre>
 <section><h2><b>4</b> Confirm it works and connect the apps</h2>
 <ol><li>Open the HTTPS address with <code>/healthz</code> added. It should show <code>{"status":"ok"}</code> on both devices, with no certificate warning.</li>
 <li>Go back to the same address without <code>/healthz</code>. Sign in with the Drift Home admin key. An empty account list is expected.</li>
-<li>Give your Drift developer the verified HTTPS client origin for Windows, Android and iOS. Keep the dashboard private.</li>
+<li>Give your Drift developer the verified HTTPS client origin for Windows and Android. Keep the dashboard private.</li>
 <li>On a connected build, review the Terms of Service and use <strong>Continue with Discord</strong>. This uploads existing library mixes. The server operator can read uploaded files.</li>
 <li>Save a short test mix and leave Drift open until the transfer finishes. Confirm the private dashboard shows the stored bytes and the other signed-in device receives the mix. The 2.1.1 clients require manual sync.</li></ol>
 <details><summary>Developer commands after the health check</summary><p>Close the development EXE. In PowerShell 7 from the Drift source folder, replace the example address with the verified one you control.</p>

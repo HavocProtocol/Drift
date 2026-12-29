@@ -391,7 +391,7 @@ function batchButton(){
 }
 function batchSelection(items){
   return '<p>Apply the same effects to each track. Trims, cuts and fades apply only to the current track. Save '+
-    (ios?'the files together in Files':'one ZIP archive')+' on this device.</p><div class="batchList">'+
+    'one ZIP archive on this device.</p><div class="batchList">'+
     items.map((t,i)=>'<label><input type="checkbox" data-batch="'+i+'" '+(i<50?'checked':'')+'><span>'+h(t.name)+(t===queue[index]?' · current':'')+'</span></label>').join('')+
     '</div><p role="alert" id="batchIssue"></p>';
 }

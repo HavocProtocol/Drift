@@ -59,11 +59,6 @@ local.properties
 *.dbx
 *.media
 **/.vs/
-*.ipa
 *.mobileprovision
 *.p8
-*.xcarchive/
-*.dSYM/
-DerivedData/
-xcuserdata/
 .DS_Store

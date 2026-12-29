@@ -6,14 +6,14 @@ function tunePreview(){
   previewMode=get('previewMode','auto');
   powerSave=get('powerSave',false);
   hardwareMode=get('hardwareMode','auto');
-  compactMemory=previewMode==='low'||(previewMode==='auto'&&(ios||(navigator.deviceMemory||4)<=4));
+  compactMemory=previewMode==='low'||(previewMode==='auto'&&(navigator.deviceMemory||4)<=4);
   resize();last=0;
 }
 function performancePanel(){
   const select=(key,label,items,value)=>'<label class="row"><strong>'+label+'</strong><select id="'+key+'">'+items.map(([k,v])=>'<option value="'+k+'" '+(value===k?'selected':'')+'>'+v+'</option>').join('')+'</select></label>';
   return '<h3>Performance</h3>'+select('previewMode','Preview',[['auto','Automatic'],['low','Low memory'],['high','Full quality']],previewMode)+
     select('powerSave','Battery saver',[['no','Off'],['yes','On · 30 fps']],powerSave?'yes':'no')+
-    (ios?'':select('hardwareMode','Video encoder',[['auto','Automatic'],['hardware','Prefer hardware'],['software','Software']],hardwareMode))+
+    select('hardwareMode','Video encoder',[['auto','Automatic'],['hardware','Prefer hardware'],['software','Software']],hardwareMode)+
     '<p class="hint">Automatic uses the device memory estimate when available. Preview settings never lower export quality.</p>';
 }
 function bindPerformance(){

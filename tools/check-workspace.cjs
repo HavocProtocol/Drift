@@ -1,7 +1,7 @@
 // Synthetic UI users and localStorage. Real server tests live in server/test.mjs.
 const assert=require('node:assert/strict');
 module.exports=async function workspace(browser,url){
-  for(const platform of ['Android','Windows','iOS']){
+  for(const platform of ['Android','Windows']){
     const page=await browser.newPage({viewport:platform==='Windows'?{width:1200,height:800}:{width:360,height:800}});
     page.setDefaultTimeout(18000);
     const errors=[];
@@ -40,8 +40,7 @@ module.exports=async function workspace(browser,url){
           if(window.offline&&m.op==='homeSync')reply.error='Offline';
           queueMicrotask(()=>platform==='Windows'?receive({data:reply}):window.deliver(reply));
         }
-        if(platform==='iOS')Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{drift:{postMessage:handle}}}});
-        else if(platform==='Android')window.DriftHost={send:raw=>handle(JSON.parse(raw))};
+        if(platform==='Android')window.DriftHost={send:raw=>handle(JSON.parse(raw))};
         else{window.chrome??={};window.chrome.webview={postMessage:handle,addEventListener:(name,fn)=>{if(name==='message')receive=fn}}}
       },platform);
       await page.goto(url);

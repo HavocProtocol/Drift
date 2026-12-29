@@ -115,7 +115,7 @@ function login(startDiscord=false){
       }catch{cancel.disabled=false}
     };
   }
-  const waiting=ios?'Approve access in the sign-in window.':mobile?'Approve in your browser, then tap Return to Drift. If needed, switch back using Recent apps.':'Finish signing in with Discord in your browser.';
+  const waiting=mobile?'Approve in your browser, then tap Return to Drift. If needed, switch back using Recent apps.':'Finish signing in with Discord in your browser.';
   bindConsent('agreeLogin',button,()=>login());
   if(discordPending){
     // The user accepted before starting this same, still pending request.

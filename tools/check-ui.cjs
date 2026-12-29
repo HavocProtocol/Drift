@@ -2,7 +2,7 @@
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
-const { chromium, webkit } = require('playwright-core');
+const { chromium } = require('playwright-core');
 const ui = path.join(__dirname, '..', 'ui');
 const types = {js:'application/javascript', css:'text/css', html:'text/html', mp3:'audio/mpeg', woff2:'font/woff2', png:'image/png'};
 const server = http.createServer((req, res) => {
@@ -21,9 +21,9 @@ const server = http.createServer((req, res) => {
     await new Promise((resolve, reject) => server.once('error', reject).listen(0,'127.0.0.1',resolve));
     const options = {headless:true, args:['--mute-audio','--autoplay-policy=no-user-gesture-required']};
     try {
-      browser = process.argv.includes('--webkit') ? await webkit.launch({headless:true}) : await chromium.launch(options);
+      browser = await chromium.launch(options);
     } catch (err) {
-      if (process.argv.includes('--webkit') || !err.message.includes("Executable doesn't exist")) throw err;
+      if (!err.message.includes("Executable doesn't exist")) throw err;
       browser = await chromium.launch({...options, channel:'msedge'});
     }
     console.log('UI browser', browser.version());
@@ -37,10 +37,6 @@ const server = http.createServer((req, res) => {
     }
     if (process.argv.includes('--workspace')) {
       await require('./check-workspace.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
-      return;
-    }
-    if (process.argv.includes('--ios')) {
-      await require('./check-ios.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
       return;
     }
     if (process.argv.includes('--updates')) {

@@ -26,7 +26,7 @@ const time = (t) => {
   const s = Math.floor(t + 0.001);
   return Math.floor(s / 60) + ":" + String(s % 60).padStart(2, "0");
 };
-const ios=!!window.webkit?.messageHandlers?.drift, mobile=ios||!!window.DriftHost;
+const mobile=!!window.DriftHost;
 function controlHint(el,label,shortcut=""){
   el.title=label+(mobile?"":shortcut);
   el.setAttribute("aria-label",el.title);
@@ -37,7 +37,7 @@ if(mobile){
   }
   controlHint($("prefs"),"Settings and phone controls");
 }
-const native = mobile?{postMessage:m=>ios?window.webkit.messageHandlers.drift.postMessage(m):window.DriftHost.send(JSON.stringify(m)),addEventListener:(name,cb)=>window.deliver=m=>cb({data:m})}:window.chrome?.webview,
+const native = mobile?{postMessage:m=>window.DriftHost.send(JSON.stringify(m)),addEventListener:(name,cb)=>window.deliver=m=>cb({data:m})}:window.chrome?.webview,
   calls = new Map();
 let serial = 0;
 function request(op, fields = {}, extras) {
@@ -68,7 +68,7 @@ function sendMedia(op, bytes, codec) {
   return request(op, { data:binary64(bytes), codec });
 }
 if (native) {
-  document.body.classList.add(ios?"ios":mobile?"android":"desktop");
+  document.body.classList.add(mobile?"android":"desktop");
   native.addEventListener("message", ({ data: m }) => {
     if(m.command){
       if(m.command==='transfer')window.driftProgress?.(m.upload,m.done,m.length);
@@ -100,7 +100,6 @@ function get(k, fallback) {
 }
 function put(k, v) {
   localStorage.setItem("drift." + k, JSON.stringify(v));
-  if(ios)native.postMessage({op:"preference",id:0,key:k,value:JSON.stringify(v)});
 }
 let toastTimer;
 function toast(msg, ms = 2600) {
@@ -618,8 +617,7 @@ $("prefs").onclick = () => {
       .join("") + performancePanel()+
       (mobile ?
         '<h3>Phone controls</h3><div class="phoneTips">'+
-        (ios?'<p><strong>Playback</strong>Open Control Center or use the Lock Screen to pause, skip or seek.</p>':
-        '<p><strong>Playback</strong>Swipe down while playing to pause, skip or seek. Tap the player to return to Drift.</p>')+
+        '<p><strong>Playback</strong>Swipe down while playing to pause, skip or seek. Tap the player to return to Drift.</p>'+
         '<p><strong>Fine adjustments</strong>Drag the waveform to seek. Tap an effect value to type a number.</p>'+
         '<p><strong>Last track</strong>Reopens paused if the file is still available. Turn this off to forget the file.</p></div>' :
       "<h3>Keyboard shortcuts</h3>" +
@@ -660,7 +658,7 @@ $("prefs").onclick = () => {
   $("about").onclick = () =>
     popup(
       "Drift 2.5.0",
-      '<p>A remix studio for Windows, Android and iOS. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android. AVFoundation and LAME on iOS.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
+      '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
 
@@ -1054,7 +1052,7 @@ window.addEventListener("keydown", (e) => {
   }
 });
 const bins = new Uint8Array(deck.meter.frequencyBinCount);
-let compactMemory = ios || (navigator.deviceMemory || 8) <= 4;
+let compactMemory = (navigator.deviceMemory || 8) <= 4;
 let dust,
   meter,
   last = 0;
@@ -1302,9 +1300,9 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
         return;
       }
       locked = false;
-      if(jobId&&(!ios||file))dropJob(jobId);
+      if(jobId)dropJob(jobId);
       if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
-      if(mobile){dialog.close();toast(ios&&!file?"Export canceled":"Export saved");return}
+      if(mobile){dialog.close();toast("Export saved");return}
       popup(
         "Export complete",
         '<p>Your mix was saved to</p><p style="margin-top:8px;color:white;user-select:text">' +
@@ -1378,10 +1376,10 @@ async function checkForUpdate(manual){
 function showUpdate(){
   if(locked||syncing||loading)return toast("Finish the current task before updating.");
   const {version,size}=updateOffer;
-  const action=ios?"View iOS release":mobile?"Update on Android":"Update and restart";
+  const action=mobile?"Update on Android":"Update and restart";
   popup("Drift "+version+" is available",
     "<p>Download "+Math.ceil(size/1048576)+" MB from GitHub. Save your work before updating.</p>"+
-    "<p>"+(ios?"Use the same signing and installation method you used for Drift. Keep your existing app installed to preserve its data.":mobile?"Android will ask you to confirm installation. You may need to allow installs from Drift.":
+    "<p>"+(mobile?"Android will ask you to confirm installation. You may need to allow installs from Drift.":
     "Drift will close and reopen. Your library and settings stay on this device.")+"</p>"+
     '<button id="installUpdate" class="primary full">'+action+'</button>'+
     '<button id="laterUpdate" class="subbtn full">Later</button>');

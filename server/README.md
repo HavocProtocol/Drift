@@ -65,7 +65,7 @@ The project now builds both clients for that destination, with no user-supplied 
 
 ## Identity, storage and operations
 
-The native apps protect remembered sessions with Windows DPAPI, Android Keystore or iOS Keychain. They send the access token over HTTPS to the configured server to open a session. OAuth refresh tokens are used only with Discord. The service uses Discord's current authorization endpoint to verify the app ID, identify scope, expiry and user. It does not save Discord tokens. Temporary session keys expire after at most one hour and clients request their removal at sign-out. The dashboard never receives the user's Discord credential. Protect the server, its proxy and deployment settings accordingly.
+The native apps protect remembered sessions with Windows DPAPI or Android Keystore. They send the access token over HTTPS to the configured server to open a session. OAuth refresh tokens are used only with Discord. The service uses Discord's current authorization endpoint to verify the app ID, identify scope, expiry and user. It does not save Discord tokens. Temporary session keys expire after at most one hour and clients request their removal at sign-out. The dashboard never receives the user's Discord credential. Protect the server, its proxy and deployment settings accordingly.
 
 SQLite stores account details, device activity, library documents, per-user limits, media metadata and checksums. Files live in the private media subdirectory. Keep this data directory outside every web root. The persistent directory must be exclusive to a single server process.
 

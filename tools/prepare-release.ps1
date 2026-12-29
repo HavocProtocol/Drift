@@ -30,9 +30,7 @@ $code=$Matches[1]
 if($Matches[2] -cne $version){throw 'Windows and Android version mismatch'}
 $null=New-Item -ItemType Directory -Path $Destination -Force
 $fields=@('Drift-v1',$version,$code)
-$ipaHash=& "$PSScriptRoot\add-ios-release.ps1" -Destination $Destination
-if($ipaHash -notmatch '^[a-f0-9]{64}$'){throw 'Missing iOS artifact checksum'}
-$sums=@("$ipaHash  Drift.ipa")
+$sums=@()
 foreach($file in @($windows,$android)){
     $name=Split-Path -Leaf $file
     $copy=Join-Path $Destination $name

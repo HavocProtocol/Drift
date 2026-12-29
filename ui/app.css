@@ -1180,14 +1180,12 @@ h3 {
   animation-duration: 0.34s;
   animation-delay: calc(var(--n) * 26ms);
 }
-.ios #mini { display: none }
-.ios input[type="text"], .ios input[type="search"] { font-size:16px }
-:is(.android,.ios) #inner .phoneTips {
+.android #inner .phoneTips {
   padding: 2px 15px;
   margin: 0 0 16px;
   background: #b8a1ff0b;
   border: 1px solid #b8a1ff1f;
   border-radius: 15px;
 }
-:is(.android,.ios) #inner .phoneTips p {margin: 12px 0; line-height: 1.45}
-:is(.android,.ios) #inner .phoneTips strong {display:block; font-size: 14px; color: #dfd1ff; margin-bottom: 2px}
+.android #inner .phoneTips p {margin: 12px 0; line-height: 1.45}
+.android #inner .phoneTips strong {display:block; font-size: 14px; color: #dfd1ff; margin-bottom: 2px}

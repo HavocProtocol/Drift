@@ -4,7 +4,7 @@ const fs=require('node:fs'),path=require('node:path');
 module.exports=async function checkDiscord(browser,url){
   const configured=fs.readFileSync(path.join(__dirname,'../ui/home-origin.txt'),'utf8').trim();
   const home=configured==='disabled'?null:configured;
-  for(const platform of ['Windows','Android','iOS']){
+  for(const platform of ['Windows','Android']){
     const phone=platform!=='Windows';
     const page=await browser.newPage({viewport:phone?{width:393,height:850}:{width:1360,height:820}});
     const errors=[];
@@ -27,8 +27,7 @@ module.exports=async function checkDiscord(browser,url){
           if(m.op==='homeSync'&&window.qaHold)window.qaFinish=send;
           else queueMicrotask(send);
         }
-        if(platform==='iOS')Object.defineProperty(window,'webkit',{configurable:true,value:{messageHandlers:{drift:{postMessage:handle}}}});
-        else if(platform==='Android')window.DriftHost={send:raw=>handle(JSON.parse(raw))};
+        if(platform==='Android')window.DriftHost={send:raw=>handle(JSON.parse(raw))};
         else{
           window.chrome??={};
           window.chrome.webview={postMessage:handle,addEventListener:(name,fn)=>{if(name==='message')receive=fn}};
@@ -47,7 +46,7 @@ module.exports=async function checkDiscord(browser,url){
       await page.click('#termsBack');
       assert.ok(await page.isDisabled('#discord'));
       await page.check('#agreeLogin');
-      await page.screenshot({path:'discord-'+({Windows:'desktop',Android:'phone',iOS:'ios'})[platform]+'.png'});
+      await page.screenshot({path:'discord-'+({Windows:'desktop',Android:'phone'})[platform]+'.png'});
       await page.evaluate(()=>window.qaCancel=true);
       await page.click('#discord');
       await page.getByText('Sign-in canceled',{exact:true}).waitFor();

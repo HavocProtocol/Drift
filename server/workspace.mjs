@@ -96,7 +96,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
       .run(owner,/^(a_)?[0-9a-f]{32}$/.test(avatar||'')?avatar:null);
   }
   function touch(owner,header){
-    const m=/^(Windows|Android|iOS)\/([0-9a-f]{32})$/.exec(header||'');
+    const m=/^(Windows|Android)\/([0-9a-f]{32})$/.exec(header||'');
     if(!m)return;
     const time=now();
     sql('INSERT INTO devices VALUES(?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET seen=excluded.seen WHERE excluded.seen-seen>=30000')

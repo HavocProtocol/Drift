@@ -1,6 +1,6 @@
 # Drift
 
-Drift is a remix studio for Windows, Android and iPhone. Start with the included track, **Midnight Drive**, or open a song of your own.
+Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.4.0.
 
@@ -28,17 +28,9 @@ Drift's own application and server code is licensed under the [GNU General Publi
 
 ## Install
 
-**[Windows EXE](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe)** · **[Android APK](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk)** · **[iPhone IPA (unsigned)](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.ipa)** · [Release notes and checksums](https://github.com/HavocProtocol/Drift/releases/latest)
+**[Windows EXE](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.exe)** · **[Android APK](https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.apk)** · [Release notes and checksums](https://github.com/HavocProtocol/Drift/releases/latest)
 
 ![Drift studio](previews/Drift-2-Studio.png)
-
-### iPhone preview
-
-Starting with version 2.1.1, [GitHub Releases](https://github.com/HavocProtocol/Drift/releases) includes an ARM64 **unsigned** `Drift.ipa` for iOS 17 and newer. Development builds are available as the **Drift-iOS** artifact from a successful [iOS workflow](https://github.com/HavocProtocol/Drift/actions/workflows/ios.yml) run.
-
-Use an iOS signing and installation tool with your own Apple account. The IPA cannot be installed directly from a browser. Keep the same signing identity and bundle identifier for upgrades and keep your existing installation in place. Drift can open the matching GitHub release in Safari when a newer IPA is available. No Apple login or signing material belongs in the repository.
-
-Open tracks and custom images from Files. Audio import uses the codecs available to AVFoundation. Exporting a guest mix opens the Files destination chooser once encoding finishes. While playing, use Control Center or the Lock Screen for transport. The first time you pair with a Windows PC, allow local network access. Camera access is needed only for QR capture. Entering the pairing details manually also works. See the [iOS build guide](ios/README.md).
 
 ### Updates
 
@@ -67,7 +59,7 @@ Both clients authenticate a small signed release record using the public key bun
 3. Select **Visuals** to choose a scene or load a JPG, PNG, WebP, GIF or a compatible H.264 MP4. Video backgrounds loop silently and follow the output timeline. The background light, camera motion and scene details follow the audio. In **Settings**, toggle the beat effects, particles, spectrum and dancing headphone cat independently. Reduce motion simplifies the live preview and skips the opening sequence. The startup sound has its own switch.
 4. **Export** works for guests and signed-in users. Choose MP3 at 320 kbps, WAV, FLAC, or MP4 at 720p, 1080p, 1440p or 2160p (4K). MP4 supports 16:9 and 9:16 with H.264, 30 frames per second and stereo AAC. It uses the processed audio to drive the animated scene, dancing cat and spectrum according to your selections. The interface is excluded. Reduce motion affects the preview only.
 5. **Save** requires sign-in. It renders an MP3 or MP4 into **Library**. Tap a saved item to play it or use the download button for a copy. The library stores finished media. Keep original tracks and presets if you want to remix them later.
-6. Open two or more of your tracks. In **Track queue** or **Export**, choose **Batch export**. Pick 2–50 tracks and a format. Drift processes them sequentially using the same effects and visual. Only the current track uses its cuts, trim and fades. You get one ZIP on Windows or Android and individual files in the iOS Files picker. Batch exports stay on your device.
+6. Open two or more of your tracks. In **Track queue** or **Export**, choose **Batch export**. Pick 2–50 tracks and a format. Drift processes them sequentially using the same effects and visual. Only the current track uses its cuts, trim and fades. Both platforms save one ZIP. Batch exports stay on your device.
 
 On a phone, the folder opens a track, the disk saves to Library and the arrow exports to a file.
 
@@ -100,13 +92,13 @@ Library editing and account tools require Drift 2.2.0 or later and an upgraded D
 
 - Use **Edit** to rename a saved mix, choose a folder, add comma-separated playlists, or delete the synced mix. Deletion requires a connection and confirmation. Matching copies on other 2.2 installations disappear at their next sync. Old apps can retain copies. Deleting files outside Drift can cause them to download again.
 - Search titles, formats, folders and playlists. Sort by date, title, duration or size. Open a track, then choose **Library → Save project**. Find it under **Projects**. Projects store settings and the source filename. Reopen the original file on another device or apply the settings to a different track. Select custom artwork again when needed.
-- Edits queue locally during outages. Resolve conflicting edits from **Account**. The Library shows progress for the current file. Windows can sync while minimized or in the tray. Android and iOS can schedule library transfers subject to OS, network and battery limits. Open the app for immediate sync.
+- Edits queue locally during outages. Resolve conflicting edits from **Account**. The Library shows progress for the current file. Windows can sync while minimized or in the tray. Android can schedule library transfers subject to OS, network and battery limits. Open the app for immediate sync.
 - Use **Account → Profile & devices** for your display name, bio, recent devices and permanent account deletion. This deletes live server data and blocks automatic re-registration. Keep separate copies of your work. See the [operator guide](server/README.md) for retention and recovery.
 
 ### Optional direct pairing
 
 - On a trusted private network, choose **Account → Pair a phone → Show pairing QR** on Windows. Keep both apps open. Windows listens on the displayed private IPv4 address on TCP port 43829. Keep this port private.
-- On Android or iPhone, open **Account → Pair with Windows → Scan pairing QR**. Allow camera access and center your own PC code. Drift decodes it locally and connects automatically. You can also enter the address and one-time code. The devices must use the same account.
+- On Android, open **Account → Pair with Windows → Scan pairing QR**. Allow camera access and center your own PC code. Drift decodes it locally and connects automatically. You can also enter the address and one-time code. The devices must use the same account.
 - Previously paired phones check for changes while open. After a PC restart, enable the listener again. **Stop pairing** revokes the stored PC pairing. **Forget this PC** removes the link on the phone. Direct pairing is independent of account storage and works without a configured Home service.
 
 ### Configure Discord
@@ -119,7 +111,7 @@ The numeric **Application ID** from **General Information** is stored as text in
 
 Keep Drift open until the browser says to return. A redirect mismatch usually means the scheme, host, port, path or trailing slash is different. A listener error may mean another login is using TCP port 43827.
 
-Drift uses the [Discord OAuth2 authorization code flow with S256 PKCE](https://docs.discord.com/developers/topics/oauth2#pkce) and the identify scope. No bot, client secret, hosting, or token entry is needed. Discord permits this initial code exchange for public and confidential clients. The native clients store the session under Windows DPAPI, Android Keystore encryption or iOS Keychain protection. For renewal without an embedded secret, enable **Public Client** in the Discord application’s OAuth2 settings. See [Discord’s refresh-token instructions](https://docs.discord.com/developers/topics/oauth2#refresh-token-exchange-example). Drift requests renewal from Discord when necessary. Refresh credentials stay on the device.
+Drift uses the [Discord OAuth2 authorization code flow with S256 PKCE](https://docs.discord.com/developers/topics/oauth2#pkce) and the identify scope. No bot, client secret, hosting, or token entry is needed. Discord permits this initial code exchange for public and confidential clients. The native clients store the session under Windows DPAPI or Android Keystore encryption. For renewal without an embedded secret, enable **Public Client** in the Discord application’s OAuth2 settings. See [Discord’s refresh-token instructions](https://docs.discord.com/developers/topics/oauth2#refresh-token-exchange-example). Drift requests renewal from Discord when necessary. Refresh credentials stay on the device.
 
 ## Optional Drift Home server
 

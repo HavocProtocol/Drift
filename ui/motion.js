@@ -235,7 +235,7 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
     const hw={...config,hardwareAcceleration:'prefer-hardware'};
     if((await VideoEncoder.isConfigSupported(hw).catch(()=>null))?.supported)Object.assign(config,hw);
   }
-  if(format!=='webm'&&hardwareMode!=='software'&&!window.webkit?.messageHandlers?.drift&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
+  if(format!=='webm'&&hardwareMode!=='software'&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
     enc=new VideoEncoder({error:e=>error=e,output:packet});enc.configure(config)
   }
   try{
