@@ -39,7 +39,7 @@ extension Studio {
             let dir = files.urls(for:.documentDirectory,in:.userDomainMask)[0]
             try Data((message+"\n").utf8).write(to:dir.appendingPathComponent("frames.txt"),options:.atomic)
             guard reader.status == .completed, size.width == 1280, size.height == 720,
-                  stamps.count == 11, cadence else {
+                  abs(nominal - 24) < 0.5, stamps.count == 11, cadence else {
                 throw DriftError(message)
             }
         }

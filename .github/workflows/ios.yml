@@ -5,7 +5,7 @@ on:
       apple_silicon:
         description: Use the standard Apple Silicon runner instead of Intel
         type: boolean
-        default: false
+        default: true
   push:
     branches: [main]
     paths:
@@ -26,7 +26,7 @@ concurrency:
 jobs:
   iphone:
     if: github.event.repository.private == false
-    runs-on: ${{ inputs.apple_silicon && 'macos-26' || 'macos-26-intel' }}
+    runs-on: ${{ (github.event_name == 'push' || inputs.apple_silicon) && 'macos-26' || 'macos-26-intel' }}
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5

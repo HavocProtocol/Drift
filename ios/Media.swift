@@ -85,9 +85,13 @@ final class Video {
         fps = Int32(rate)
         self.width = width; self.height = height; self.url = url
         writer = try AVAssetWriter(outputURL:url,fileType:.mp4)
+        // All supported frame rates divide 600 exactly. Avoid B-frame
+        // pre-roll when the silent clip is remuxed with the AAC track.
+        writer.movieTimeScale = 600
         let settings: [String:Any] = [
             AVVideoCodecKey:AVVideoCodecType.h264, AVVideoWidthKey:width, AVVideoHeightKey:height,
             AVVideoCompressionPropertiesKey:[AVVideoAverageBitRateKey:bitrate*1000,
+                                              AVVideoAllowFrameReorderingKey:false,
                                               AVVideoExpectedSourceFrameRateKey:rate,AVVideoMaxKeyFrameIntervalKey:rate*2]
         ]
         input = AVAssetWriterInput(mediaType:.video,outputSettings:settings)
