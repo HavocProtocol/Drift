@@ -35,6 +35,20 @@
  <article><span>Media storage</span><strong id="size">0 B</strong></article></div>
  <p id="capacity" role="status"></p>
  <p id="backup" role="status"></p>
+ <details id="ops" class="panel" hidden>
+  <summary>Health, activity &amp; community</summary>
+  <p id="healthLine"></p><div id="charts"></div>
+  <details><summary>Platform usage, failed requests &amp; backup history</summary><div id="history"></div></details>
+  <h3>Service controls</h3>
+  <label>In-app announcement<input id="announcement" maxlength="300" placeholder="Leave blank to clear"></label>
+  <label><input type="checkbox" id="maintenance"> Pause client access and public links for maintenance</label>
+  <p>Confirm each change or moderation action with your administrator key.</p>
+  <input id="opsKey" type="password" placeholder="Administrator key" aria-label="Administrator key" autocomplete="off" maxlength="512">
+  <button id="postNotice">Apply settings</button><p id="opsResult" role="status"></p>
+  <h3>Community review</h3>
+  <p>Review rights and content before approval. Removing a profile also takes down its posts. Removing a link keeps the original mix private.</p>
+  <div id="reviews"></div>
+ </details>
  <div class="tools"><input id="search" type="search" placeholder="Find a username or Discord ID" aria-label="Find a username or Discord ID">
  <div id="filters"><button data-plan="all" aria-pressed="true">All</button><button data-plan="free" aria-pressed="false">Free</button><button data-plan="premium" aria-pressed="false">Premium</button></div></div>
  <div class="panel"><div id="columns" class="row"><span>Discord account</span><span>Plan</span><span>Mixes</span><span>Storage</span><span>Last contact</span><span>Access</span></div>

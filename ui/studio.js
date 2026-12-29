@@ -78,6 +78,8 @@ function showTerms(back){
     '<h3>Using Drift</h3><p>Use the studio and export to your device as a guest. Signing in enables your account library. Only use Discord if you meet its age and eligibility requirements. Get a parent or guardian’s permission where required.</p>'+
     '<h3>Your recordings</h3><p>You keep your rights. Only save, remix or distribute material you have permission to use. This includes music, artwork and recordings. You allow the service to store and transfer your saved mixes to operate your library. This does not grant rights to other people’s work.</p>'+
     '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, avatar reference, plan and connection dates. It can request your Discord avatar. It stores your profile, library organization, new account presets, project settings and source filenames. A random installation ID, platform and last activity identify up to 20 recent devices for 90 days. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports, batch exports and shared preset files stay local until you choose to share them.</p>'+
+    '<h3>Activity and preferences</h3><p>Drift can check for public announcements on startup without sending an account or device ID. Drift Home keeps up to 90 days of account activity by day, platform and app version, and aggregate failed request and storage totals. It does not collect listening history. Settings and favorites sync when enabled. Profile photos and banners stay private. Remote sign-out acts on the next connection. Optional verification protects sensitive actions. Keep your recovery key private.</p>'+
+    '<h3>Community</h3><p>Your library stays private by default. Approved public names, bios, presets and visual templates appear in Community. Anyone with an approved mix link can access and copy that mix. Moderators can review submissions, reports and copyright concerns. Use Report or contact the maintainer. Unpublishing cannot recall copies. Likes, favorites and follows are stored with your account. Sharing a project gives the invited editor access to change it and copy included files. Share only with permission. Optional Discord activity shows a general studio status.</p>'+
     '<h3>Optional badge</h3><p>Drift+ shows a badge on your profile. All tools are free. There are no charges or automatic renewals. Drift Home stores key verifiers, membership activity, expiry dates and optional order details. Deleting your account removes its association with the Premium history. Anonymized transaction records stay on the server to prevent reuse.</p>'+
     (signInServer.startsWith('https://')?'<p>Service address<br>'+h(signInServer)+'</p>':'')+
     '<h3>Automatic copies</h3><p>Drift checks on sign-in, opening your library and saving a mix. Background transfers depend on your device and network. Allow time for sync before closing. Copies can use mobile data and device storage. Files may wait when offline or over a limit. Delete mix in Drift removes the server copy and matching files on connected 2.2 devices when they sync. Deleting files outside Drift can cause them to download again. Keep your own backups.</p>'+
@@ -130,6 +132,7 @@ function login(startDiscord=false){
     $('authError').textContent=waiting;
     try{
       account=await request('discord',{client});
+      installId=randomId();put('installId',installId);
     }catch(e){
       if(dialog.open && $('discord')){
         $('authError').textContent=e.message;
@@ -202,7 +205,7 @@ async function syncHome(user){
   let delay=viewName==='shelf'||viewName==='projects'?12000:45000;
   try{
     // Restore access even if downloading a large library takes minutes or storage is full.
-    if(user.docs&&!memberState(user)){
+    if(user.docs&&(!user.ready||!memberState(user))){
       try{await changeServer(user,{op:'membership'})}catch{ /* Older servers return the badge in read. */ }
       if(account!==user||user.leaving)return;
     }
@@ -210,10 +213,14 @@ async function syncHome(user){
     if(user!==account)return;
     const metaChanged=await refreshWorkspace(user);
     if(user===account&&user.studioVersion)await projects26.sync(user);
+    if(user===account&&user.hubVersion){
+      try{await community26.reconcile(user);user.prefIssue=''}
+      catch(e){user.prefIssue=/Unlock/.test(e.message)?e.message:'Settings sync paused. Will retry.'}
+    }
     if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
     user.status=user.conflict?'Review unsynced edits in Account':
-      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||'Library up to date';
+      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||user.prefIssue||'Library up to date';
     if(viewName==='shelf'&&(metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
   }catch(e){
     if(user!==account)return;
@@ -225,7 +232,7 @@ async function syncHome(user){
     user.expired=/session expired|sign in again/i.test(problem);
     if(user.expired||/suspended/i.test(problem)){membershipCache.delete(user);refreshMembership()}
     user.status=user.expired?'Session expired. Sign out and sign in again.':
-      /limit|storage|conflict|different mixes|suspended|needs an update|updated server/i.test(problem)?problem:
+      /limit|storage|conflict|different mixes|suspended|maintenance|needs an update|updated server/i.test(problem)?problem:
       'Saved on this device · Retrying connection…';
     user.failures=(user.failures||0)+1;
     delay=[3000,8000,20000,45000][Math.min(user.failures-1,3)];
@@ -366,6 +373,14 @@ function drawMixes(){
   });
 }
 async function saveCopy(x){if(await request("copy",{file:x.file,name:x.name})){if(dialog.open)dialog.close();toast("Copy exported")}}
+if(native)setTimeout(()=>{
+  if(!account||!account.ready)request('announcement').then(data=>{
+    if(data?.announcement&&get('lastNotice','')!==data.announcement){
+      put('lastNotice',data.announcement);toast(data.announcement,11000);
+    }
+  }).catch(()=>{});
+},4000);
+if(native&&!mobile&&get('presence',false))request('presence',{enabled:true,client:discordApplicationId()}).catch(()=>{});
 if(native)request('session').then(v=>{
   if(!v||account)return;
   account=v;signed();

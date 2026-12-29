@@ -24,9 +24,25 @@ Drift Home project sync is optional. Sign in before creating the project, open t
 - Stretch speed and pitch are independent. Tape speed affects both. Use **Automation points** to choose a control, add and drag points, and choose the curve to the next point. Other tools include tempo matching, loudness targeting with peak protection, balance, EQ, gate, de-essing, sidechain ducking, echo, beat repeat, tape stop and reverse reverb.
 - **Video creator** includes a waveform timeline, scene clips, draggable timing edges, safe guides, layer duplication, visibility and locks, history, atmosphere effects, templates and keyframes. Lyrics support tap timing, translations, per-line motion and color, and export to SRT or enhanced LRC. The templates change visual and output settings. The Slowed and Nightcore looks leave the audio controls as set.
 
+### Performance and export recovery
+
+Under **Settings → Performance**, Automatic adjusts the live preview to memory pressure and measured frame rate. Use the performance panel to see free space, the audio budget, last encoder and local cache use. Native WAV imports stream into the editor's AudioBuffer. The worker computes waveform and beat data in four-second blocks. Full editing still needs decoded audio in memory. The single decoded WAV cache lasts for this app session. A new source replaces it.
+
+**Export → Queue settings → Run all** creates a ZIP in order. Enable playback restoration and keep the sources in their original queue positions. Jobs save output settings and use the current mix and visuals. On interruption, reopen the same sources and project with the same edits before running again. Drift reuses completed files and restarts any unfinished output. The local checkpoint cache expires after seven days and Android may reclaim it earlier. Discarding checkpoints never removes exported files. Completion notices depend on notification permission and tray availability.
+
+### Account and community preview
+
+These tools appear when connected to an upgraded Drift Home. The public 2.5.0 app and existing service can continue to sync the library.
+
+- **Account → Account & security** shows mix and project storage, private photo and banner, device sessions and an account JSON download. Export original recordings and project packages separately. Enable settings on one device and choose **Use account settings & stay synced** on another. This includes favorites, scene captions, effects display, motion, playback and performance preferences. Files, device keys, Discord presence permission, playback position and saved login stay local.
+- Optional authenticator verification protects account downloads, removals, sharing, photo changes, invitations and remote sign-out. Save the one-time recovery key privately. It disables verification when used. Remote sign-out acts on the selected installation at its next successful connection with an updated client. It leaves local files and Discord access intact.
+- **Account → Community** lets you follow creators, favorite and like posts, apply presets and visual templates, or create a separate public alias. New submissions require approval. A mix link uses a synced file, stays out of search and can be forwarded or copied. **My posts & links** lets you unpublish. Use the report button for copyright or other concerns.
+- For collaborative editing, open an already synced project and use **Create private invitation**. Share the single-use code privately with one editor who accepts under **Community → Join a shared project** within 24 hours. Both can save the latest revision. Invitees cannot delete the owner's project. Creating another invitation replaces existing access. This is asynchronous editing with conflict copies. Include only files you can share.
+- Windows **Discord Rich Presence** is off by default and shows generic studio activity. Android can send an approved link to Discord through the share sheet. The Discord server invitation remains disabled. The website loads the public preset catalog only when someone clicks **Browse free presets**.
+
 ### Preview verification
 
-Run `node tools/check-ui.cjs --26` with Node 24 and the browser dependencies in `tools`. It uses temporary browser profiles and a loopback Drift Home service with simulated Discord authorization. Run `node server/test.mjs` to verify compatibility, quota, isolation, recovery and project transfers. The Windows preview uses `./build.ps1 -Preview` and an isolated profile. The Android preview uses `./tools/test-android.ps1` and the separate QA package. Keep the regular installations in place.
+Run `node tools/check-ui.cjs --next` for streaming and recovery, `node tools/check-ui.cjs --community` for two clients and a private dashboard, and `node tools/check-ui.cjs --26` for project, timeline and video checks. Use Node 24 and the browser dependencies in `tools`. It uses temporary browser profiles and a loopback Drift Home service with simulated Discord authorization. Run `node server/test.mjs` to verify compatibility, quota, isolation, recovery and project transfers. The Windows preview uses `./build.ps1 -Preview` and an isolated profile. The Android preview uses `./tools/test-android.ps1` and the separate QA package. Keep the regular installations in place.
 
 ## What's new in 2.5.0
 

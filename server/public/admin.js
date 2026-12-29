@@ -20,6 +20,7 @@ async function api(route,method='GET',key=session,signal,confirmKey){
   return r.json();
 }
 function reset(){
+  resetOperations();
   clearPremium();
   watch?.abort();watch=null;revision=undefined;$('capacity').textContent='';$('backup').textContent='';
   for(const id of ['people','premium','mixes','size'])$(id).textContent='';
@@ -140,6 +141,7 @@ async function refresh(automatic=false){
     $('capacity').textContent=bytes(data.free)+' free on server · '+bytes(available)+' available for uploads · '+bytes(data.quota)+' per account';
     $('capacity').classList.toggle('low',available<data.reserve);
   }
+  if(data.operations)renderOperations(data);
   const b=data.backup;
   if(b){
     const last=b.latest?' · Last verified '+new Date(b.latest).toLocaleString():'';
@@ -414,3 +416,78 @@ $('prevUsers').onclick=()=>{userIndex--;renderUsers()};
 $('nextUsers').onclick=()=>{userIndex++;renderUsers()};
 $('userSearch').oninput=$('userPlan').onchange=()=>{userIndex=0;renderUsers()};
 $('clearFilters').onclick=()=>{selectedOwner=selectedId='';pageIndex=historyIndex=0;loadPremium()};
+let reviewList='',editingOps=false;
+function resetOperations(){
+  editingOps=false;reviewList='';$('ops').hidden=true;
+  for(const k of ['healthLine','charts','history','reviews','opsResult'])$(k).replaceChildren();
+  $('opsKey').value=$('announcement').value='';$('maintenance').checked=false;
+}
+for(const k of ['announcement','maintenance'])$(k).oninput=()=>editingOps=true;
+$('postNotice').onclick=()=>operate({op:'settings',message:$('announcement').value.trim(),maintenance:$('maintenance').checked});
+async function operate(cmd){
+  if(!$('opsKey').value){$('opsKey').focus();return}
+  const key=session;
+  try{
+    const task=fetch('/admin/operations',{method:'POST',headers:{Authorization:'Bearer '+key,'Content-Type':'application/json','X-Drift-Confirm':$('opsKey').value},redirect:'error',body:JSON.stringify(cmd)});
+    $('opsKey').value='';
+    const response=await task;if(key!==session)return;
+    if(!response.ok)throw Error('Check your key and refresh the dashboard.');
+    if(cmd.op==='settings')editingOps=false;
+    $('opsResult').textContent='Saved';await refresh();
+  }catch(e){if(session===key)$('opsResult').textContent=e.message}
+}
+function renderOperations(data){
+  const o=data.operations,date=n=>new Date(n).toISOString().slice(0,10);
+  $('ops').hidden=false;
+  if(!editingOps){$('announcement').value=o.message||'';$('maintenance').checked=!!o.maintenance}
+  const growth=o.growth,delta=growth.at(-1)?.bytes-growth.at(-8)?.bytes;
+  const available=data.free-data.reserve;
+  $('healthLine').textContent=[o.maintenance?'Maintenance':'Online',o.active+' active in 24h',o.monthly+' active in 30 days',
+    Math.floor(o.uptime/3600)+'h '+Math.floor(o.uptime%3600/60)+'m uptime',o.cpu+'% CPU (one core)',bytes(o.rss)+' process RAM',
+    bytes(o.freeRam)+' of '+bytes(o.ram)+' RAM free',available<Math.max(data.reserve,delta*2||0)?'⚠ Plan more storage soon':''].filter(Boolean).join(' · ');
+  $('charts').replaceChildren();
+  function chart(title,values,format=String){
+    const box=make('article',''),plot=make('figure','');
+    const peak=Math.max(1,...values.map(v=>v.n));
+    plot.setAttribute('aria-label',title+' in UTC');
+    if(values.length<2)plot.className='firstDay';
+    for(const v of values){
+      const bar=make('i','');bar.style.height=Math.max(2,v.n/peak*100)+'%';
+      bar.title=date(v.date)+' · '+format(v.n);plot.append(bar);
+    }
+    box.append(make('strong',title),plot,make('small',values.length?(values.length===1?date(values[0].date):date(values[0].date)+' – '+date(values.at(-1).date))+' · '+format(values.at(-1).n):'Waiting for data'));
+    $('charts').append(box);
+  }
+  chart('Daily active users',o.daily);chart('New accounts',o.signups);chart('Stored mixes & projects',growth.map(v=>({...v,n:v.bytes})),bytes);
+  $('history').replaceChildren(make('p','Users by platform and version · 30 days'),...o.platforms.map(v=>make('div',v.platform+' · '+v.version+' · '+v.n)),
+    make('p','Sync request failures · UTC'),...o.failures.map(v=>make('div',date(v.date)+' · HTTP '+v.code+' × '+v.n)),
+    make('p','Verified snapshots'),...(data.backup.history||[]).map(n=>make('div',fmt.format(n))));
+  const list=JSON.stringify(o.posts);if(list===reviewList)return;reviewList=list;
+  $('reviews').replaceChildren();
+  if(!o.posts.length)$('reviews').append(make('p','No submissions yet.'));
+  for(const p of o.posts){
+    const row=make('article','');
+    row.append(make('strong',p.name),make('p',p.kind+' · '+p.status+' · '+fmt.format(p.created)+(p.reports?' · '+p.reports:'')));
+    if(p.kind!=='mix')row.append(make('small',p.value),make('br',''));
+    else{
+      const listen=make('button','Review mix');
+      listen.onclick=async()=>{
+        const key=session;listen.disabled=true;
+        try{
+          const r=await fetch('/admin/review/'+p.id,{headers:{Authorization:'Bearer '+key},redirect:'error'});
+          if(!r.ok)throw Error();
+          const url=URL.createObjectURL(await r.blob());
+          if(!row.isConnected||session!==key){URL.revokeObjectURL(url);return}
+          const player=make('video','');player.controls=true;player.src=url;
+          player.onloadedmetadata=()=>URL.revokeObjectURL(url);row.append(player);
+        }catch{listen.disabled=false;listen.textContent='Retry review'}
+      };row.append(listen);
+    }
+    for(const op of ['approve','remove']){
+      if(op==='approve'&&p.status==='live'&&!p.reports)continue;
+      const b=make('button',op==='remove'?'Take down':p.reports?'Approve & clear reports':'Approve');
+      b.onclick=()=>operate({op,id:p.id});row.append(b);
+    }
+    $('reviews').append(row);
+  }
+}

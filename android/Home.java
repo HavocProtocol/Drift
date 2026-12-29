@@ -45,14 +45,20 @@ final class Home {
         HttpsURLConnection c=(HttpsURLConnection)new URL(origin+"/v1/"+path).openConnection();
         c.setConnectTimeout(15000);c.setReadTimeout("session".equals(path)?15000:60000);
         c.setInstanceFollowRedirects(false);c.setUseCaches(false);
-        c.setRequestMethod(method);c.setRequestProperty("Authorization","Bearer "+token);
+        c.setRequestMethod(method);
+        if(token==null){c.setConnectTimeout(6000);c.setReadTimeout(6000);return c;}
+        c.setRequestProperty("Authorization","Bearer "+token);
         c.setRequestProperty("Accept-Encoding","identity");
         c.setRequestProperty("User-Agent","Drift/2.0");
+        String device=account.context.getSharedPreferences("drift-device",0).getString("id","");
+        if(device.matches("[a-f0-9]{32}"))c.setRequestProperty("X-Drift-Device","Android/"+device);
+        c.setRequestProperty("X-Drift-Version",account.context.getPackageManager().getPackageInfo(account.context.getPackageName(),0).versionName);
         if("POST".equals(method)&&path.equals("session")){c.setDoOutput(true);c.setFixedLengthStreamingMode(0);c.getOutputStream().close();}
         return c;
     }
     static int check(HttpsURLConnection c)throws IOException{
         int status=c.getResponseCode();
+        if(status==503)throw new IOException("Drift Home is under maintenance or temporarily unavailable.");
         if(status==403)throw new IOException("Account suspended. Contact the administrator.");
         if(status==410)throw new Removed();
         if(status==401)throw new Unauthorized();
@@ -94,6 +100,8 @@ final class Home {
     JSONObject workspace(String data,String device)throws Exception{
         boolean studio=data.startsWith("#");
         if(!device.matches("[a-f0-9]{32}")||data.length()>(studio?264001:6000))throw new IOException("Invalid action.");
+        android.content.SharedPreferences prefs=account.context.getSharedPreferences("drift-device",0);
+        if(!device.equals(prefs.getString("id","")))prefs.edit().putString("id",device).apply();
         run(false);
         HttpsURLConnection c=request("workspace","POST",session);
         c.setRequestProperty("X-Drift-Device","Android/"+device);

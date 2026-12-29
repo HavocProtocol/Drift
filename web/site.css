@@ -125,3 +125,12 @@ footer{padding:46px 0;font-size:14px;color:#bbb5cb}
  *,*:before,*:after{scroll-behavior:auto!important;animation:none!important;transition:none!important}
  .wait{opacity:1;transform:none}#sky{transform:none}
 }
+#community{margin-block:110px}
+#browsePresets{margin-top:24px}
+.gallery{padding:clamp(16px,3vw,34px);border:1px solid var(--line);border-radius:30px;background:radial-gradient(ellipse at 5% 0,#332451,#181524 76%);overflow:hidden}
+.gallery input{width:100%;padding:14px 18px;border-radius:16px;background:#100d1a;color:white;border:1px solid var(--line);font:inherit}
+#catalog{display:grid;gap:10px;max-height:400px;overflow:auto;overflow-wrap:anywhere;color:#cbc1df}
+#catalog a{display:grid;gap:5px;padding:18px 8px;border-bottom:1px solid var(--line)}
+#catalog a:hover{color:var(--purple);transform:translateX(4px)}
+#catalog b{font:700 21px Manrope;color:white}
+#catalog small{line-height:1.5}#presetSearch:not([hidden]){margin-bottom:16px}

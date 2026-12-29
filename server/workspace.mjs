@@ -11,7 +11,7 @@ function text(s,max,optional=false){
 const mix=/^[0-9a-f]{32}\.mp[34]$/;
 const uuid=/^[0-9a-f]{32}$/;
 const ranges={speed:[.5,2],pitch:[-12,12],reverb:[0,100],echo:[0,100],bass:[-12,12],treble:[-12,12],width:[0,200]};
-function clean(kind,value){
+export function clean(kind,value){
   if(kind==='profile')return {name:text(value.name,42,true),bio:text(value.bio,160,true)};
   if(kind==='mix'){
     check(Array.isArray(value.tags)&&value.tags.length<=16);
@@ -201,7 +201,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     check(op==='commit'&&pending.part===Math.ceil(size/partSize));capacity();
     transaction(()=>{
       if(live)clear();
-      sql('INSERT OR REPLACE INTO studios VALUES(?,?,?,?,?)').run(owner,id,rev+1,token,size);
+      sql('INSERT INTO studios VALUES(?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET token=excluded.token,size=excluded.size,rev=excluded.rev').run(owner,id,rev+1,token,size);
       sql('DELETE FROM studio_pending WHERE owner=?').run(owner);
     });
     changed();return {rev:rev+1};
@@ -211,11 +211,12 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
       deleted:removed.all(owner).map(r=>r.file),devices:devices(owner),avatar:!!controls.get(owner)?.avatar,quota:limit(owner)};
   }
   function limit(owner){return controls.get(owner)?.cap??quota}
-  async function change(owner,input,reauth){
+  async function change(owner,input,reauth,challenge){
     check(typeof input==='string'&&input.length<8192);
     let cmd;
     try{cmd=JSON.parse(Buffer.from(input,'base64').toString('utf8'))}catch{check(false)}
     check(cmd&&typeof cmd==='object');
+    if(challenge?.(cmd))return {challenge:true};
     const {op,kind,id,value}=cmd;
     if(op==='membership')return {member:membership.status(owner)};
     if(op==='read')return snapshot(owner);

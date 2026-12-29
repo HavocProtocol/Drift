@@ -154,6 +154,35 @@ public class Main extends Activity {
         try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
     }
     File projectPart,projectInput;
+    File cacheDir(){return new File(getCacheDir(),"export-checkpoints");}
+    File checkpoint(String key)throws IOException{
+        if(!key.matches("[a-f0-9]{32}"))throw new IOException("Unknown checkpoint");
+        File dir=cacheDir();dir.mkdirs();return new File(dir,key+".part");
+    }
+    long storedBytes(boolean clear){
+        long total=0;File[] files=cacheDir().listFiles();
+        if(files!=null)for(File f:files){
+            if(clear||System.currentTimeMillis()-f.lastModified()>604800000L)f.delete();else total+=f.length();
+        }
+        return total;
+    }
+    void appendOutput(File source,String name,String ext)throws Exception{
+        if(batch==null||batchCount>=50||!ext.matches("mp3|wav|flac|m4a|mp4"))throw new IOException("Invalid batch");
+        name=name.replaceAll("[^\\p{L}\\p{N} ._()-]","-");
+        String label=String.format(Locale.ROOT,"%02d - ",++batchCount)+name.substring(0,Math.min(60,name.length()))+"."+ext;
+        batch.putNextEntry(new java.util.zip.ZipEntry(label));Files.copy(source.toPath(),batch);batch.closeEntry();
+    }
+    String decodedStamp,decodedUrl;
+    void clearDecoded(){
+        if(decoded!=null){exposed.entrySet().removeIf(x->x.getValue().equals(decoded));decoded.delete();}
+        decoded=null;decodedStamp=null;
+    }
+    String audioStamp(Uri u){
+        try(Cursor c=getContentResolver().query(u,new String[]{"_size","last_modified"},null,null,null)){
+            if(c!=null&&c.moveToFirst()&&c.getLong(1)>0)return u.toString()+":"+c.getLong(0)+":"+c.getLong(1);
+        }catch(Exception ignored){}
+        return null;
+    }
     File batchFile;
     java.util.zip.ZipOutputStream batch;
     int batchCount;
@@ -319,11 +348,8 @@ public class Main extends Activity {
         args.add(mixed.getPath());ff(args.toArray(new String[0]));
         if(cancel)throw new IOException("Canceled");
         if(batch!=null){
-            if(batchCount>=50)throw new IOException("Select at most 50 tracks.");
-            String name=render.getString("name").replaceAll("[^\\p{L}\\p{N} ._()-]","-");
-            String label=String.format(Locale.ROOT,"%02d - ",++batchCount)+name.substring(0,Math.min(60,name.length()))+"."+ext;
-            batch.putNextEntry(new java.util.zip.ZipEntry(label));
-            Files.copy(mixed.toPath(),batch);batch.closeEntry();
+            if(!m.optString("file").isEmpty())Files.copy(mixed.toPath(),checkpoint(m.getString("file")).toPath());
+            appendOutput(mixed,render.getString("name"),ext);
         }else if(saveAs!=null)export(mixed,saveAs);
         else{
             File out=new File(account.folder(),uuid()+"."+ext);
@@ -355,7 +381,7 @@ public class Main extends Activity {
                             try(OutputStream out=new FileOutputStream(projectPart,true)){out.write(part26);}
                             v=true;break;
                         case "finishProject":
-                            if(!m.getString("format").matches("drift|srt|lrc"))throw new IOException("Unsupported file type.");
+                            if(!m.getString("format").matches("drift|srt|lrc|json"))throw new IOException("Unsupported file type.");
                             picker(m,12);return;
                         case "open":picker(m,1);return;
                         case "picture":picker(m,2);return;
@@ -402,18 +428,37 @@ public class Main extends Activity {
                         case "rememberTrack":
                             int key=m.optInt("key",-1);
                             v=recent.select(key<0?null:queue.get(key));break;
+                        case "resources":{
+                            ActivityManager.MemoryInfo mem=new ActivityManager.MemoryInfo();
+                            ((ActivityManager)getSystemService(ACTIVITY_SERVICE)).getMemoryInfo(mem);
+                            v=new JSONObject().put("available",mem.availMem/1048576).put("space",tmp.getUsableSpace()/1048576)
+                              .put("cache",decoded==null?0:decoded.length()/1048576.0).put("saved",storedBytes(false)/1048576.0);
+                            break;}
+                        case "resumeExport":{
+                            File cached=checkpoint(m.getString("file"));v=cached.isFile();
+                            if(cached.isFile())appendOutput(cached,m.getString("name"),m.getString("format"));break;}
+                        case "cleanCache":clearDecoded();break;
+                        case "clearExports":if(batch==null)storedBytes(true);break;
+                        case "forgetExport":checkpoint(m.getString("file")).delete();break;
+                        case "resetFrames":if(frameStream!=null)frameStream.close();frameStream=null;if(frames!=null)frames.delete();frames=null;break;
+                        case "exportNotice":{
+                            NotificationManager nm=getSystemService(NotificationManager.class);
+                            if(nm.areNotificationsEnabled()){
+                                nm.createNotificationChannel(new NotificationChannel("exports","Exports",NotificationManager.IMPORTANCE_DEFAULT));
+                                nm.notify(264,new Notification.Builder(Main.this,"exports").setContentTitle("Drift").setContentText("Export complete")
+                                    .setSmallIcon(android.R.drawable.stat_sys_download_done).setAutoCancel(true).build());
+                            }break;}
                         case "decode":
                             Uri u=queue.get(m.getInt("key"));
+                            String stamp26=audioStamp(u);
+                            if(stamp26!=null&&stamp26.equals(decodedStamp)&&decoded!=null&&decoded.exists()){v=decodedUrl;break;}
                             File src=temp("src"),wav=temp("wav");
                             try{copyUri(u,src);ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());}
                             catch(Exception e){wav.delete();throw e;}
                             finally{src.delete();}
                             if(wav.length()>105841000L){wav.delete();throw new IOException("Choose a track up to 10 minutes for mobile.");}
-                            if(decoded!=null){
-                                exposed.entrySet().removeIf(x->x.getValue().equals(decoded));
-                                decoded.delete();
-                            }
-                            decoded=wav;v=expose(wav);break;
+                            clearDecoded();
+                            decoded=wav;decodedStamp=stamp26;v=decodedUrl=expose(wav);break;
                         case "freeSpace":v=Main.this.getCacheDir().getUsableSpace();break;
                         case "target":if(!m.optBoolean("inside")&&batch==null){picker(m,3);return;}startMix(m,null);v=true;break;
                         case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
@@ -423,6 +468,17 @@ public class Main extends Activity {
                         case "abort":cleanup();clearBatch();break;
                         case "finish":v=finish(m);break;
                         case "session":v=account.restore();if(v!=null)LibraryJob.schedule(Main.this);break;
+                        case "announcement":
+                            if(account.home.origin!=null)v=Home.json(account.home.request("notice","GET",null));
+                            break;
+                        case "discordShare":{
+                            String link=m.getString("data"),prefix=account.home.origin+"/share/";
+                            if(!link.startsWith(prefix)||!link.substring(prefix.length()).matches("[a-f0-9]{32}"))throw new IOException("Invalid link.");
+                            runOnUiThread(()->{
+                                Intent share=new Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,link).setPackage("com.discord");
+                                try{startActivity(share);}catch(ActivityNotFoundException missing){startActivity(Intent.createChooser(share.setPackage(null),"Share Drift link"));}
+                            });v=true;break;
+                        }
                         case "workspace":v=account.home.workspace(m.getString("data"),m.getString("file"));break;
                         case "auth":throw new IOException("Email and password sign-in is temporarily unavailable.");
                         case "discord":v=account.discord(m.getString("client"));LibraryJob.schedule(Main.this);break;

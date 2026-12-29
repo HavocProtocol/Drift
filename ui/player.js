@@ -91,7 +91,7 @@ function saveListening(){
   }
 }
 function forgetListening(){
-  lastOrder=lastPosition='';put('listening',null);put('renderQueue',[]);put('layerDraft',null);put('composition',null);recently=[];
+  lastOrder=lastPosition='';put('listening',null);put('renderQueue',[]);post('clearExports');put('layerDraft',null);put('composition',null);recently=[];
   if(native)request('saveQueue',{data:'[]'}).catch(()=>{});
 }
 async function resumeListening(){
@@ -207,7 +207,7 @@ async function scheduleNext(track,buffer,fade,token={}){
   if(prepared||!deck.playing)return;
   priming=token;
   const voice=new Deck(deck);voice.set(active());
-  await voice.load(buffer);
+  const [map]=await Promise.all([backgroundMap(buffer),voice.load(buffer)]);
   if(priming!==token||!deck.playing||deck.loop||abRange||locked){
     voice.stretch.port.close();return;
   }
@@ -221,7 +221,7 @@ async function scheduleNext(track,buffer,fade,token={}){
     f.setValueAtTime(0,at);f.linearRampToValueAtTime(1,end);
     deck.fader.gain.setValueAtTime(1,at);deck.fader.gain.linearRampToValueAtTime(0,end);
   }
-  prepared={track,player:voice,end,map:analyze(buffer)};
+  prepared={track,player:voice,end,map};
 }
 function automaticAdvance(){
   if(abRange&&deck.time>=abRange[1])deck.seek(abRange[0]);
@@ -239,7 +239,7 @@ function automaticAdvance(){
   if(target<0||priming||prepared||!get('gapless',true)||deck.length<2||
      (deck.length-deck.time)/deck.p.speed>fade+5)return;
   // Bound the overlap on memory-constrained devices. Long files use normal advance.
-  if(compactMemory&&deck.length>(previewMode==="low"?90:300))return;
+  if(deck.length*SR*16>renderStats.budget*1048576||compactMemory&&deck.length>(previewMode==="low"?90:300))return;
   const t=queue[target],token=priming={};
   decodeTrack(t).then(buffer=>{
     if(priming===token)return scheduleNext(t,buffer,fade,token);

@@ -35,6 +35,14 @@ const path=require('node:path');
    assert.equal(await page.locator('#name').textContent(),'Aurora');
    await page.locator('#next').click();
    assert.equal(await page.locator('#name').textContent(),'Sunset Drive');
+   await page.route('**/v1/community',route=>route.fulfill({headers:{'Access-Control-Allow-Origin':'*'},json:{posts:[
+     {kind:'preset',id:'a'.repeat(32),name:'<test>',author:'Lilac',likes:3},{kind:'mix',id:'b'.repeat(32),name:'Private'}]}}));
+   await page.locator('#browsePresets').click();
+   await page.waitForSelector('#catalog a');
+   assert.equal(await page.locator('#catalog a').count(),1);
+   assert.equal(await page.locator('#catalog b').textContent(),'<test>');
+   await page.fill('#presetSearch','Unknown');
+   assert.equal(await page.locator('#catalog a').count(),0);
    await page.locator('summary').first().click();
    await page.waitForFunction(()=>!document.querySelector('.wait'));
    if(width===390)await page.screenshot({path:path.resolve(__dirname,'../bin/site-scroll.png'),fullPage:true});

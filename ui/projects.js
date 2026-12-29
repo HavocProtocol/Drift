@@ -325,7 +325,7 @@ const projects26=(()=>{
     const manage=async copy=>{
       const name=title($('name26').value);if(!name)throw Error('Enter a name.');
       const next={...d,name,folder:title($('folder26').value)};
-      if(copy)Object.assign(next,{name:title(name+' copy'),id:randomId(),rev:0,cloud:false,dirty:false,token:randomId()});
+      if(copy)Object.assign(next,{guest:false,name:title(name+' copy'),id:randomId(),rev:0,cloud:false,dirty:false,token:randomId()});
       else if(activeDoc?.id===d.id)Object.assign(activeDoc,{name,folder:next.folder});
       await updateDoc(next);dialog.close();await list();
     };
@@ -384,11 +384,13 @@ const projects26=(()=>{
       '<p>Sync the latest edits and source names to this account. Earlier versions stay here. Only upload files you have permission to use.</p>'+
       '<label><input type="checkbox" id="media26" '+(d.include?'checked':'')+'> Include all audio, artwork, video and fonts in future saves</label>'+
       '<button id="cloud26" class="primary full">'+(d.cloud?'Save sync settings':'Enable automatic sync')+'</button>'+
-      (d.cloud?'<button id="stop26" class="secondary full">Remove server copy and keep local</button>':'')+
+      community26.collaboration(d)+
+      (d.cloud&&!d.guest?'<button id="stop26" class="secondary full">Remove server copy and keep local</button>':'')+
       '<p>'+h(d.problem||(!account.studioVersion?'Waiting for the Drift Home project update.':'Changes sync when online.'))+'</p></details>';
   }
   function bindCloud(d){
     if(!$('cloud26'))return;
+    community26.bindCollab(account,d);
     $('cloud26').onclick=act(async()=>{
       d.include=$('media26').checked;d.cloud=true;d.removing=false;d.problem='';
       await updateDoc(d);dialog.close();await list();
@@ -422,7 +424,7 @@ const projects26=(()=>{
     const owner=user.space;
     const call=async cmd=>{
       if(user!==account||user.leaving)throw Error('Account changed.');
-      const v=await request('workspace',{data:'#'+JSON.stringify(cmd),file:installId});
+      const v=await community26.guarded(user,'#'+JSON.stringify(cmd),false);
       if(user!==account||user.leaving||!v)throw Error('Sync interrupted.');
       return v;
     };
@@ -431,7 +433,7 @@ const projects26=(()=>{
       const remote=(await call({op:'list'})).items;
       const docs=await all(owner);
       async function fork(d){
-        const copy={...d,id:randomId(),name:title('Local · '+d.name),cloud:false,rev:0,dirty:false,problem:'Kept local after a remote change'};
+        const copy={...d,guest:false,id:randomId(),name:title('Local · '+d.name),cloud:false,rev:0,dirty:false,problem:'Kept local after a remote change'};
         await write(copy);
         if(activeDoc?.id===d.id)Object.assign(activeDoc,{id:copy.id,name:copy.name});
       }
@@ -479,11 +481,11 @@ const projects26=(()=>{
           for(const key of new Set(next.versions.flatMap(v=>mediaIds(v.state))))next.files[key]??=prev.files[key];
         }
         // Consent to upload additional originals is specific to this device.
-        await write({...next,id:item.id,rev:item.rev,token:item.token,owner,cloud:true,include:!!prev?.include,star:!!prev?.star});
+        await write({...next,guest:!!item.guest,id:item.id,rev:item.rev,token:item.token,owner,cloud:true,include:!!prev?.include,star:!!prev?.star});
         changed=true;
       }
     }catch(err){
-      if(user===account)user.projectError='Project transfer paused. Will retry when online.';
+      if(user===account)user.projectError=/Unlock/.test(err.message)?err.message:'Project transfer paused. Will retry when online.';
       return;
     }
     user.projectError='';

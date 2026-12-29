@@ -1,4 +1,5 @@
 // Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
+import {features} from './features.mjs';
 import http from 'node:http';
 import {workspace} from './workspace.mjs';
 import {memberships} from './membership.mjs';
@@ -112,10 +113,10 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const sessions=new Map(), busy=new Set(), budgets=new Map();
   // Private, authenticated long polls carry no account data. A committed upload
   // wakes the dashboard, which then fetches the current totals with its own session.
-  let revision=0;
+  let revision=0,hub;
   const watchers=new Set();
   function storageChanged(){
-    revision++;
+    revision++;hub?.sample();
     for(const wake of watchers)wake();
   }
   function watchStorage(res,last){
@@ -131,7 +132,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     watchers.add(wake);
   }
   const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
-    membership.clean();work.expire();
+    membership.clean();work.expire();hub.sample();
     db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
     db.prepare('DELETE FROM actions WHERE at<?').run(now()-30*86400000);
   }});
@@ -139,6 +140,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const work=workspace({db,content,quota,now,busy,membership,changed:storageChanged,locked:backups.locked,
     revoke:owner=>{for(const [key,s] of sessions)if(s.owner===owner)sessions.delete(key)}});
   let reserved=0;
+  hub=features({db,work,now,changed:storageChanged,content,budget});
   function budget(kind,limit){
     const t=now();
     let b=budgets.get(kind);
@@ -214,8 +216,9 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       const method=req.method,uri=req.url;
       res.setHeader('Cache-Control','no-store');
       res.setHeader('X-Content-Type-Options','nosniff');
-      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
+      res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
       res.setHeader('Referrer-Policy','no-referrer');
+      if(clientOnly&&(uri==='/v1/community'||uri==='/v1/notice'||uri.startsWith('/share/')))return await hub.visitor(req,res,json);
       if(clientOnly){
         const allowed=(uri==='/healthz'&&method==='GET')||
           (uri==='/v1/session'&&(method==='POST'||method==='DELETE'))||
@@ -229,10 +232,12 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       if(method==='GET'&&uri==='/healthz')return json(res,{status:'ok'});
       if(!clientOnly&&method==='GET'&&routes.has(uri)){
         const [file,type]=routes.get(uri);
-        const asset=fs.readFileSync(path.join(HERE,'public',file));
+        const packaged=path.join(HERE,'public',file);
+        // Source checkouts share the UI fonts. The deployment ZIP contains its own copies.
+        const asset=fs.readFileSync(type==='font/woff2'&&!fs.existsSync(packaged)?path.join(HERE,'..','ui',file):packaged);
         res.writeHead(200,{'Content-Type':type});return res.end(asset);
       }
-      const premiumPost=method==='POST'&&uri==='/admin/premium';
+      const premiumPost=method==='POST'&&['/admin/premium','/admin/operations'].includes(uri);
       const projectPost=method==='POST'&&uri==='/v1/workspace'&&req.headers['x-drift-project']==='1';
       if(!projectPost&&!premiumPost&&method!=='PUT'&&(req.headers['transfer-encoding']||Number(req.headers['content-length']||0)!==0))fail(400,'No body expected.');
       const token=/^Bearer ([^\s]{1,2048})$/.exec(req.headers.authorization||'')?.[1];
@@ -242,6 +247,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(!timingSafeEqual(hash(token),adminHash))fail(401,'Check the admin key.');
         return json(res,issue(null,now()+20*60000));
       }
+      if(uri.startsWith('/v1/')&&method!=='DELETE')hub.active();
       if(method==='POST'&&uri==='/v1/session'){
         budget(clientOnly?'clientLogin':'login',60);
         const auth=await authorize(token);
@@ -251,7 +257,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
             Date.parse(auth.expires)<=now())fail(401,'Sign in to Drift with Discord.');
         const {id,username}=auth.user;
         work.login(id,auth.user.avatar);
-        register.run(id,username,now(),now());
+        register.run(id,username,now(),now());hub.login(id);
         return json(res,issue(id,Math.min(now()+60*60000,Date.parse(auth.expires)),clientOnly));
       }
       const admin=uri.startsWith('/admin/');
@@ -265,6 +271,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
         };
         if(method==='GET'&&uri==='/admin/premium')return json(res,membership.view());
+        const listen=/^\/admin\/review\/([0-9a-f]{32})$/.exec(uri);
+        if(listen&&method==='GET')return await hub.media(req,res,listen[1],true);
         if(premiumPost){
           budget('adminPremium',90);
           if(req.headers['transfer-encoding']||!/^application\/json\b/i.test(req.headers['content-type']||'')||
@@ -275,6 +283,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           let cmd;try{cmd=JSON.parse(body)}catch{fail(400,'Invalid request.')}
           const reauth=()=>authenticate(token,true,false);
           reauth();
+          if(uri==='/admin/operations'){confirm();return json(res,hub.manage(cmd))}
           if(cmd?.op==='view')return json(res,membership.view(cmd));
           confirm();
           return json(res,await membership.manage(cmd,reauth));
@@ -288,7 +297,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(method==='GET'&&uri==='/admin/accounts'){
           membership.clean();
           const stat=fs.statfsSync(directory);
-          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status()});
+          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status(),operations:hub.operations()});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
@@ -304,6 +313,11 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         fail(404,'Unknown route.');
       }
       work.allowed(owner);
+      const current=sessions.get(key);
+      if(!hub.bind(current,req,res)){
+        if(uri==='/v1/workspace')return json(res,{remoteLogout:true});
+        fail(401,'Sign in again.');
+      }
       work.touch(owner,req.headers['x-drift-device']);
       if(method==='POST'&&uri==='/v1/workspace'){
         if(projectPost){
@@ -314,14 +328,20 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           let cmd;
           try{cmd=JSON.parse(Buffer.concat(body).toString('utf8'))}catch{fail(400,'Invalid project request.')}
           authenticate(token,false,clientOnly);work.allowed(owner);
+          check(cmd&&typeof cmd==='object','Invalid action.');
+          if(hub.held(owner,current.device))return json(res,{remoteLogout:true});
+          if(hub.challenge(current,cmd))return json(res,{challenge:true});
+          if(cmd.op==='hub')return json(res,hub.action(current,cmd));
           if(cmd?.op==='part'){
             const stat=fs.statfsSync(directory);
             if(stat.bavail*stat.bsize<reserve+reserved+2*MiB)fail(507,'Insufficient free storage.');
           }
-          return json(res,work.project(owner,cmd));
+          return json(res,hub.project(owner,cmd));
         }
         budget('changes-'+owner,120);
-        return json(res,await work.change(owner,req.headers['x-drift-change'],()=>authenticate(token,false,clientOnly)));
+        const result=await work.change(owner,req.headers['x-drift-change'],()=>authenticate(token,false,clientOnly),cmd=>hub.challenge(current,cmd));
+        if(result.documents)Object.assign(result,hub.metadata(owner));
+        return json(res,result);
       }
       if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),deleted:work.deleted(owner),quota:work.limit(owner),maximum});
       const name=uri.startsWith('/v1/items/')?uri.slice(10):'';

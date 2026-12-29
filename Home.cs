@@ -43,12 +43,16 @@ partial class Studio {
             catch(WebException e){if(e.Response!=null)e.Response.Close();}catch(IOException){}
         });
     }
-    static HttpWebRequest HomeRequest(string origin,string route,string method,string credential){
+    string homeDevice;
+    HttpWebRequest HomeRequest(string origin,string route,string method,string credential){
         var req=(HttpWebRequest)WebRequest.Create(origin+"/v1/"+route);
         req.Method=method;req.UserAgent="Drift/2.0";
+        if(credential!=null&&homeDevice!=null)req.Headers["X-Drift-Device"]="Windows/"+homeDevice;
+        if(credential!=null)req.Headers["X-Drift-Version"]=typeof(Studio).Assembly.GetName().Version.ToString(3);
         req.AllowAutoRedirect=false;req.AllowWriteStreamBuffering=false;
         req.Timeout=route=="session"?15000:45000;req.ReadWriteTimeout=route=="session"?15000:60000;
-        req.Headers[HttpRequestHeader.Authorization]="Bearer "+credential;
+        if(credential!=null)req.Headers[HttpRequestHeader.Authorization]="Bearer "+credential;
+        else req.Timeout=req.ReadWriteTimeout=6000;
         if(method=="POST"||method=="DELETE")req.ContentLength=0;
         return req;
     }
@@ -97,6 +101,7 @@ partial class Studio {
             if(change!=null){
                 bool studio=change.StartsWith("#",StringComparison.Ordinal);
                 if(change.Length>(studio?264001:6000)||!Regex.IsMatch(device??"",@"\A[a-f0-9]{32}\z"))throw new IOException("Invalid library action.");
+                homeDevice=device;
                 return await Task.Run(()=>{
                     RunHome(HomeOrigin,bearer,null,()=>homeBearer==bearer);
                     var req=HomeRequest(HomeOrigin,"workspace","POST",homeSession.session);
@@ -114,6 +119,7 @@ partial class Studio {
             using(var response=ex.Response as HttpWebResponse){
                 int status=response==null?0:(int)response.StatusCode;
                 if(status==410){ForgetLogin();throw new IOException("Account removed. Sign in again.");}
+                if(status==503)throw new IOException("Drift Home is under maintenance or temporarily unavailable.");
                 if(status==403)throw new IOException("Account suspended. Contact the administrator.");
                 if(status==404&&change!=null)throw new IOException("This action needs the updated server and a completed upload.");
                 if(status==401){

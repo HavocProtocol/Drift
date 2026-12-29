@@ -29,7 +29,7 @@ function documentFor(kind,id){return documents(kind).find(d=>d.id===id)}
 async function changeServer(user,command){
   if(user!==account||user.leaving)throw Error('Account changed.');
   const sent=performance.now();
-  const response=await request('workspace',{data:JSON.stringify(command),file:installId});
+  const response=await community26.guarded(user,JSON.stringify(command));
   if(!response||user!==account)throw Error('Drift Home is unavailable.');
   if(response.member)acceptMember(user,response.member,sent);
   return response;
@@ -37,7 +37,7 @@ async function changeServer(user,command){
 function acceptWorkspace(u,data){
   if(!Array.isArray(data.documents))throw Error('Drift Home needs an update.');
   const changed=JSON.stringify(data.documents)!==JSON.stringify(u.docs)||JSON.stringify(u.deleted)!==JSON.stringify(data.deleted);
-  u.studioVersion=data.studioVersion||0;
+  u.studioVersion=data.studioVersion||0;community26.accept(u,data);
   u.docs=data.documents;u.devices=data.devices||[];u.deleted=data.deleted||[];u.hasAvatar=data.avatar;
   if(!data.avatar)u.avatar=null;
   return changed;
@@ -139,16 +139,21 @@ function confirmRemoval(title,description,command){
 function profileTools(){
   const user=account,profile=documentFor('profile','me'),info=profile?.value||{};
   $('profileExtras').innerHTML='<div class="identity"><span id="avatar">'+h(user.name.replace(/^@/,'').slice(0,1).toUpperCase())+'</span><div><strong>'+h(info.name||user.name)+(hasMembership(user)?' <span class="plusMark">Drift+</span>':'')+'</strong><small>'+h(info.name?user.name:'Discord account')+'</small></div></div>'+
+    (user.banner?'<div class="cover26" id="profileBanner26"></div>':'')+
     (info.bio?'<p class="shortBio">'+h(info.bio)+'</p>':'')+
+    (user.hubVersion?'<button id="tools26" class="subbtn full">Account &amp; security</button><button id="public26" class="subbtn full">Community</button>':'')+
+    (user.notice?'<p>'+h(user.notice)+'</p>':'')+
     '<button id="editProfile" class="subbtn full">Profile &amp; devices</button>'+
     '<button id="membership" class="subbtn full">Drift+ · Premium &amp; codes</button>'+
     (user.conflict?'<button class="secondary full" id="review">Review unsynced edit</button>':'');
+  if($('profileBanner26'))$('profileBanner26').style.backgroundImage='url("'+user.banner+'")';
+  community26.bind(user);
   if($('review'))$('review').onclick=reviewChanges;
   if($('membership'))$('membership').onclick=()=>showMembership(user);
   $('editProfile').onclick=()=>editProfile(user,profile);
   const avatar=$('avatar');
-  function draw(){if(user.avatar&&avatar.isConnected){const image=new Image();image.alt='Discord avatar';image.src=user.avatar;avatar.replaceChildren(image)}}
-  if(user.avatar)draw();
+  function draw(){if((user.customAvatar||user.avatar)&&avatar.isConnected){const image=new Image();image.alt='Discord avatar';image.src=user.customAvatar||user.avatar;avatar.replaceChildren(image)}}
+  if(user.customAvatar||user.avatar)draw();
   else if(user.hasAvatar&&!user.busy)changeServer(user,{op:'avatar'}).then(data=>{
     if(/^data:image\/png;base64,/.test(data.image)){user.avatar=data.image;draw()}
   }).catch(()=>{});

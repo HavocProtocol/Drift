@@ -27,6 +27,14 @@ const server = http.createServer((req, res) => {
       browser = await chromium.launch({...options, channel:'msedge'});
     }
     console.log('UI browser', browser.version());
+    if(process.argv.includes('--community')){
+      await require('./check-community.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
+      return;
+    }
+    if(process.argv.includes('--next')){
+      await require('./check-next.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
+      return;
+    }
     if(process.argv.includes('--26')){
       await require('./check-26.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
       return;

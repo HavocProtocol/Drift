@@ -1,0 +1,296 @@
+'use strict';
+// Only portable settings cross devices. Never upload credentials, local paths,
+// pairing data, queues, recovery material or Discord presence consent.
+const community26=(()=>{
+  const portable=['hearts','cat','particles','spectrum','react','reduced','chime','reopen','sessionResume','tray','shuffle','gapless','powerSave','notifyExports','art','volume','crossfade','format','repeatMode','previewMode','hardwareMode','sceneLook'];
+  const syncKey=u=>'settings26.'+u.space;
+  const current=()=>{
+    const defaults={hearts:[],cat:true,particles:true,spectrum:true,react:true,reduced,chime:true,reopen:true,sessionResume:true,tray:false,
+      shuffle:false,gapless:true,powerSave:false,notifyExports:true,art:0,volume:75,crossfade:0,format:'mp3',repeatMode:'off',
+      previewMode:'auto',hardwareMode:'auto',sceneLook:cleanLook()};
+    return Object.fromEntries(portable.map(k=>[k,get(k,defaults[k])]));
+  };
+  const size=n=>!n?'0 B':n>=1073741824?(n/1073741824).toFixed(1)+' GB':n>=1048576?(n/1048576).toFixed(1)+' MB':Math.ceil(n/1024)+' KB';
+  const btn=(id,label,style='secondary')=>'<button id="'+id+'" class="'+style+' full">'+h(label)+'</button>';
+  const field=(id,title,limit=42,value='')=>'<label class="field">'+h(title)+'<input autocomplete="off" id="'+id+'" maxlength="'+limit+'" value="'+h(value)+'"></label>';
+  const wire=(id,fn)=>{
+    const el=$(id);if(!el)return;
+    el.onclick=async()=>{
+      if(el.disabled)return;el.disabled=true;
+      try{await fn()}catch(e){toast(e.message||'Reconnect and try again.',5000)}
+      finally{el.disabled=false}
+    };
+  };
+  function check(u){if(!u||account!==u||u.leaving)throw Error('Account changed.')}
+  async function raw(u,data){
+    check(u);
+    const res=await request('workspace',{data,file:installId});check(u);
+    if(!res)throw Error('Drift Home unavailable.');
+    if(res.remoteLogout){
+      clearTimeout(homeRetry);u.leaving=true;
+      try{await request('logout')}finally{
+        account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Signed out remotely',5000);
+      }
+      throw Error('Signed out remotely.');
+    }
+    return res;
+  }
+  function codePrompt(){
+    return new Promise(resolve=>{
+      popup('Security check','<p>Enter an authenticator code. Sensitive actions stay unlocked for two minutes. Using the recovery key turns off verification.</p>'+
+        '<label class="field">Code or recovery key<input type="password" autocomplete="one-time-code" maxlength="32" id="auth26"></label>'+
+        btn('verify26','Verify','primary'));
+      $('auth26').focus();
+      const el=$('auth26');
+      onPanelClose(el,()=>resolve(''));
+      $('verify26').onclick=()=>{const v=el.value.trim();el.value='';resolve(v);dialog.close()};
+    });
+  }
+  async function guarded(u,data,ask=true){
+    const r=await raw(u,data);
+    if(!r.challenge)return r;
+    if(!ask)throw Error('Unlock sensitive actions in Account to continue.');
+    const code=await codePrompt();if(!code)throw Error('Verification cancelled.');
+    const result=await raw(u,'#'+JSON.stringify({op:'hub',action:'unlock',code}));
+    if(result.invalid)throw Error('Check your code or wait for the next one.');
+    if(result.recovered)toast('Recovery key used. Set up your authenticator again.',5000);
+    return guarded(u,data,false);
+  }
+  const query=(u,action,values={},ask=true)=>guarded(u,'#'+JSON.stringify({...values,op:'hub',action}),ask);
+  async function api(u,action,values={}){
+    check(u);if(!u.hubVersion)throw Error('Waiting for the Drift Home update.');
+    if(u.busy||syncing)throw Error('Wait for the current transfer to finish.');
+    u.busy=true;
+    try{return await query(u,action,values)}
+    finally{u.busy=false;if(account===u)queueHome(u.queued?0:12000)}
+  }
+  function prefsChanged(k){
+    if(!portable.includes(k)||!account?.space||!account.settingsOn||account.applying)return;
+    clearTimeout(account.settingsTimer);
+    const u=account;
+    u.settingsTimer=setTimeout(()=>{if(account===u)queueHome()},1500);
+  }
+  function store(u,data){
+    u.settingsOn=true;
+    put(syncKey(u),{rev:data.rev,base:current()});
+  }
+  function apply(u,p){
+    u.applying=true;
+    try{
+      for(const k of portable)if(Object.hasOwn(p,k))put(k,p[k]);
+      hearts=get('hearts',[]);spectrum=get('spectrum',spectrum);dancer=get('cat',dancer);
+      particles=get('particles',particles);reactive=get('react',reactive);reduced=get('reduced',reduced);
+      if(p.sceneLook)applyLook(p.sceneLook);
+      if(p.art!=null&&p.art!==visual&&art[p.art]&&(visual<7||!p.hearts))changeArt(p.art);
+      motion();tunePreview();last=0;
+      if(!deck.playing){
+        if(p.volume!=null)volume(p.volume);
+        if(p.repeatMode)setRepeat(p.repeatMode);
+        randomOrder=get('shuffle',false);
+      }
+      if(!dialog.open)format=get('format',format);
+      if(!mobile&&native&&p.tray!=null)request('tray',{enabled:p.tray}).catch(()=>{});
+    }finally{u.applying=false}
+  }
+  function accept(u,data){
+    u.hubVersion=data.hubVersion||0;u.prefsRev=data.prefsRev||0;
+    if(data.announcement&&get('lastNotice','')!==data.announcement){
+      put('lastNotice',data.announcement);toast(data.announcement,11000);
+    }
+    u.notice=data.announcement||'';
+  }
+  async function reconcile(u){
+    if(!u.hubVersion||locked)return;
+    if(!u.photoLoaded){
+      const d=await query(u,'account');decorate(u,d);u.photoLoaded=true;
+    }
+    const prev=get(syncKey(u),null);if(!prev)return;
+    u.settingsOn=true;
+    const local=current(),delta={};
+    for(const k of portable)if(k in local&&JSON.stringify(prev.base[k])!==JSON.stringify(local[k]))delta[k]=local[k];
+    if(prev.rev===u.prefsRev&&!Object.keys(delta).length)return;
+    const remote=await query(u,'account');
+    if(!remote.prefs){u.settingsOn=false;put(syncKey(u),null);return}
+    if(delta.hearts&&remote.prefs.hearts){
+      const old=prev.base.hearts||[],removed=old.filter(i=>!delta.hearts.includes(i));
+      delta.hearts=[...new Set([...remote.prefs.hearts.filter(i=>!removed.includes(i)),...delta.hearts.filter(i=>!old.includes(i))])];
+    }
+    const data=Object.keys(delta).length?await query(u,'settings',{prefs:{...remote.prefs,...delta},rev:remote.rev},false):remote;
+    if(locked||JSON.stringify(current())!==JSON.stringify(local)){u.queued=true;return}
+    apply(u,data.prefs);store(u,data);
+  }
+  async function picture(banner){
+    const f=await request('picture');if(!f)return;
+    const img=new Image();img.src=f.url;await img.decode();
+    const canvas=document.createElement('canvas'),w=canvas.width=banner?640:144,h=canvas.height=banner?200:144;
+    const scale=Math.max(w/img.width,h/img.height),x=img.width*scale,y=img.height*scale;
+    canvas.getContext('2d').drawImage(img,(w-x)/2,(h-y)/2,x,y);
+    return canvas.toDataURL('image/jpeg',.78);
+  }
+  function decorate(u,d){u.customAvatar=d.avatar||'';u.banner=d.banner||''}
+  async function tools(u){
+    const d=await api(u,'account');decorate(u,d);
+    const enabled=!!get(syncKey(u),null);
+    popup('Account & security','<div class="home26"><div class="cover26" id="banner26"><span id="pic26"></span></div>'+
+      '<strong>'+h(u.name)+'</strong><p>'+size(d.used)+' of '+size(d.quota)+' used by mixes and projects</p><progress value="'+d.used+'" max="'+d.quota+'"></progress>'+
+      '<div class="editPair">'+btn('avatar26','Photo')+btn('chooseBanner','Banner')+'</div>'+btn('resetPic','Use Discord photo & clear banner','subbtn')+
+      '<h3>Settings & favorites</h3><p>Sync your studio, scene and playback preferences, including scene captions. Opt in on each device. Private files, account access and presence stay local.</p>'+
+      (enabled?btn('syncPrefs','Stop on this device'):(d.prefs?btn('pullPrefs','Use account settings & stay synced','primary'):'')+
+        btn('syncPrefs',d.prefs?'Replace account settings with these':'Sync this device’s settings','secondary'))+
+      (d.prefs?btn('forgetPrefs','Remove server settings','subbtn'):'')+
+      '<h3>Device sessions</h3><p>Remote sign-out takes effect at the next connection on updated clients. Local files remain. For a lost device, also revoke Drift in Discord.</p>'+
+      d.devices.map((x,i)=>'<div class="row"><span>'+h(x.platform)+' · '+h(x.id.slice(0,6))+'<small>'+h(new Date(x.seen).toLocaleString())+'</small></span>'+
+        (installId===x.id?'Here':'<button class="secondary" id="revoke'+i+'">Sign out</button>')+'</div>').join('')+
+      '<h3>Authenticator</h3><p>Protect deletion, publishing, invitations, device sign-out and account downloads. Use a new code for each unlock.</p>'+
+      (d.factor?btn('unlock26','Unlock for two minutes')+btn('factor26','Disable authenticator','subbtn'):btn('factor26','Set up two-step verification'))+
+      '<h3>Your data</h3><p>Download profile, settings, library index, project metadata and community activity. Export media and project files separately from your library.</p>'+
+      btn('export26','Download account JSON')+btn('return26','Back to account','subbtn')+'</div>');
+    if(d.banner)$('banner26').style.backgroundImage='url("'+d.banner+'")';
+    const photo=d.avatar||u.avatar;
+    if(photo){const img=new Image();img.alt='Profile photo';img.src=photo;$('pic26').append(img)}
+    else $('pic26').textContent=u.name.slice(0,1).toUpperCase();
+    wire('return26',profile);
+    const save=async(avatar,banner)=>{await api(u,'pictures',{avatar,banner});await tools(u)};
+    wire('avatar26',async()=>{const v=await picture(false);if(v)await save(v,d.banner)});
+    wire('chooseBanner',async()=>{const v=await picture(true);if(v)await save(d.avatar,v)});
+    wire('resetPic',()=>save('',''));
+    const disable=()=>{put(syncKey(u),null);u.settingsOn=false};
+    wire('syncPrefs',async()=>{
+      if(enabled)disable();
+      else store(u,await api(u,'settings',{prefs:current(),rev:d.rev}));
+      await tools(u);
+    });
+    wire('pullPrefs',async()=>{apply(u,d.prefs);store(u,d);await tools(u)});
+    wire('forgetPrefs',async()=>{await api(u,'settings',{prefs:null,rev:d.rev});disable();await tools(u)});
+    d.devices.forEach((x,i)=>wire('revoke'+i,async()=>{await api(u,'revoke',{id:x.id});await tools(u)}));
+    wire('export26',async()=>projects26.send(new Blob([JSON.stringify(await api(u,'export'),null,2)],{type:'application/json'}),'json'));
+    wire('unlock26',async()=>{
+      const code=await codePrompt();if(!code)return;
+      const res=await api(u,'unlock',{code});if(res.invalid)throw Error('Try the next code.');
+      queueHome();toast(res.recovered?'Authenticator reset':'Unlocked');
+    });
+    wire('factor26',async()=>{
+      if(d.factor){await api(u,'disable');return tools(u)}
+      const setup=await api(u,'setup');
+      popup('Authenticator setup','<p>Add a time-based entry named Drift in your authenticator. Enter this private setup key there.</p>'+
+        '<code class="select26" id="private26"></code><label class="field">Six-digit code<input type="password" id="code26" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>'+
+        btn('enable26','Enable protection','primary'));
+      const key=$('private26');key.textContent=setup.key;onPanelClose(key,()=>key.textContent='');
+      wire('enable26',async()=>{
+        const code=$('code26').value;$('code26').value='';
+        const result=await api(u,'enable',{code});if(result.invalid)throw Error('Check the code and try again.');
+        popup('Save your recovery key','<p>Save this single-use key in a password manager. It resets your authenticator if you lose access. It cannot be shown again.</p><code class="select26" id="recovery26"></code>'+btn('got26','I saved it','primary'));
+        const key=$('recovery26');key.textContent=result.recovery;onPanelClose(key,()=>key.textContent='');
+        wire('got26',()=>{key.textContent='';dialog.close()});
+      });
+    });
+  }
+  function showLink(label,value,invite=false){
+    popup(label,'<p>'+(invite?'Send privately to one trusted collaborator. The code expires after 24 hours or one use.':'Anyone with this link can view approved content. Share only what you own.')+'</p>'+
+      '<input id="shared26" class="select26" aria-label="Share link" readonly>'+btn('copy26','Copy','primary')+
+      (!invite&&mobile?btn('discord26','Share to Discord'):'')+btn('doneShare','Done','subbtn'));
+    const input=$('shared26');input.value=value;input.onfocus=()=>input.select();
+    wire('copy26',async()=>{
+      input.focus();input.select();
+      try{await navigator.clipboard.writeText(value)}catch{if(!document.execCommand('copy'))throw Error('Select and copy the link manually.')}
+      toast('Copied');
+    });
+    wire('discord26',()=>request('discordShare',{data:value}));
+    wire('doneShare',()=>dialog.close());
+    onPanelClose(input,()=>input.value='');
+  }
+  function share(id){
+    if(!/^[a-f0-9]{32}$/.test(id)||!signInServer.startsWith('https://'))return toast('Waiting for Drift Home.');
+    showLink('Share link',signInServer+'/share/'+id);
+  }
+  async function publish(u,kind){
+    const mixes=kind==='mix'?await request('list'):[];
+    check(u);
+    if(kind==='mix'&&!mixes.length)return toast('Save a mix to your library first.');
+    const tip={profile:'Choose a public alias. Your private profile, photos and Discord ID stay separate.',preset:'Share the current effect settings without the track.',template:'Share the current built-in background and visual settings. Text, layers and personal media are excluded.',mix:'Anyone with the link can play or copy this mix. Choose a synced file. It will stay out of search.'};
+    popup('Share '+kind,'<p>'+tip[kind]+'</p>'+field('title26',kind==='profile'?'Public name':'Public title')+
+      (kind==='profile'?field('bio26','Short public bio',160):'')+
+      (kind==='mix'?'<label class="field">Mix<select id="source26">'+mixes.map((x,i)=>'<option value="'+i+'">'+h(x.name)+'</option>').join('')+'</select></label>':'')+
+      '<label class="consentLine"><input type="checkbox" id="rights26"> I have permission to publish this and agree to public access after moderation.</label>'+
+      btn('publish26','Submit for review','primary')+btn('back26','Cancel','subbtn'));
+    const button=$('publish26');button.disabled=true;
+    $('rights26').onchange=e=>button.disabled=!e.target.checked;
+    wire('back26',()=>feed(u));
+    wire('publish26',async()=>{
+      const name=$('title26').value.trim();if(!name||!$('rights26').checked)throw Error('Enter a name and confirm permission.');
+      const fields=kind==='preset'?{p:params}:kind==='mix'?{file:mixes[+$('source26').value].file}:kind==='profile'?{bio:$('bio26').value}:
+        {look:{...look,caption:'',metadata:false},art:visual<7?visual:0,particles,cat:dancer,spectrum,react:reactive};
+      await api(u,'publish',{kind,name,rights:true,...fields});await feed(u);toast('Submitted for review');
+    });
+  }
+  async function feed(u,filter='all',search=''){
+    const data=await api(u,'feed');
+    const profile=data.mine.find(x=>x.kind==='profile');
+    popup('Community','<div class="home26"><p>Discover free presets and visuals. Only reviewed posts appear here.</p>'+
+      '<div class="editPair"><input type="search" id="find26" aria-label="Search community" placeholder="Search…">'+
+      '<select id="filter26" aria-label="Show"><option value="all">Discover</option><option value="preset">Presets</option><option value="template">Visuals</option><option value="profile">Creators</option><option value="following">Following</option><option value="favorite">Favorites</option></select></div>'+
+      '<div id="results26"></div><details><summary>My posts &amp; links · '+data.mine.length+'</summary><div id="my26"></div></details>'+
+      (profile?'<div class="editPair">'+btn('sharePreset','Share preset')+btn('shareTemplate','Share visual')+'</div>'+btn('shareMix','Create mix link','primary'):btn('create26','Create a public profile','primary'))+
+      '<details><summary>Join a shared project</summary><p>Accept only a trusted creator’s invitation. Both editors can change the latest revision, including any bundled files. The owner controls access. Local copies may remain.</p>'+
+      field('invite26','Private invitation code',32)+btn('join26','Accept & sync project')+'</details>'+
+      '<p>Copy a link to share in Discord. The community server invite is coming soon.</p></div>');
+    const has=(kind,id)=>data.reactions.some(x=>x.kind===kind&&x.id===id);
+    function render(){
+      const el=$('results26');
+      const rows=data.posts.filter(p=>(filter==='all'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
+        (p.name+' '+p.author).toLowerCase().includes(search.toLowerCase()));
+      el.innerHTML=rows.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.author)+'</small><strong>'+h(p.name)+'</strong>'+
+        (p.bio?'<p>'+h(p.bio)+'</p>':'')+'<div>'+
+        (p.kind!=='profile'?'<button id="use'+i+'">Apply</button>':'')+
+        '<button aria-label="Like" aria-pressed="'+has('like',p.id)+'" id="like'+i+'">'+(has('like',p.id)?'♥':'♡')+' '+p.likes+'</button><button id="favorite'+i+'">'+(has('favorite',p.id)?'Saved':'Favorite')+'</button>'+
+        '<button id="follow'+i+'">'+(has('follow',p.creator)?'Following':'Follow')+'</button><button id="share'+i+'">Share</button><button id="flag'+i+'">Report</button></div></article>').join('')||'<p>No matching posts yet.</p>';
+      rows.forEach((p,i)=>{
+        for(const kind of ['like','favorite','follow'])wire(kind+i,async()=>{
+          await api(u,'react',{kind,id:kind==='follow'?p.creator:p.id});await feed(u,filter,search);
+        });
+        wire('share'+i,()=>share(p.id));
+        wire('flag'+i,()=>{
+          popup('Report post','<label class="field">Reason<select id="reason26"><option>Copyright</option><option>Spam</option><option>Harmful content</option><option>Impersonation</option><option>Other</option></select></label>'+btn('report26','Send report'));
+          wire('report26',async()=>{await api(u,'report',{id:p.id,reason:$('reason26').value});dialog.close();toast('Sent for review')});
+        });
+        wire('use'+i,()=>{
+          if(p.kind==='preset')setParams(presetFile(JSON.stringify({type:'DriftPreset',version:1,name:p.name,p:p.p})).p);
+          else if(p.kind==='template')apply(u,{sceneLook:cleanLook(p.look),art:p.art,particles:p.particles,cat:p.cat,spectrum:p.spectrum,react:p.react});
+          dialog.close();navigate('studio');toast('Applied '+p.name);
+        });
+      });
+    }
+    $('filter26').value=filter;$('find26').value=search;
+    $('filter26').onchange=e=>{filter=e.target.value;render()};
+    $('find26').oninput=e=>{search=e.target.value;render()};render();
+    $('my26').innerHTML=data.mine.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.status)+'</small><strong>'+h(p.name)+'</strong>'+
+      (p.status==='live'&&profile?.status==='live'?'<button id="link26'+i+'">Share</button>':'')+
+      '<button id="remove26'+i+'">Unpublish</button></article>').join('')||'<p>Your account is private.</p>';
+    data.mine.forEach((p,i)=>{
+      wire('link26'+i,()=>share(p.id));
+      wire('remove26'+i,()=>{
+        popup('Stop sharing?','<p>'+(p.kind==='profile'?'This removes your public profile and all your public posts and links.':'This disables the link. Your private files stay in your library.')+' Existing copies cannot be recalled.</p>'+btn('stopPublic','Unpublish'));
+        wire('stopPublic',async()=>{await api(u,'unpublish',{id:p.id});await feed(u)});
+      });
+    });
+    for(const [id,kind] of Object.entries({create26:'profile',sharePreset:'preset',shareTemplate:'template',shareMix:'mix'}))wire(id,()=>publish(u,kind));
+    wire('join26',async()=>{
+      const invite=$('invite26').value.trim();$('invite26').value='';
+      await api(u,'join',{invite});dialog.close();navigate('projects');queueHome();toast('Joined project');
+    });
+  }
+  function collaboration(d){
+    if(!d.cloud||!d.rev||!account?.hubVersion)return '';
+    return '<p>'+(d.guest?'You are editing a shared copy. Changes sync to its owner.':'Invite one editor to change this synced project, including bundled files. A new invite replaces previous access.')+'</p>'+
+      (d.guest?'':btn('inviteEditor','Create private invitation'))+btn('endEdit',d.guest?'Leave shared project':'Revoke editor access','subbtn');
+  }
+  function bindCollab(u,d){
+    wire('inviteEditor',async()=>showLink('Invite editor',(await api(u,'invite',{id:d.id})).invite,true));
+    wire('endEdit',async()=>{await api(u,'close',{id:d.id});dialog.close();queueHome();toast('Collaboration ended')});
+  }
+  function bind(u){
+    wire('tools26',()=>tools(u));wire('public26',()=>feed(u));
+  }
+  return {guarded,accept,reconcile,prefsChanged,bind,collaboration,bindCollab,decorate};
+})();
+window.driftPreferenceChanged=community26.prefsChanged;

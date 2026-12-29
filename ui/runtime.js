@@ -14,9 +14,18 @@ function performancePanel(){
   return '<h3>Performance</h3>'+select('previewMode','Preview',[['auto','Automatic'],['low','Low memory'],['high','Full quality']],previewMode)+
     select('powerSave','Battery saver',[['no','Off'],['yes','On · 30 fps']],powerSave?'yes':'no')+
     select('hardwareMode','Video encoder',[['auto','Automatic'],['hardware','Prefer hardware'],['software','Software']],hardwareMode)+
-    '<p class="hint">Automatic uses the device memory estimate when available. Preview settings never lower export quality.</p>';
+    '<p class="hint">Automatic adjusts live preview resolution to available memory and frame rate. Exports keep your chosen quality.</p>'+
+    (!mobile&&native?'<label class="row"><strong>Discord Rich Presence</strong><input type="checkbox" id="presence26" '+(get('presence',false)?'checked':'')+'></label><p class="hint">Shows “Remixing in Drift” while the app is open. Track names stay private.</p>':'')+
+    '<label class="row"><strong>Export notifications</strong><input type="checkbox" id="notify26" '+(get('notifyExports',true)?'checked':'')+'></label>'+
+    '<details><summary>Performance statistics &amp; storage</summary><p class="hint" style="white-space:pre-line" id="stats26"></p>'+
+    '<button class="secondary full" id="clearCache26">Clear audio cache</button><button class="subbtn full" id="deleteChecks">Discard export checkpoints</button></details>';
 }
 function bindPerformance(){
+  bindStats();
+  if($('presence26'))$('presence26').onchange=async e=>{
+    const on=e.target.checked;put('presence',on);
+    if(!await request('presence',{enabled:on,client:discordApplicationId()}).catch(()=>false))toast('Open Discord and toggle presence again.');
+  };
   for(const k of ['previewMode','hardwareMode','powerSave']){
     if($(k))$(k).onchange=()=>{put(k,k==='powerSave'?$(k).value==='yes':$(k).value);tunePreview()};
   }
@@ -50,12 +59,12 @@ function updateEstimate(){
     $('estimate').textContent='About '+(estimateBytes(format,opt,sec)/1048576).toFixed(1)+' MB · '+time(sec)+(inner.querySelector('[data-batch]')?' per similar track':'')+'. Temporary files need additional space.';
   }catch(err){$('estimate').textContent=err.message}
 }
-async function capacity(kind,opt,seconds){
+async function capacity(kind,opt,seconds,recovery=false){
   const free=await request('freeSpace');
-  const need=estimateBytes(kind,opt,seconds)*2+seconds*176400+20*1048576;
+  const need=estimateBytes(kind,opt,seconds)*(recovery?3:2)+seconds*176400+20*1048576;
   if(typeof free==='number'&&free>0&&free<need)throw Error('Temporary storage is low. Free at least '+Math.ceil((need-free)/1048576)+' MB or choose a shorter clip.');
 }
-function jobControl(){
+function jobControl(length=deck.length/active().speed){
   let paused=false,started=performance.now(),elapsed=0,wake;
   const button=$('pauseJob');
   function resume(){
@@ -77,11 +86,15 @@ function jobControl(){
   },status(n){
     if(paused||n<2||!$('remaining'))return;
     const sec=Math.min(359999,Math.ceil((elapsed+performance.now()-started)*(100-n)/n/1000));
-    $('remaining').textContent=n>=92?'Finishing…':'About '+time(sec)+' left';
+    const rate=(length*10*n/Math.max(1,elapsed+performance.now()-started)).toFixed(2);
+    $('remaining').textContent=n>=92?'Finishing…':'About '+time(sec)+' left · ~'+rate+'× real time';
   }};
 }
 const jobs=()=>get('renderQueue',[]).slice(0,10);
-function dropJob(id){put('renderQueue',jobs().filter(x=>x.id!==id))}
+function dropJob(id){
+  for(const file of jobs().find(x=>x.id===id)?.done||[])if(file&&native)request('forgetExport',{file}).catch(()=>{});
+  put('renderQueue',jobs().filter(x=>x.id!==id));
+}
 function addJob(batch){
   if(!shouldRemember())return toast('Enable playback restoration to remember exports');
   const selected=batch?[...inner.querySelectorAll('[data-batch]:checked')].map(b=>batch[+b.dataset.batch]):[queue[index]];
@@ -100,9 +113,11 @@ function addJob(batch){
 }
 function renderQueue(){
   const list=jobs();
-  popup('Export queue','<p>Saved export settings use the current mix and visuals. Keep the original tracks in the queue. Choose a destination when starting each job.</p>'+
+  popup('Export queue','<p>Saved export settings use the current mix and visuals. Keep the original tracks in the queue. Run all saves a ZIP. Completed files are kept locally until saved or discarded. Interrupted files restart.</p>'+
+    (list.length?'<button class="primary full" id="runAll">Run all · '+list.reduce((n,j)=>n+(j.done?.length||0),0)+' completed</button>':'')+
     list.map((j,i)=>'<div class="row"><strong>'+h(j.sources[0].name)+' · '+h(j.kind.toUpperCase())+(j.sources.length>1?' × '+j.sources.length:'')+'</strong><button class="subbtn" data-run="'+i+'">Open</button><button class="subbtn" data-drop="'+i+'">Remove</button></div>').join('')+
     '<button class="secondary full" id="newExport">New export</button>');
+  if($('runAll'))$('runAll').onclick=runQueue;
   $('newExport').onclick=()=>exportDialog();
   inner.querySelectorAll('[data-drop]').forEach(b=>b.onclick=()=>{dropJob(list[b.dataset.drop].id);renderQueue()});
   inner.querySelectorAll('[data-run]').forEach(b=>b.onclick=async()=>{

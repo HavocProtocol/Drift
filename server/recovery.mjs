@@ -65,7 +65,7 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
   let active=false,failed=false,timer;
   function status(){
     const names=fs.existsSync(dir)?list(dir):[];
-    return {count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
+    return {history:names.map(n=>Number(n.slice(0,13))),count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
   }
   async function run(){
     if(active)return;

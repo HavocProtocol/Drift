@@ -2,6 +2,22 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Phone readiness and private HTTPS have been checked. Public operation is untested. Do not launch a paid service from this build.
 
+## Drift 2.6.0 development preview
+
+Run `node --test server/test.mjs` and `node tools/check-ui.cjs --community` on an isolated machine with the development dependencies. Package with `./tools/package-home.ps1`. Use the package with its fonts and `features.mjs`. Preserve the previous bundle and a verified recovery snapshot. Test a restore into an empty directory before an approved upgrade. The service adds SQLite tables on first start. Old clients keep their existing library protocol.
+
+Keep the private administrator listener on the private HTTPS route. The client listener also serves anonymous GET requests for `/v1/notice`, `/v1/community`, and approved `/share/<opaque-id>` pages, with media or preset downloads only for that post. Anonymous report forms POST to the post page. Only the public catalog permits cross-origin reads. Keep admin and management routes off the public listener. The web bundle uses the same public HTTPS origin in web/site.js and web/server.mjs. Update both when relocating.
+
+**Health, activity & community** shows distinct active accounts for the last 24 hours, UTC days and the last 30 calendar days. Platform and version groups count unique accounts in each group, so totals may overlap. The first graph points start at upgrade. CPU uses process time relative to one core, RAM shows process RSS and system availability. Failed sync counts cover authenticated requests reaching the service. Offline clients cannot report failed connections here. Media and project storage excludes the SQLite overhead and backups. The warning uses the configured reserve and recent growth. Backup history lists retained successful snapshots.
+
+Re-enter the admin key for each operation. Maintenance pauses client actions, discovery and shared media while keeping announcements, health and the private dashboard available. An announcement is public. Clear it by saving empty text. Never put a secret or personal information in a notice.
+
+### Community operations
+
+Review every submission before publication, including the separate public profile. Review media on the private dashboard only. The browser retrieves the whole file for review, so check available memory. Submitted mixes reuse the owner's quota and existing immutable file. Approving a profile makes its approved posts available. Mix links are unlisted. A report flags the entry for review. Take down unauthorized material promptly, including copyright complaints. Taking down a creator removes their published entries and links. Suspending an account hides its posts. Do not distribute the service broadly without capacity planning, a moderation contact and a response process. Re-check takedowns before making restored data accessible.
+
+Optional TOTP uses 30-second periods and single-use codes. A successful check authorizes sensitive actions for two minutes on that session. The encrypted backup includes authenticator data, device blocks and pending submissions. Keep live storage private and never copy a production database into tests. A revoked installation can sign in again interactively. Device sign-out is not a Discord token revocation. Do not rely on legacy clients to honor newer security prompts.
+
 ## Drift 2.4.0
 
 Read [Premium Management](PREMIUM.md) before upgrading. The dashboard adds calendar terms, one-time 12-character keys, account history and selective revocation. Payments and paid restrictions are disabled. The server also supports new effect parameters, reverse, normalization and visual layouts. Upgrade the server before clients. Test on a disposable directory, confirm recovery and retain the previous bundle.

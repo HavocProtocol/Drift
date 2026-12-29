@@ -100,6 +100,7 @@ function get(k, fallback) {
 }
 function put(k, v) {
   localStorage.setItem("drift." + k, JSON.stringify(v));
+  window.driftPreferenceChanged?.(k);
 }
 let toastTimer;
 function toast(msg, ms = 2600) {
@@ -794,6 +795,7 @@ function drawWave() {
   if (!w) return;
   const data = deck.buf.getChannelData(0),
     right = deck.buf.getChannelData(deck.buf.numberOfChannels - 1);
+  const peaks=wavePeaks.get(deck.buf);
   const n = Math.floor(w / 3.7),
     step = data.length / n,
     rms = [];
@@ -802,7 +804,9 @@ function drawWave() {
     let v = 0,
       count = 0,
       s = Math.max(1, Math.floor(step / 350));
-    for (let j = Math.floor(i * step); j < (i + 1) * step && j < data.length; j += s) {
+    if(peaks){
+      for(let j=Math.floor(i*peaks.length/n);j<Math.floor((i+1)*peaks.length/n);j++){v+=peaks[j];count++}
+    }else for (let j = Math.floor(i * step); j < (i + 1) * step && j < data.length; j += s) {
       v += data[j] * data[j] + right[j] * right[j];
       count++;
     }
@@ -899,6 +903,7 @@ async function decodeTrack(track) {
     const url = track.url || (await request("decode", { key: track.key }));
     const res = await fetch(url);
     if (!res.ok) throw Error("Could not read this audio file.");
+    if(!track.url&&res.body&&/\.wav(?:[?#]|$)/i.test(url))return readWaveStream(res);
     bytes = await res.arrayBuffer();
   }
   const buf = await deck.ctx.decodeAudioData(bytes);
@@ -918,7 +923,7 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
   try {
     const buf = await decodeTrack(track);
     arrangements.delete(queue[index]);
-    await deck.load(buf);beatMap=analyze(buf);
+    await deck.load(buf);beatMap=await backgroundMap(buf);
     editSource=audioEdit=null;$('editAudio').classList.remove('edited');
     index = idx;
     $("title").textContent = track.name;
@@ -1067,7 +1072,7 @@ let dust,
   last = 0;
 function resize() {
   // Limit only the transparent live effects surface on small-memory high-DPI devices.
-  dust = size($("dust"), compactMemory ? (previewMode==="low"?1:1.5) : 2);
+  dust = size($("dust"), previewCap());
   meter = size($("meter"));
   const g = meter.ctx.createLinearGradient(0, meter.h, 0, 0);
   g.addColorStop(0, "#ddbdff");
@@ -1103,7 +1108,7 @@ function trail(c, w, h, t) {
 }
 function paint(t) {
   if (!meter || t - last < (reduced ? 80 : powerSave ? 32 : 13)) return;
-  last = t;
+  last = t;frameStats(t);
   if(dust&&dust.w>0&&dust.h>0){
     const playing=deck.playing;
     const point=playing&&beatMap?beatMap.sample(deck.time):still;
@@ -1307,6 +1312,7 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
         report("Saving files",99);
         $("cancel").hidden=true;
         const savedBatch=await request("batchEnd");
+        if(savedBatch)exportNotice();
         if(jobId&&savedBatch)dropJob(jobId);
         locked=false;
         dialog.close();
@@ -1315,6 +1321,7 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
       }
       locked = false;
       if(jobId)dropJob(jobId);
+      exportNotice();
       if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
       if(mobile){dialog.close();toast("Export saved");return}
       popup(

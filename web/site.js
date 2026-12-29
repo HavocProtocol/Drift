@@ -161,3 +161,27 @@ document.querySelector('.theatre').addEventListener('touchend',e=>{
   const delta=touch-e.changedTouches[0].clientX;
   if(Math.abs(delta)>55)choose(scene+Math.sign(delta));
 });
+const communityOrigin='https://drift-home.taild3d561.ts.net:10000';
+$('browsePresets').onclick=async()=>{
+  const open=$('browsePresets'),list=$('catalog'),search=$('presetSearch');
+  open.disabled=true;list.textContent='Loading presets…';
+  try{
+    const r=await fetch(communityOrigin+'/v1/community',{credentials:'omit',referrerPolicy:'no-referrer',redirect:'error',signal:AbortSignal.timeout(12000)});
+    if(!r.ok)throw Error();
+    const rows=(await r.json()).posts.filter(p=>p.kind==='preset'&&/^[a-f0-9]{32}$/.test(p.id));
+    search.hidden=false;
+    search.oninput=()=>{
+      list.replaceChildren();
+      for(const p of rows){
+        if(!(p.name+' '+p.author).toLowerCase().includes(search.value.trim().toLowerCase()))continue;
+        const link=document.createElement('a'),title=document.createElement('b'),meta=document.createElement('small');
+        link.href=communityOrigin+'/share/'+p.id;link.rel='noreferrer';link.target='_blank';
+        title.textContent=p.name;meta.textContent=p.author+' · '+p.likes+' likes · View preset ↗';
+        link.append(title,meta);list.append(link);
+      }
+      if(!list.children.length)list.textContent=rows.length?'No matches yet. Try a different name.':'The first presets are on their way.';
+    };
+    search.oninput();search.focus();open.textContent='Refresh presets';
+  }catch{search.hidden=true;list.textContent='Community is unavailable. Try again later.'}
+  finally{open.disabled=false}
+};

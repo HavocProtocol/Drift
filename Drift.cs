@@ -4,6 +4,7 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.IO.Pipes;
 using System.IO.Compression;
 using System.Linq;
 using System.Reflection;
@@ -135,7 +136,7 @@ partial class Studio:Form {
         FormClosing+=(s,e)=>{
             if(target!=null&&MessageBox.Show(this,"Cancel the current export and close Drift?","Drift",
                MessageBoxButtons.YesNo,MessageBoxIcon.Question)!=DialogResult.Yes){e.Cancel=true;return;}
-            closing=true;updates.Cancel();StopHub();tray.Visible=false;tray.Dispose();Abort();
+            closing=true;StopPresence();updates.Cancel();StopHub();tray.Visible=false;tray.Dispose();Abort();
         };
         FormClosed+=(s,e)=>{view.Dispose();if(mediaBuffer!=null)mediaBuffer.Dispose();try{Directory.Delete(session,true);}catch{}};
     }
@@ -339,7 +340,7 @@ partial class Studio:Form {
         }
         string tmp=projectPart;projectPart=null;
         try{
-            if(!new[]{"drift","srt","lrc"}.Contains(m.format))throw new IOException("Unsupported file type.");
+            if(!new[]{"drift","srt","lrc","json"}.Contains(m.format))throw new IOException("Unsupported file type.");
             using(var d=new SaveFileDialog{FileName="Drift."+m.format,Filter="Drift|*."+m.format,OverwritePrompt=true}){
                 if(d.ShowDialog(this)!=DialogResult.OK)return false;
                 if(!Path.GetExtension(d.FileName).Equals("."+m.format,StringComparison.OrdinalIgnoreCase))throw new IOException("Keep the file extension.");
@@ -417,13 +418,50 @@ partial class Studio:Form {
             }finally{Delete(partFile);}
         }finally{ClearBatch();}
     }
+    string decodedStamp;
+    [StructLayout(LayoutKind.Sequential)]
+    struct MemoryLoad {
+        public uint length,load;
+        public ulong total,free,page,pageFree,virt,virtFree,extended;
+    }
+    [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryLoad status);
+    string RecoveryDir {get{return Path.Combine(App.Home,"export-cache");}}
+    string RecoveryPath(string id){
+        if(!System.Text.RegularExpressions.Regex.IsMatch(id??"",@"\A[0-9a-f]{32}\z"))throw new IOException("Unknown checkpoint.");
+        Directory.CreateDirectory(RecoveryDir);return Path.Combine(RecoveryDir,id+".part");
+    }
+    long SavedExports(bool clear){
+        if(!Directory.Exists(RecoveryDir))return 0;
+        long size=0;
+        foreach(var f in new DirectoryInfo(RecoveryDir).EnumerateFiles("*.part")){
+            if(clear||f.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-7))Delete(f.FullName);else size+=f.Length;
+        }
+        return size;
+    }
+    object Resources(){
+        var mem=new MemoryLoad{length=(uint)Marshal.SizeOf(typeof(MemoryLoad))};
+        GlobalMemoryStatusEx(ref mem);
+        return new{available=mem.free/1048576,cache=File.Exists(currentWav)?new FileInfo(currentWav).Length/1048576.0:0,
+            saved=SavedExports(false)/1048576.0,space=new DriveInfo(Path.GetPathRoot(session)).AvailableFreeSpace/1048576};
+    }
+    async Task<bool> ResumeExport(MessageData m){
+        if(!batching||target!=null||batchFiles.Count>=50||!new[]{"mp3","wav","mp4","m4a","webm","flac"}.Contains(m.format))return false;
+        var path=RecoveryPath(m.file);if(!File.Exists(path))return false;
+        var safe=new string(m.name.Where(c=>!Path.GetInvalidFileNameChars().Contains(c)).Take(100).ToArray());
+        string copy=Path.Combine(session,TempName(m.format));
+        await Task.Run(()=>File.Copy(path,copy));
+        if(!batching){Delete(copy);return false;}
+        batchFiles.Add(new KeyValuePair<string,string>(copy,(batchFiles.Count+1).ToString("D2")+" - "+safe+"."+m.format));return true;
+    }
     async Task<string> Decode(int key){
         var input=paths[key];string dest=Path.Combine(session,TempName("wav"));aborted=false;
+        var stat=new FileInfo(input);string stamp=key+"-"+stat.Length+"-"+stat.LastWriteTimeUtc.Ticks;
+        if(decodedStamp==stamp&&File.Exists(currentWav))return Expose(currentWav);
         try{
             await Task.Run(()=>RunFF("-protocol_whitelist file,pipe -i "+Quote(input)+" -map 0:a:0 -t 1201 -vn -ar 44100 -ac 2 -c:a pcm_s16le "+Quote(dest),0));
             if(new FileInfo(dest).Length>211681000L)throw new Exception("Choose a track up to 20 minutes long. Longer tracks are not truncated.");
         }catch{Delete(dest);throw;}
-        Delete(currentWav);currentWav=dest;return Expose(dest);
+        Delete(currentWav);decodedStamp=stamp;currentWav=dest;return Expose(dest);
     }
     bool ChooseTarget(string name,string format,bool inside){
         if(!new[]{"mp3","wav","flac","mp4","m4a","webm"}.Contains(format))throw new Exception("Unsupported output format.");
@@ -533,6 +571,10 @@ partial class Studio:Form {
         completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;Delete(videoPath);videoPath=null;
         if(toLibrary)WriteMeta(completed,new Entry{file=Path.GetFileName(completed),name=mixName,created=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),seconds=seconds,visual=m.visual,format=kind});
         if(batching){
+            if(!String.IsNullOrEmpty(m.file)){
+                string cache=RecoveryPath(m.file),output=completed;
+                await Task.Run(()=>File.Copy(output,cache));
+            }
             string label=(batchFiles.Count+1).ToString("D2")+" - "+mixName+"."+kind;
             batchFiles.Add(new KeyValuePair<string,string>(completed,label));
             return "Staged";
@@ -545,6 +587,71 @@ partial class Studio:Form {
         var p=encoder;if(p!=null)try{p.Kill();p.WaitForExit(1500);}catch{}
         if(pcm!=null){pcm.Dispose();pcm=null;}
         if(frames!=null){frames.Dispose();frames=null;}Delete(videoPath);videoPath=null;Delete(pcmPath);Delete(part);pcmPath=part=target=null;
+    }
+    // Discord's local RPC pipe is opt-in. Never send filenames, account details or tokens.
+    NamedPipeClientStream presence;
+    int presenceGeneration;
+    void StopPresence(){
+        presenceGeneration++;
+        var old=presence;presence=null;
+        if(old!=null)old.Dispose();
+    }
+    static async Task WriteRpc(Stream pipe,int op,byte[] data){
+        byte[] frame=new byte[8+data.Length];
+        BitConverter.GetBytes(op).CopyTo(frame,0);
+        BitConverter.GetBytes(data.Length).CopyTo(frame,4);
+        data.CopyTo(frame,8);
+        await pipe.WriteAsync(frame,0,frame.Length).ConfigureAwait(false);
+    }
+    static async Task<byte[]> ReadRpc(Stream pipe,int n){
+        if(n<0||n>65536)throw new IOException();
+        byte[] bytes=new byte[n];
+        for(int done=0;done<n;){
+            int count=await pipe.ReadAsync(bytes,done,n-done).ConfigureAwait(false);
+            if(count==0)throw new EndOfStreamException();
+            done+=count;
+        }
+        return bytes;
+    }
+    static async Task<string> RpcEvent(Stream pipe){
+        while(true){
+            var header=await ReadRpc(pipe,8).ConfigureAwait(false);
+            int op=BitConverter.ToInt32(header,0);
+            var data=await ReadRpc(pipe,BitConverter.ToInt32(header,4)).ConfigureAwait(false);
+            if(op==3){await WriteRpc(pipe,4,data).ConfigureAwait(false);continue;}
+            if(op!=1)throw new IOException();
+            return Encoding.UTF8.GetString(data);
+        }
+    }
+    async Task<bool> Presence(bool on,string client){
+        StopPresence();
+        int gen=presenceGeneration;
+        if(!on)return true;
+        if(!System.Text.RegularExpressions.Regex.IsMatch(client??"",@"\A[1-9][0-9]{14,20}\z"))return false;
+        for(int i=0;i<10&&gen==presenceGeneration&&!closing;i++){
+            var pipe=new NamedPipeClientStream(".","discord-ipc-"+i,PipeDirection.InOut,PipeOptions.Asynchronous,System.Security.Principal.TokenImpersonationLevel.Identification);
+            presence=pipe;
+            try{
+                using(var timeout=new System.Threading.Timer(_=>pipe.Dispose(),null,4000,System.Threading.Timeout.Infinite)){
+                    await Task.Run(()=>pipe.Connect(80));
+                    await WriteRpc(pipe,0,Encoding.UTF8.GetBytes(json.Serialize(new{v=1,client_id=client})));
+                    var ready=json.Deserialize<Dictionary<string,object>>(await RpcEvent(pipe));
+                    if(!ready.ContainsKey("evt")||!object.Equals(ready["evt"],"READY"))throw new IOException();
+                    var nonce=Guid.NewGuid().ToString("N");
+                    var payload=new{cmd="SET_ACTIVITY",nonce,args=new{pid=Process.GetCurrentProcess().Id,activity=new{details="Remixing in Drift",state="In the studio"}}};
+                    await WriteRpc(pipe,1,Encoding.UTF8.GetBytes(json.Serialize(payload)));
+                    var ack=json.Deserialize<Dictionary<string,object>>(await RpcEvent(pipe));
+                    if(!ack.ContainsKey("nonce")||!object.Equals(ack["nonce"],nonce)||(ack.ContainsKey("evt")&&object.Equals(ack["evt"],"ERROR")))throw new IOException();
+                }
+                if(gen!=presenceGeneration)return false;
+                KeepPresence(pipe,gen);return true;
+            }catch(Exception){pipe.Dispose();if(presence==pipe)presence=null;}
+        }
+        return false;
+    }
+    async void KeepPresence(NamedPipeClientStream pipe,int gen){
+        try{while(gen==presenceGeneration)await RpcEvent(pipe);}
+        catch(Exception){if(gen==presenceGeneration)StopPresence();}
     }
     async void OnMessage(object sender,CoreWebView2WebMessageReceivedEventArgs e){
         if(e.Source!=Origin+"index.html"||closing)return;
@@ -582,6 +689,13 @@ partial class Studio:Form {
                 case "readFont":case "readLyrics":case "thumbnail":v=CreatorFile(m);break;
                 case "picture":v=Picture(m.format=="mp4");break;
                 case "readPreset":case "writePreset":v=PresetFile(m.op=="writePreset",m.data);break;
+                case "resources":v=Resources();break;
+                case "cleanCache":Delete(currentWav);currentWav=decodedStamp=null;break;
+                case "clearExports":if(!batching)SavedExports(true);break;
+                case "resumeExport":v=await ResumeExport(m);break;
+                case "forgetExport":Delete(RecoveryPath(m.file));break;
+                case "exportNotice":if(tray.Visible)tray.ShowBalloonTip(3000,"Drift","Export complete",ToolTipIcon.Info);return;
+                case "resetFrames":if(frames!=null)frames.Dispose();frames=null;Delete(videoPath);videoPath=null;break;
                 case "batchBegin":
                     if(target!=null||batching)throw new IOException("An export is running.");
                     batching=true;v=true;break;
@@ -596,6 +710,13 @@ partial class Studio:Form {
                 case "session":RestoreLogin();v=Logged();break;
                 // Keep local account files intact while email access is paused.
                 case "auth":throw new InvalidOperationException("Email and password sign-in is temporarily unavailable.");
+                case "announcement":
+#if !TEST
+                    if(HomeOrigin!=null)v=await Task.Run(()=>{try{return HomeJson<object>(HomeRequest(HomeOrigin,"notice","GET",null));}
+                        catch(System.Net.WebException ex){if(ex.Response!=null)ex.Response.Close();return null;}});
+#endif
+                    break;
+                case "presence":v=await Presence(m.enabled,m.client);break;
                 case "discord":v=await Discord(m.client);break;
                 case "cancelDiscord":v=discordCancel!=null && discordCancel.TrySetResult(true);break;
                 case "workspace":v=await HomeAction(false,m.data??"",m.file);break;
