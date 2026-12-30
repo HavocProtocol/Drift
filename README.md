@@ -2,11 +2,11 @@
 
 Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.6.0.
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.7.0.
 
-## 2.7.0 development preview
+## What's new in 2.7.0
 
-All tools remain free. The separate Windows and Android preview profiles can use the same live account as the regular app. Changes to synced content affect that account. Use local projects and guest exports for isolated tests. Service changes require the matching Drift Home upgrade. The public downloads still point to the stable release.
+All tools remain free on Windows and Android. Open a section of a long recording, recover interrupted video exports and compare project versions. Sign in with Discord for optional library sync and private feedback. Self-hosters need the matching Drift Home upgrade for the new online features.
 
 ### Connection and transfers
 
@@ -36,7 +36,9 @@ On the updated server, leave timestamped notes and suggestions on shared project
 
 The community invite is independent of Discord sign-in. It stays inactive while the public `discord-invite` meta tag in `ui/index.html` is empty. Only insert an official public https://discord.gg/ invite for a server you manage. Rebuild both apps and the website package to use the same invitation.
 
-### Preview checks
+### Development checks
+
+The separate Windows and Android preview profiles can use the same live account as the regular app. Changes to synced content affect that account. Use local projects and guest exports for isolated tests.
 
 Use PowerShell 7 and Node 24 with the dependencies in `tools`. Run `node tools/check-ui.cjs --27`, `node tools/check-ui.cjs --community`, `node tools/check-export27.cjs --journals --browser`, and `node --test server/test.mjs server/health27.test.mjs server/transfers27.test.mjs server/collab27.test.mjs tools/check-transfers27.cjs tools/check-collab27.cjs`. Run `node tools/check-transfer.mjs` on Windows for WebView2, the bundled encoder, interrupted video resume and loopback transfers. Use `./build.ps1 -Preview` and `./tools/test-android.ps1` for separate installations.
 

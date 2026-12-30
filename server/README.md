@@ -2,7 +2,7 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
-## 2.7.0 development preview
+## Upgrading to Drift Home 2.7.0
 
 Use the tested Home ZIP and its matching website package. Keep the database, media, backup keys and previous archives separate. Check a recent verified backup before upgrading. Existing 2.6 clients keep their original copy protocol. No hosting, payment or role change is required.
 
