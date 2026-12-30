@@ -2,9 +2,11 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
-## Drift Home 2.9 preview
+## Upgrading to Drift Home 2.9.0
 
 The free Windows and Android clients use the existing authenticated workspace connection. An older server keeps its existing community controls. Home 2.9 adds SQLite tables on startup. Before an authorized upgrade, verify a backup and test a restore in a separate private directory. Use disposable data for `node --test server/home29.test.mjs` and `node tools/check-ui.cjs --community`. Keep the application listener and the private dashboard on separate routes.
+
+When upgrading an existing installation with `--activate-homedroid`, the build restores the latest snapshot into a new private temporary directory and checks the database and recordings before activation. It removes that copy after the check. A missing or invalid backup or insufficient disk space stops the upgrade. A clean installation without a database or backup directory skips this check.
 
 ### Community
 

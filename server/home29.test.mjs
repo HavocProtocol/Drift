@@ -9,7 +9,7 @@ import {join} from 'node:path';
 import {EventEmitter,once} from 'node:events';
 import {features} from './features.mjs';
 import {forecast,performanceStats,serverAlerts} from './health.mjs';
-import {createService} from './server.mjs';
+import {createService,checkUpgradeBackup} from './server.mjs';
 import {restore} from './recovery.mjs';
 
 const day=86400000,a='100000000000000001',b='100000000000000002',c='100000000000000003';
@@ -209,6 +209,8 @@ test('daily backup restores synthetic media in private scratch space and never p
   mkdirSync(folder);writeFileSync(join(folder,file),audio);
   await app.backups.run();
   const snapshot=app.backups.status();
+  assert.equal(await checkUpgradeBackup(directory,0),true);
+  assert(!readdirSync(directory).some(n=>n.startsWith('.drift-upgrade-')));
   assert.equal(snapshot.drills[0].state,'passed');assert.equal(snapshot.runs[0].mixes,1);
   assert(!existsSync(join(directory,'backups-v1','.work')));
   assert.deepEqual(readFileSync(join(folder,file)),audio);
@@ -226,5 +228,18 @@ test('daily backup restores synthetic media in private scratch space and never p
   writeFileSync(join(backup,object),Buffer.from('broken'));
   const isolated=join(directory,'restore-test');
   await assert.rejects(restore(directory,isolated));
+  await assert.rejects(checkUpgradeBackup(directory,0));
+  assert(!readdirSync(directory).some(n=>n.startsWith('.drift-upgrade-')));
   assert(!existsSync(isolated));assert.deepEqual(readFileSync(join(folder,file)),audio);
+});
+
+test('Homedroid skips a clean installation and stops upgrades without a usable snapshot',async t=>{
+  const dir=temp();
+  t.after(()=>rmSync(dir,{recursive:true,force:true}));
+  assert.equal(await checkUpgradeBackup(dir),false);
+  writeFileSync(join(dir,'drift.sqlite'),'existing');
+  await assert.rejects(checkUpgradeBackup(dir));
+  await assert.rejects(checkUpgradeBackup(dir,-1));
+  assert.deepEqual(readdirSync(dir),['drift.sqlite']);
+  assert.equal(readFileSync(join(dir,'drift.sqlite'),'utf8'),'existing');
 });

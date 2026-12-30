@@ -4,7 +4,7 @@ import {phoneProbe,serviceMonitor,serverAlerts,forecast,performanceStats} from '
 import http from 'node:http';
 import {workspace} from './workspace.mjs';
 import {memberships} from './membership.mjs';
-import {recovery} from './recovery.mjs';
+import {recovery,restore} from './recovery.mjs';
 import path from 'node:path';
 import {fileURLToPath} from 'node:url';
 import fs from 'node:fs';
@@ -511,6 +511,20 @@ export async function checkClientListener(listener){
   }
 }
 
+// Homedroid runs this during the build, before the new service opens the live database.
+export async function checkUpgradeBackup(directory,reserveMiB=512){
+  checkStoragePath(directory||'');
+  const reserve=Number(reserveMiB)*MiB;
+  if(!Number.isSafeInteger(reserve)||reserve<0)throw Error('Invalid storage reserve.');
+  const exists=name=>fs.statSync(path.join(directory,name),{throwIfNoEntry:false});
+  if(!exists('drift.sqlite')&&!exists('backups-v1'))return false;
+  const scratch=fs.mkdtempSync(path.join(directory,'.drift-upgrade-'));
+  try{
+    await restore(directory,path.join(scratch,'check'),undefined,reserve);
+    return true;
+  }finally{fs.rmSync(scratch,{recursive:true,force:true})}
+}
+
 // Homedroid 0.9.6.8 supplies updated variables at build time but its existing
 // daemon restarts with its first command and environment. Only an explicit
 // activation build can opt into this file. ZIP redeploys replace the directory.
@@ -542,6 +556,13 @@ export function runtimeSettings(env,checkHost,dir=HERE){
 if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.url)){
   process.umask(0o077);
   if(process.argv.includes('--activate-homedroid')){
+    try{
+      if(await checkUpgradeBackup(process.env.DRIFT_DATA_DIR,process.env.DRIFT_RESERVE_MIB||512))
+        console.log('Verified an isolated restore of the latest Drift Home backup.');
+    }catch{
+      console.error('Upgrade stopped. Check the latest backup, data directory and disk reserve.');
+      process.exit(1);
+    }
     prepareHomedroid(process.env);
     console.log('Homedroid activation settings validated.');
     process.exit(0);

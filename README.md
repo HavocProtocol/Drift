@@ -2,11 +2,11 @@
 
 Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.8.0.
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.9.0.
 
-## 2.9.0 development preview
+## What's new in 2.9.0
 
-All preview features are free. Use a separate Windows preview profile or Android QA install to try the changes. The public downloads above stay on 2.8.0 until release.
+All features are free on Windows and Android. Edit and export as a guest, or sign in with Discord for your library and community tools. Save a checkpoint before editing a project on another device.
 
 - **Studio** puts Edit, Mixer and Video together. On phones Save sits beside them. Scroll down to adjust the effects while using the compact playback bar. Tap the track title to return to the waveform. Settings has section shortcuts.
 - **Editing** lets you drag the edge of a selection or snap to a nearby zero crossing. Focus the waveform and use Left or Right to adjust the start by 1 ms. Shift adjusts the end, Ctrl sets a 10 ms step and Alt sets a 100 ms step.
