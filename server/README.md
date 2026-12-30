@@ -2,7 +2,7 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
-## Drift Home 2.8.0 preview
+## Upgrading to Drift Home 2.8.0
 
 Use an isolated data directory and the packaged Home service for staging. Run `node --test server/test.mjs server/sync28.test.mjs server/community28.test.mjs` from the project root. Before a live upgrade, verify a backup and restore it into a separate directory. Keep the previous service and its data snapshot together. Startup adds tables and upgrades pending project uploads. Existing 2.7 clients can continue connecting. Keep the dashboard on private HTTPS and expose only the client listener and website publicly. There are no paid gates.
 

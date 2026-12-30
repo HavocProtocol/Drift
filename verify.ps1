@@ -20,6 +20,10 @@ try {
     } finally { $env:Path=$oldPath }
     if(-not $proc.WaitForExit(1200000)){throw 'Timed out waiting for Windows test'}
     Get-Content "$qa\native.log"
+    # A failed native stage can exit before the resume fixture exists.
+    if(!(Select-String -SimpleMatch 'Windows tests complete' -Quiet -Path "$qa\native.log")){
+        throw 'Windows self-test stopped early. See the failed stage in native.log above.'
+    }
     $resumed=(& ffprobe.exe -v error -show_entries stream=codec_type,nb_frames,duration,avg_frame_rate -of json "$qa\resumed.mp4" | ConvertFrom-Json).streams
     $video=$resumed|Where-Object codec_type -eq 'video'
     $audio=$resumed|Where-Object codec_type -eq 'audio'
@@ -30,7 +34,6 @@ try {
     Write-Output "Verified resumed video, 264 frames at 24 fps and 11 seconds of audio."
     if(!(Select-String -SimpleMatch 'WAV imported with bundled FFmpeg' -Quiet -Path "$qa\native.log")){throw 'Standalone import failed.'}
     if(!(Select-String -SimpleMatch 'QR round trip passed' -Quiet -Path "$qa\native.log")){throw 'Library or QR test did not complete.'}
-    if(!(Select-String -SimpleMatch 'Windows tests complete' -Quiet -Path "$qa\native.log")){throw 'Playback, mini player or tray test did not complete.'}
     foreach($item in @(@('output.m4a','aac',''),@('output.webm','opus,vp9','24/1'),@('fast.mp4','aac,h264','60/1'))){
         $streams=(& ffprobe.exe -v error -show_entries stream=codec_name,avg_frame_rate,codec_type -of json (Join-Path $qa $item[0]) | ConvertFrom-Json).streams
         if($LASTEXITCODE -or ($streams.codec_name|Sort-Object) -join ',' -ne $item[1]){throw "Invalid creator export $($item[0])"}

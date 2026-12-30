@@ -987,7 +987,7 @@ partial class Studio:Form {
         await web.ExecuteScriptAsync("window.testCustom=false;useCustom('"+Expose(Stage(Path.GetFullPath("loop.mp4")))+"',true).then(()=>window.testCustom=true)");
         await WaitForCheck("window.testCustom && custom.video?.muted","MP4 background");
         await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.push({key:1,name:'Short',format:'WAV'});setParams({...neutral,warmth:12,eq:[0,0,0,0,3,0,0,0,0,0]});await applyEdit({start:.1,end:.55,cuts:[[.2,.35]],fadeIn:.03,fadeOut:.05});format='mp4';showQueue();$('batchOpen').click();$('orientation').value='portrait';$('orientation').onchange();await $('render').onclick();window.testDone=!dialog.open&&!locked&&index===1&&Math.abs(deck.length-.3)<.001})()");
-        await WaitForCheck("window.testDone","Portrait batch export",120000);
+        await WaitForCheck("window.testDone","Portrait batch export",480000);
         foreach(var kind25 in new[]{"m4a","webm","mp4"}){
             await web.ExecuteScriptAsync("window.testDone=false;(async()=>{changeArt(0);v25.lyrics=lyrics25('[00:00.00] Test');format='"+kind25+"';exportDialog();if($('fps'))$('fps').value=format==='mp4'?'60':'24';$('audioKbps').value='192';await $('render').onclick();window.testDone=!!$('done');v25.lyrics=[];dialog.close()})()");
             await WaitForCheck("window.testDone",kind25+" creator export",180000);

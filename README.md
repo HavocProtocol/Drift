@@ -2,11 +2,11 @@
 
 Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.7.0.
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.8.0.
 
-## Drift 2.8.0 development preview
+## What's new in 2.8.0
 
-All features are free. The public Windows and Android downloads remain on 2.7.0. Test builds use separate local profiles. Signing in can modify the same server library as your regular installation. Stay in guest mode and use your own media for isolated tests. Features that require an updated service become available with [Drift Home 2.8](server/README.md).
+All features are free on Windows and Android. Use guest mode to edit and export on your device. Signing in with Discord connects your saved library to [Drift Home](server/README.md). You choose which projects to sync and whether to include their source media.
 
 ### Keep working across devices
 
@@ -27,7 +27,7 @@ All features are free. The public Windows and Android downloads remain on 2.7.0.
 - On Android, begin a render with Drift visible. Allow notifications for progress and pause, resume or cancel controls. A foreground service supports screen-off work. Thermal and battery conditions can pause rendering. The OS or device manufacturer may suspend the WebView or stop the process. Pause takes effect between steps. Return to Drift for the final ZIP picker.
 - Leave playback restoration enabled for recovery. Reopen the original mix and choose **Export → Restore settings** for a matching interrupted video. Choose the destination again. Drift verifies media and render settings before reusing completed segments. Changing settings or clearing storage can invalidate progress.
 
-### Preview verification
+### Developer checks
 
 Use a separate Windows preview with `./build.ps1 -Preview` and the Android QA package with `./tools/test-android.ps1`. Run `node tools/check-ui.cjs --28`, `node tools/check-ui.cjs --community`, `node tools/check-export28.cjs --browser` and `node --test server/sync28.test.mjs tools/check-sync28.cjs server/community28.test.mjs`. The isolated Windows transfer test also checks the WAV stem archive. Compare default runs of `./tools/benchmark.ps1` on the same machine. Use `./tools/benchmark.ps1 -Seconds 15 -Runs 2` for a longer comparison with the same source, codec and frame-rate checks. Keep the laptop otherwise idle. Hardware, lock-screen export, real network changes and multi-device behavior require physical testing.
 
