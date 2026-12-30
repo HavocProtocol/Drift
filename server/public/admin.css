@@ -1,4 +1,11 @@
 @font-face{font-family:Manrope;src:url(/manrope.woff2)}@font-face{font-family:Inter;src:url(/inter.woff2)}
+#routePanel{margin:18px 0;padding:16px;border:1px solid #393348;border-radius:16px;background:#191722}
+#routePanel h2{font-size:17px;margin:0}#routePanel p{font-size:13px;line-height:1.5}
+#routes27{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px}
+.route27{display:grid;gap:6px;background:#242131;border-radius:12px;padding:14px;font-size:14px}
+#routes27 .route27 strong{font:700 15px/1.3 Manrope,sans-serif;letter-spacing:normal;overflow-wrap:anywhere;margin:0}
+.route27 span{color:#9bdfbd}.route27 small{font:12px/1.5 Inter,sans-serif;color:#c0b9cf;letter-spacing:normal;text-transform:none}
+#routePanel .low{color:#ffb39f}
 :root{color-scheme:dark;--base:#101017;--panel:#1a1924;--light:#c5acff;--dim:#b6b1c7;--line:#ffffff16;font:14px Inter,system-ui,sans-serif;color:#f7f5fd}
 *{box-sizing:border-box}body{margin:0;background:radial-gradient(ellipse at 88% 8%,#36264173,transparent 55%),var(--base);min-height:100vh}
 [hidden]{display:none!important}

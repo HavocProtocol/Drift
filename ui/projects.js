@@ -49,7 +49,7 @@ const projects26=(()=>{
     if(t.file)return checkSize(t.file);
     // Store the audio used by the native decoder. A selected video must never
     // silently attach its original footage, metadata or device file path.
-    return blob(t.url||await request('decode',{key:t.key}));
+    return blob(t.url||await media27.nativeSource(t));
   }
   function snapshot(){
     const track=queue[index],mix=arrangements.get(track),items=mix?.refs||[track];
@@ -59,7 +59,7 @@ const projects26=(()=>{
     }
     const tracks=items.map(t=>({name:title(t.name)||'Track',format:title(t.format).slice(0,12),demo:!!t.demo,
       asset:t.demo?null:use(t,'audio',()=>source(t))}));
-    const design={...v25,layers:v25.layers.map(({image,...l})=>image?{...l,asset:use(image,'image',()=>imageData.get(image)||blob(image.src))}:l)};
+    const design={...v25,layers:v25.layers.map(({image,...l})=>image?{...l,asset:use(image,'image',()=>imageData.get(image)||image.driftCover||blob(image.src))}:l)};
     const state={tracks,design,format,exportOpts,p:params,enabled,spectrum,particles,reactive,dancer,visual,look,
       postEdit:mix?audioEdit:null,edit:mix?mix.edit:audioEdit,arrangement:mix?{clips:mix.clips,markers:mix.markers,mixer:mix.mixer}:null};
     if(visual===7&&custom)state.background=use(custom,custom.video?'movie':'image',()=>blob(custom.url));
@@ -94,7 +94,10 @@ const projects26=(()=>{
       for(const k of Object.keys(d.files))if(!keep.has(k))delete d.files[k];
       let total=0;
       for(const [key,item] of media){
-        if(!d.files[key]?.data)d.files[key]={kind:item.kind,data:await item.read()};
+        if(!d.files[key]?.data){
+          const data=await item.read();
+          d.files[key]={kind:item.kind,data,bytes:data.size,sum:await fingerprint(data)};
+        }
         total+=d.files[key].data.size;
         if(total>limitBytes-headerMax)throw Error('Use shorter source files. Project media exceeds 252 MB.');
       }
@@ -159,12 +162,68 @@ const projects26=(()=>{
     assert(mediaIds(s).every(id));
     return s;
   }
+  // Hash whole files in bounded blocks. The same manifest works for an omitted
+  // file, a decoded WAV from either host and a browser File. No paths travel.
+  const fingerprints=new WeakMap();
+  async function fingerprint(data){
+    if(fingerprints.has(data))return fingerprints.get(data);
+    const chunk=1048576,hash=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+    const parts=new Uint8Array(Math.ceil(data.size/chunk)*32);
+    for(let pos=0;pos<data.size;pos+=chunk){
+      parts.set(await hash(await data.slice(pos,pos+chunk).arrayBuffer()),pos/chunk*32);
+    }
+    const sum=Array.from(await hash(parts),n=>n.toString(16).padStart(2,'0')).join('');
+    fingerprints.set(data,sum);return sum;
+  }
+  async function matches(record,data){
+    return !!record?.sum&&record.bytes===data?.size&&record.sum===await fingerprint(data);
+  }
+  const kindNames={audio:'Audio',image:'Artwork',movie:'Video',font:'Fonts'};
+  const bytes=n=>n>=1048576?(n/1048576).toFixed(1)+' MiB':n>=1024?(n/1024).toFixed(1)+' KiB':n+' B';
+  const missingKeys=(d,v=d.latest)=>mediaIds(v.state).filter(k=>!d.files[k]?.data?.size);
+  function storage(d,v=d.latest){
+    const current=new Set(mediaIds(v.state));
+    const used={total:0,current:0,history:0,missing:missingKeys(d,v).length,audio:0,image:0,movie:0,font:0};
+    for(const [key,file] of Object.entries(d.files)){
+      const n=file.data?.size||0;
+      used.total+=n;
+      if(current.has(key)){used.current+=n;used[file.kind]+=n}
+      else used.history+=n;
+    }
+    return used;
+  }
+  function differences(a,b){
+    const lines=[],different=(x,y)=>JSON.stringify(x)!==JSON.stringify(y);
+    const group=(name,x,y)=>{
+      if(!different(x,y))return;
+      if(Array.isArray(x)&&Array.isArray(y)){
+        const edited=x.filter((item,i)=>i<y.length&&different(item,y[i])).length;
+        lines.push(name+' · '+x.length+' → '+y.length+(edited?' · '+edited+' changed':''));
+      }else lines.push(name+' changed');
+    };
+    group('Source tracks',a.tracks,b.tracks);group('Audio edits',[a.edit,a.postEdit],[b.edit,b.postEdit]);
+    group('Clips',a.arrangement?.clips||[],b.arrangement?.clips||[]);
+    group('Markers',a.arrangement?.markers||[],b.arrangement?.markers||[]);
+    group('Mixer',a.arrangement?.mixer,b.arrangement?.mixer);
+    for(const key of new Set([...Object.keys(a.p),...Object.keys(b.p)])){
+      const x=a.p[key],y=b.p[key];
+      if(different(x,y))lines.push('Effects · '+key+(typeof x==='number'&&typeof y==='number'?' · '+x+' → '+y:' changed'));
+    }
+    if(a.enabled!==b.enabled)lines.push('Effects turned '+(b.enabled?'on':'off'));
+    const {layers,lyrics,...design}=a.design,{layers:layers2,lyrics:lyrics2,...design2}=b.design;
+    group('Layers',layers,layers2);group('Lyrics',lyrics,lyrics2);group('Video design',design,design2);
+    for(const [key,name] of Object.entries({background:'Background',font:'Font',visual:'Scene',look:'Look',spectrum:'Spectrum',
+      particles:'Particles',reactive:'Beat effects',dancer:'Dancer',format:'Export format',exportOpts:'Export settings'}))group(name,a[key],b[key]);
+    return lines;
+  }
   async function pack(d,include=false,version=d.latest){
     const state=version.state,files=[],parts=[];
     for(const key of mediaIds(state)){
-      const {kind,data}=d.files[key]||{};
+      const file=d.files[key]||{}, {kind,data}=file;
       if(include&&!data)throw Error('Relink missing media before including it.');
-      files.push({key,kind,size:include?data.size:0,type:include?data.type:''});
+      const sum=data?file.sum||await fingerprint(data):file.sum;
+      if(data)file.sum=sum;
+      files.push({key,kind,size:include?data.size:0,type:include?data.type:'',sum,bytes:data?.size||file.bytes});
       if(include)parts.push(data);
     }
     const json=new TextEncoder().encode(JSON.stringify({version:1,name:d.name,folder:d.folder,state,files}));
@@ -182,10 +241,12 @@ const projects26=(()=>{
     const state=validate(j.state),ids=mediaIds(state);assert(ids.length===j.files.length);
     let at=16+len;
     const files={},assets=[];
-    for(const [i,{key,size,kind,type}] of j.files.entries()){
+    for(const [i,{key,size,kind,type,sum,bytes}] of j.files.entries()){
       assert(key===ids[i]&&Number.isSafeInteger(size)&&size>=0&&at+size<=b.size&&['image','audio','font','movie'].includes(kind));
       const data=size?b.slice(at,at+size,/^(image\/(png|jpe?g|webp|gif)|video\/mp4|audio\/[\w.+-]+)$/.test(type)?type:''):null;
-      files[key]={data,kind};assets.push(data);at+=size;
+      if(sum!=null)assert(typeof sum==='string'&&/^[a-f0-9]{64}$/.test(sum)&&Number.isSafeInteger(bytes)&&bytes>0&&bytes<=limitBytes&&(!size||size===bytes));
+      if(data&&sum&&await fingerprint(data)!==sum)throw Error('Damaged project media. Request another copy.');
+      files[key]={data,kind,...(sum?{sum,bytes}:{})};assets.push(data);at+=size;
     }
     assert(at===b.size);
     return {name:title(j.name),folder:title(j.folder),files,assets,latest:{at:Date.now(),state},versions:[],rev:0,id:randomId(),owner:scope(),token:randomId()};
@@ -201,9 +262,9 @@ const projects26=(()=>{
     const s=validate(structuredClone(version.state));
     const current=await getDoc(d.id,d.owner);
     if(current?.token!==d.token)throw Error('Project changed. Reopen it from Projects.');
-    const missing=mediaIds(s).filter(k=>!d.files[k]?.data);
-    if(missing.length)return relink(d,version,missing[0]);
+    if(missingKeys(d,version).length)return relink(d,version);
     await autosave();
+    if(scope()!==d.owner||(await getDoc(d.id,d.owner))?.token!==d.token)throw Error('A newer save is available. Reopen Projects.');
     opening=true;
     try{
       const tracks=s.tracks.map(t=>{
@@ -249,24 +310,111 @@ const projects26=(()=>{
     const b=e?.currentTarget;if(b)b.disabled=true;
     try{await fn()}catch(err){toast(err.message)}finally{if(b)b.disabled=false}
   };
-  function relink(d,v,k){
-    const kind=d.files[k].kind,t=v.state.tracks.find(x=>x.asset===k);
-    popup('Relink media','<p>Choose a replacement for '+h(t?.name||kind)+'. This also updates versions using this source.</p>'+
-      '<button class="primary full" id="linkFile26">Choose '+h(kind)+'</button>');
-    $('linkFile26').onclick=act(async()=>{
-      let data;
-      if(!native)data=await choose(({audio:'audio/*',image:'image/*',movie:'video/mp4',font:'.ttf,.otf,.woff2'})[kind]);
-      else if(kind==='audio'){
-        const selected=await request('open');if(selected?.length)data=await source(selected[0]);
-      }else if(kind==='font'){
-        const b=await request('readFont');if(b)data=new Blob([Uint8Array.from(atob(b),x=>x.charCodeAt(0))]);
-      }else{
-        const item=await request('picture',kind==='movie'?{format:'mp4'}:{});if(item)data=await blob(item.url);
-      }
-      if(!data)return;
-      if(kind==='audio')await decodeTrack({file:data});
-      d.files[k].data=checkSize(data);await write(d);await open(d,v);
+  const assetName=(s,k,kind)=>s.tracks.find(x=>x.asset===k)?.name||
+    (s.background===k?'Background':s.font===k?'Custom font':'Layer '+(s.design.layers.findIndex(l=>l.asset===k)+1))+' · '+kindNames[kind];
+  async function pickMedia(kind){
+    let data;
+    if(!native)data=await choose(({audio:'audio/*',image:'image/*',movie:'video/mp4',font:'.ttf,.otf,.woff2'})[kind]);
+    else if(kind==='audio'){
+      const selected=await request('open');if(selected?.length)data=await source(selected[0]);
+    }else if(kind==='font'){
+      const b=await request('readFont');if(b)data=new Blob([Uint8Array.from(atob(b),x=>x.charCodeAt(0))]);
+    }else{
+      const item=await request('picture',kind==='movie'?{format:'mp4'}:{});if(item)data=await blob(item.url);
+    }
+    if(!data)return;
+    checkSize(data);
+    if(!data.size)throw Error('The selected file is empty.');
+    if(kind==='audio')await decodeTrack({file:data});
+    else if(kind==='font')await new FontFace('DriftPreview',await data.arrayBuffer()).load();
+    else{
+      const url=URL.createObjectURL(data);
+      try{
+        if(kind==='image'){const img=new Image();img.src=url;await img.decode()}
+        else await new Promise((resolve,reject)=>{
+          const video=document.createElement('video');video.preload='metadata';
+          video.onloadedmetadata=()=>video.videoWidth?resolve():reject(Error('Choose a video.'));
+          video.onerror=()=>reject(Error('Choose a supported MP4 video.'));video.src=url;
+        });
+      }finally{URL.revokeObjectURL(url)}
+    }
+    return data;
+  }
+  async function folderTracks(){
+    if(native)return await request('openFolder')||[];
+    const picker=document.createElement('input');picker.type='file';picker.webkitdirectory=true;
+    return new Promise(resolve=>{
+      picker.oncancel=()=>resolve([]);
+      picker.onchange=()=>resolve([...picker.files].filter(f=>f.type.startsWith('audio/')&&f.webkitRelativePath.split('/').length===2).slice(0,50).map(fileTrack));
+      picker.click();
     });
+  }
+  async function folderMatches(d,v,tracks,progress){
+    const pending=v.state.tracks.filter(t=>t.asset&&!d.files[t.asset].data&&d.files[t.asset].sum);
+    const key=s=>title(s).normalize('NFC').toLowerCase(),found={};
+    for(const t of tracks.slice(0,50)){
+      const candidates=pending.filter(x=>!found[x.asset]&&key(x.name)===key(t.name));
+      if(!candidates.length)continue;
+      if(!progress(title(t.name)))return null;
+      try{
+        const data=await source(t);
+        for(const {asset} of candidates)if(await matches(d.files[asset],data))found[asset]=data;
+      }catch{/* A moved or unreadable file must not discard earlier matches. */}
+    }
+    return found;
+  }
+  function relink(d,v){
+    const missing=missingKeys(d,v);
+    const canScan=missing.some(k=>d.files[k].kind==='audio'&&d.files[k].sum);
+    const sync=d.cloud&&d.include&&v===d.latest;
+    popup('Relink media','<div class="home26"><p>'+missing.length+' missing · Changes also apply to versions using these files.'+
+      (sync?' This project syncs media. Added files will be uploaded.':'')+'</p>'+
+      (canScan?'<button class="primary full" id="folder27">Find audio in a folder</button><small>Checks up to 50 tracks directly in the selected folder. Only same-name, byte-identical audio is linked automatically. Choose other replacements individually.</small>':'')+
+      '<p id="repairStatus27" role="status"></p>'+
+      missing.map((k,i)=>'<article><strong>'+h(assetName(v.state,k,d.files[k].kind))+'</strong><small>'+kindNames[d.files[k].kind]+
+        (d.files[k].bytes?' · '+bytes(d.files[k].bytes):' · No fingerprint')+'</small><button id="pick27'+i+'">Choose file</button></article>').join('')+
+      '<button id="back27" class="subbtn full">Back to project</button></div>');
+    const status=$('repairStatus27'),back=()=>details(d);
+    $('back27').onclick=back;
+    async function apply(found){
+      const files={...d.files};
+      for(const [k,data] of Object.entries(found))files[k]={kind:files[k].kind,data,bytes:data.size,sum:await fingerprint(data)};
+      const next={...d,files};
+      if([d.latest,...d.versions].some(x=>storage(next,x).current>limitBytes-headerMax))throw Error('These files would exceed 252 MiB in a version.');
+      if(d.owner!==scope()||writing||opening)throw Error('Project changed. Open it again.');
+      const latest=await getDoc(d.id,d.owner);
+      if(latest?.token!==d.token)throw Error('Project changed. Open it again.');
+      // Repairing a private copy should never start an upload without consent.
+      if(sync)await updateDoc({...latest,files});
+      else await write({...latest,files});
+      const fresh=await getDoc(d.id,d.owner);
+      if(!fresh||scope()!==d.owner)return;
+      const version=v===d.latest?fresh.latest:fresh.versions[d.versions.indexOf(v)];
+      if(missingKeys(fresh,version).length)relink(fresh,version);
+      else if(version===fresh.latest)details(fresh);
+      else compare(fresh,version);
+      toast('Linked '+Object.keys(found).length+' file(s)');
+    }
+    if(canScan)$('folder27').onclick=act(async()=>{
+      const tracks=await folderTracks();if(!tracks.length)return;
+      const found=await folderMatches(d,v,tracks,name=>{
+        status.textContent='Checking '+name+'…';return status.isConnected&&dialog.open&&scope()===d.owner;
+      });
+      if(!found||!status.isConnected||!dialog.open)return;
+      if(!Object.keys(found).length){status.textContent='No exact matches. Choose files individually.';return}
+      await apply(found);
+    });
+    missing.forEach((k,i)=>$('pick27'+i).onclick=act(async()=>{
+      const file=d.files[k],data=await pickMedia(file.kind);
+      if(!data||!status.isConnected||!dialog.open||d.owner!==scope())return;
+      if(await matches(file,data))return apply({[k]:data});
+      popup('Use a replacement?','<p>'+h(assetName(v.state,k,file.kind))+' · '+bytes(data.size)+'</p>'+
+        '<p>'+(file.sum?'The contents differ.':'This project has no fingerprint for this file.')+
+        ' Check timing and appearance after replacing it. All versions using this file will change.</p>'+
+        '<button class="primary full" id="replace27">'+(sync?'Replace and sync':'Use replacement')+'</button>'+
+        '<button class="subbtn full" id="cancel27">Cancel</button>');
+      $('replace27').onclick=act(()=>apply({[k]:data}));$('cancel27').onclick=()=>relink(d,v);
+    }));
   }
   async function base64(b){
     return new Promise((resolve,reject)=>{
@@ -310,22 +458,90 @@ const projects26=(()=>{
     if(d)$('point26').onclick=run(d.id);
     $('create26').onclick=run();
   }
+  function mediaPanel(d,v=d.latest){
+    const use=storage(d,v),ids=mediaIds(v.state);
+    return '<details><summary>Media storage · '+bytes(use.total)+'</summary><div class="projectInfo27">'+
+      Object.entries(kindNames).map(([key,label])=>'<div><span>'+label+'</span><b>'+bytes(use[key])+'</b></div>').join('')+
+      '<div><span>This version</span><b>'+bytes(use.current)+'</b></div><div><span>Other versions only</span><b>'+bytes(use.history)+'</b></div>'+
+      '<small>Media on this device, counted once per project asset. Excludes edit data and previews.</small>'+
+      ids.map(k=>'<div><span>'+h(assetName(v.state,k,d.files[k].kind))+'</span><b>'+(d.files[k].data?bytes(d.files[k].data.size):'Missing')+'</b></div>').join('')+
+      '</div></details>';
+  }
+  function versionName(v){
+    return (v.rev?'Revision '+v.rev:v.auto?'Autosave':'Save point')+' · '+new Date(v.at).toLocaleString();
+  }
+  function compare(d,v){
+    const versions=[d.latest,...d.versions].filter(x=>x!==v),missing=missingKeys(d,v).length;
+    popup('Compare versions','<div class="home26"><label class="field">From<select id="compare27">'+versions.map((x,i)=>
+      '<option value="'+i+'">'+(i===0?'Current · ':'')+h(versionName(x))+'</option>').join('')+
+      '</select></label><strong>To '+h(versionName(v))+'</strong><div id="changes27" role="status"></div>'+mediaPanel(d,v)+
+      '<p>Restore keeps the current version in history.'+(d.cloud?' The restored version will sync to Drift Home.':'')+
+      ' A separate copy stays on this device.</p>'+
+      '<button class="primary full" id="restore27">'+(missing?'Relink '+missing+' missing file(s)':'Restore in Studio')+'</button>'+
+      '<button class="secondary full" id="restoreCopy27">Save version as a separate copy</button>'+
+      '<button class="subbtn full" id="back27">Back to project</button></div>');
+    const update=()=>{
+      const lines=differences(versions[+$('compare27').value].state,v.state);
+      $('changes27').innerHTML=lines.length?'<ul class="changes27">'+lines.map(x=>'<li>'+h(x)+'</li>').join('')+'</ul>':'<p>Same media references and edit settings.</p>';
+    };
+    $('compare27').onchange=update;update();
+    $('back27').onclick=()=>details(d);
+    $('restore27').onclick=act(()=>open(d,v));
+    $('restoreCopy27').onclick=act(async()=>{
+      if(scope()!==d.owner)throw Error('Account changed.');
+      const copy={id:randomId(),owner:d.owner,name:title('Restored · '+d.name),folder:d.folder,token:randomId(),
+        latest:{at:Date.now(),state:v.state},versions:[],rev:0,files:Object.fromEntries(mediaIds(v.state).map(k=>[k,d.files[k]]))};
+      await write(copy);await list();if(scope()===copy.owner)details(copy);
+    });
+  }
+  function sharing(d){
+    const s=d.latest.state,ids=mediaIds(s),missing=missingKeys(d).length;
+    return '<details id="portable27"><summary>Share a .drift file</summary>'+
+      '<div class="projectInfo27"><strong>Package preview</strong><span>'+h(d.name)+(d.folder?' · '+h(d.folder):'')+'</span>'+
+      '<span>'+h(s.tracks.map(t=>t.name).join(', '))+'</span>'+
+      '<small>Includes the latest edits, source names, media fingerprints, layer text and '+s.design.lyrics.length+' lyric lines. Earlier versions, comments and local paths stay out.</small>'+
+      '<label><input type="checkbox" id="bundle26" '+(missing||!ids.length?'disabled':'')+'> Include audio, artwork, video and fonts</label>'+
+      (missing?'<small>Relink '+missing+' missing file(s) to include media.</small>':'')+
+      '<div id="contents27" role="status"></div></div><p>Only include material you have permission to share.</p>'+
+      '<button id="share26" class="secondary full" disabled>Export .drift</button></details>';
+  }
+  function bindSharing(d){
+    const panel=$('portable27'),bundle=$('bundle26'),button=$('share26'),contents=$('contents27');
+    let preview,attempt=0;
+    panel.ontoggle=bundle.onchange=async()=>{
+      const run=++attempt;preview=null;button.disabled=true;
+      if(!panel.open)return;
+      const include=bundle.checked,ids=mediaIds(d.latest.state);
+      contents.textContent='Checking package…';
+      try{
+        const data=await pack(d,include);
+        if(run!==attempt||!panel.isConnected||scope()!==d.owner)return;
+        preview=data;
+        contents.innerHTML='<strong>'+bytes(data.size)+' · '+(include||!ids.length?'Ready to open':'Recipient supplies media')+'</strong>'+
+          ids.map(k=>'<small>'+h(assetName(d.latest.state,k,d.files[k].kind))+' · '+(include?bytes(d.files[k].data.size):'Omitted')+'</small>').join('');
+        button.disabled=false;
+      }catch(err){if(run===attempt)contents.textContent=err.message}
+    };
+    button.onclick=act(async()=>{
+      if(!preview||scope()!==d.owner||(await getDoc(d.id,d.owner))?.token!==d.token)throw Error('Reopen the project to update the preview.');
+      await send(preview,'drift');
+    });
+  }
   function details(d){
-    const s=d.latest.state;
-    popup(d.name,'<p>'+s.tracks.length+' source(s) · '+s.design.layers.length+' layers · '+s.design.lyrics.length+' lines</p>'+
-      '<button id="launch26" class="primary full">Open in Studio</button>'+
+    const s=d.latest.state,missing=missingKeys(d).length;
+    popup(d.name,'<p>'+s.tracks.length+' source(s) · '+s.design.layers.length+' layers · '+s.design.lyrics.length+' lines'+(d.rev?' · Revision '+d.rev:'')+'</p>'+
+      '<button id="launch26" class="primary full">'+(missing?'Relink '+missing+' missing file(s)':'Open in Studio')+'</button>'+mediaPanel(d)+
       '<details><summary>Manage project</summary>'+fields(d)+'<button id="rename26" class="secondary full">Save details</button>'+
       '<button id="clone26" class="secondary full">Duplicate</button><button id="delete26" class="subbtn full danger">Delete local project</button></details>'+
-      '<details><summary>Version history ('+d.versions.length+')</summary>'+d.versions.map((v,i)=>'<button class="secondary full" data-version="'+i+'">Restore '+new Date(v.at).toLocaleString()+'</button>').join('')+'</details>'+
-      '<details><summary>Share a .drift file</summary><p>Always includes edits, lyrics and source names. Only include media and fonts you have permission to share.</p>'+
-      '<label><input type="checkbox" id="bundle26"> Include audio, artwork, video and fonts</label><button id="share26" class="secondary full">Export .drift</button></details>'+
-      syncControls(d));
+      '<details><summary>Version history ('+d.versions.length+')</summary>'+
+      (d.versions.length?d.versions.map((v,i)=>'<button class="secondary full version27" data-version="'+i+'">Compare · '+h(versionName(v))+'</button>').join(''):
+        '<p>Use Save point to keep the previous version here.</p>')+'</details>'+sharing(d)+syncControls(d));
     $('launch26').onclick=act(()=>open(d));
-    $('share26').onclick=act(async()=>send(await pack(d,$('bundle26').checked),'drift'));
+    bindSharing(d);
     const manage=async copy=>{
       const name=title($('name26').value);if(!name)throw Error('Enter a name.');
       const next={...d,name,folder:title($('folder26').value)};
-      if(copy)Object.assign(next,{guest:false,name:title(name+' copy'),id:randomId(),rev:0,cloud:false,dirty:false,token:randomId()});
+      if(copy)Object.assign(next,{guest:false,include:false,problem:'',removing:false,name:title(name+' copy'),id:randomId(),rev:0,cloud:false,dirty:false,token:randomId()});
       else if(activeDoc?.id===d.id)Object.assign(activeDoc,{name,folder:next.folder});
       await updateDoc(next);dialog.close();await list();
     };
@@ -337,7 +553,7 @@ const projects26=(()=>{
         await tx(s=>s.delete(path(d.id,d.owner)),true);dialog.close();await list();
       });
     };
-    for(const b of inner.querySelectorAll('[data-version]'))b.onclick=act(()=>open(d,d.versions[+b.dataset.version]));
+    for(const b of inner.querySelectorAll('[data-version]'))b.onclick=act(()=>compare(d,d.versions[+b.dataset.version]));
     bindCloud(d);
   }
   async function list(){
@@ -352,7 +568,7 @@ const projects26=(()=>{
     function render(){
       const q=$('find26').value.trim().toLowerCase(),folder=$('folders26').value;
       const found=docs.filter(d=>(!stars||d.star)&&(!folder||folder===d.folder)&&(d.name+' '+d.folder).toLowerCase().includes(q));
-      $('list').innerHTML=found.map((d,i)=>'<article class="project26"><button class="pick" data-project="'+i+'"><span class="cover"></span><span class="details"><strong>'+h(d.name)+'</strong><small>'+h(d.folder||'Unfiled')+' · '+new Date(d.latest.at).toLocaleDateString()+'</small><small>'+h(d.problem||(d.cloud?d.dirty?'Sync pending':'Synced':d.latest.auto?'Autosaved':'On this device'))+'</small></span></button><button class="star26" aria-label="Favorite" aria-pressed="'+!!d.star+'">'+(d.star?'★':'☆')+'</button></article>').join('')||
+      $('list').innerHTML=found.map((d,i)=>'<article class="project26"><button class="pick" data-project="'+i+'"><span class="cover"></span><span class="details"><strong>'+h(d.name)+'</strong><small>'+h(d.folder||'Unfiled')+' · '+new Date(d.latest.at).toLocaleDateString()+'</small><small>'+h(missingKeys(d).length?'Missing media · '+missingKeys(d).length:d.problem||(d.cloud?d.dirty?'Sync pending':'Synced':d.latest.auto?'Autosaved':'On this device'))+' · '+bytes(storage(d).total)+'</small></span></button><button class="star26" aria-label="Favorite" aria-pressed="'+!!d.star+'">'+(d.star?'★':'☆')+'</button></article>').join('')||
         '<p class="hint">'+(docs.length?'No matching projects.':'Save the current Studio session or import a .drift file. Earlier settings-only projects stay in Library.')+'</p>';
       [...$('list').querySelectorAll('.project26')].forEach((row,i)=>{
         const d=found[i];row.querySelector('.cover').style.backgroundImage='url('+(d.thumb||art[d.latest.state.visual]||art[0])+')';
@@ -371,6 +587,7 @@ const projects26=(()=>{
     render();
   }
   async function updateDoc(d){
+    if(scope()!==d.owner)throw Error('Account changed.');
     const current=await getDoc(d.id,d.owner);
     if(current&&current.token!==d.token)throw Error('Project changed. Reopen it from Projects.');
     if(current)d.rev=current.rev;
@@ -381,7 +598,7 @@ const projects26=(()=>{
   function syncControls(d){
     if(!connected())return '<p>Sign in before saving to create account projects. Local projects remain on this device.</p>';
     return '<details><summary>Drift Home · '+(d.cloud?'On':'Off')+'</summary>'+
-      '<p>Sync the latest edits and source names to this account. Earlier versions stay here. Only upload files you have permission to use.</p>'+
+      '<p>Sync the latest edits, source names and media fingerprints to this account. Earlier versions stay here. Only upload files you have permission to use.</p>'+
       '<label><input type="checkbox" id="media26" '+(d.include?'checked':'')+'> Include all audio, artwork, video and fonts in future saves</label>'+
       '<button id="cloud26" class="primary full">'+(d.cloud?'Save sync settings':'Enable automatic sync')+'</button>'+
       community26.collaboration(d)+
@@ -392,6 +609,7 @@ const projects26=(()=>{
     if(!$('cloud26'))return;
     community26.bindCollab(account,d);
     $('cloud26').onclick=act(async()=>{
+      if($('media26').checked&&missingKeys(d).length)throw Error('Relink missing files before syncing media.');
       d.include=$('media26').checked;d.cloud=true;d.removing=false;d.problem='';
       await updateDoc(d);dialog.close();await list();
     });
@@ -420,6 +638,25 @@ const projects26=(()=>{
     const file=new Blob(parts.map(r=>r.data));assert(file.size===item.size);
     try{return await unpack(file)}finally{await tx(s=>s.delete(range),true)}
   }
+  async function preserveVersions(prev,next){
+    if(!prev)return;
+    if(!prev.dirty)next.versions=[{...prev.latest,rev:prev.rev},...prev.versions].slice(0,10);
+    // A collaborator can replace an asset while keeping its ID. Keep the old
+    // bytes attached to old revisions and reuse only verified identical files.
+    for(const [k,m] of Object.entries(next.files)){
+      const old=prev.files[k];if(!old)continue;
+      const same=m.kind===old.kind&&((m.sum&&m.sum===old.sum&&m.bytes===old.bytes)||
+        (!m.sum&&!m.data&&!old.sum)||(!old.sum&&old.data&&await matches(m,old.data)));
+      if(same){if(!m.data&&old.data)m.data=old.data;continue}
+      const replacement=randomId();
+      for(const {state} of next.versions){
+        for(const ref of [...state.tracks,...state.design.layers])if(ref.asset===k)ref.asset=replacement;
+        for(const field of ['font','background'])if(state[field]===k)state[field]=replacement;
+      }
+      prev.files[replacement]=old;
+    }
+    for(const key of new Set(next.versions.flatMap(v=>mediaIds(v.state))))next.files[key]??=prev.files[key];
+  }
   async function sync(user){
     const owner=user.space;
     const call=async cmd=>{
@@ -430,7 +667,8 @@ const projects26=(()=>{
     };
     let changed=false;
     try{
-      const remote=(await call({op:'list'})).items;
+      const result=await call({op:'list'}),remote=result.items;
+      user.sharedProjects=result.shared||[];
       const docs=await all(owner);
       async function fork(d){
         const copy={...d,guest:false,id:randomId(),name:title('Local · '+d.name),cloud:false,rev:0,dirty:false,problem:'Kept local after a remote change'};
@@ -445,7 +683,7 @@ const projects26=(()=>{
           Object.assign(d,{rev:0,cloud:false,dirty:false,removing:false,problem:''});await write(d);changed=true;continue;
         }
         if(live&&live.token===d.token){
-          if(d.dirty||d.rev!==live.rev){d.rev=live.rev;d.dirty=false;d.problem='';await write(d);changed=true}
+          if(d.dirty||d.rev!==live.rev){d.latest.rev=d.rev=live.rev;d.dirty=false;d.problem='';await write(d);changed=true}
           continue;
         }
         if((live?.rev||0)!==d.rev){
@@ -464,7 +702,7 @@ const projects26=(()=>{
         }
         const {rev}=await call({...info,op:'commit'});
         const next=await getDoc(d.id,owner);
-        if(next){next.rev=rev;next.dirty=next.token!==d.token;next.problem='';await write(next)}
+        if(next){next.rev=rev;next.dirty=next.token!==d.token;if(!next.dirty)next.latest.rev=rev;next.problem='';await write(next)}
         changed=true;
       }
       for(const item of remote){
@@ -475,11 +713,9 @@ const projects26=(()=>{
         const prev=await getDoc(item.id,owner);
         if(prev?.token!==d?.token||owner!==scope())continue;
         if(prev&&(prev.dirty||activeDoc?.id===item.id))await fork(prev);
-        for(const [k,m] of Object.entries(next.files))if(!m.data&&prev?.files[k]?.data)m.data=prev.files[k].data;
-        if(prev&&!prev.dirty){
-          next.versions=[prev.latest,...prev.versions].slice(0,10);
-          for(const key of new Set(next.versions.flatMap(v=>mediaIds(v.state))))next.files[key]??=prev.files[key];
-        }
+        next.latest.rev=item.rev;
+        await preserveVersions(prev,next);
+        if(owner!==scope()||(await getDoc(item.id,owner))?.token!==prev?.token)continue;
         // Consent to upload additional originals is specific to this device.
         await write({...next,guest:!!item.guest,id:item.id,rev:item.rev,token:item.token,owner,cloud:true,include:!!prev?.include,star:!!prev?.star});
         changed=true;
@@ -491,9 +727,20 @@ const projects26=(()=>{
     user.projectError='';
     if(changed&&viewName==='projects'&&!dialog.open)await list();
   }
+  function playhead(d){
+    if(activeDoc?.owner!==scope()||activeDoc.id!==d.id||activeDoc.token!==d.token||activeDoc.track!==queue[index]||!deck.buf)return null;
+    return Math.round(deck.time*1000/active().speed);
+  }
+  function jump(d,ms){
+    if(playhead(d)===null||locked||loading)throw Error('Open this version in Studio first.');
+    const position=ms*active().speed/1000;
+    if(position>deck.length)throw Error('This time is past the end of the track.');
+    deck.seek(position);transport();dialog.close();navigate('studio');
+  }
   function template(vertical,loop){
     format='mp4';exportOpts={template:vertical?'short':'youtube',orientation:vertical?'portrait':'landscape'};
     if(loop){exportOpts.fromSec='0';exportOpts.toSec=String(Math.min(deck.length,8*active().speed))}
   }
-  return {template,sync,list,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon};
+  return {template,sync,list,details,playhead,jump,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon,
+    get exportFont(){return fontBlob},exportImage:image=>imageData.get(image)||image.driftCover,fingerprint,matches,storage,differences,folderMatches,preserveVersions};
 })();

@@ -8,6 +8,7 @@ const select25=(id,label,items,val)=>'<label class="field">'+label+'<select id="
 const buttons25=items=>'<div class="tools">'+Object.entries(items).map(([key,label])=>'<button class="secondary" id="'+key+'">'+h(label)+'</button>').join('')+'</div>';
 const num25=n=>Math.round(n*1000)/1000;
 function level25(buf){
+  if(buf.disk)return buf.level;
   let sum=0,peak=0;
   for(let ch=0;ch<buf.numberOfChannels;ch++){
     const x=buf.getChannelData(ch);
@@ -112,14 +113,15 @@ function renderClip25(ctx,a,buf,destination,active,buffers,bpm){
     for(let ch=0;ch<ir.numberOfChannels;ch++)reversed.copyToChannel(ir.getChannelData(ch).slice().reverse(),ch);
     fade.connect(gain(ctx,a.reverseVerb/100)).connect(new ConvolverNode(ctx,{buffer:reversed})).connect(destination);
   }
-  src.start(at,a.from);src.stop(end);
+  src.start(at,(a.from*SR-media27.offset(buf))/SR);src.stop(end);
 }
 function available25(clips){
   const solo=clips.some(a=>a.solo&&!a.muted);
   return clips.filter(a=>!a.muted&&(!solo||a.solo));
 }
 async function bounce25(clips,buffers,mixer=mixer26()){
-  const active=available25(clips);
+  let active=available25(clips);
+  if(buffers.some(b=>b?.disk))[active,buffers]=await media27.windows(active,buffers);
   if(!active.length)throw Error('Unmute a clip first.');
   const length=Math.max(...active.map(a=>end25(a)+(a.reverb||a.verbEnd||a.keys?.reverb||a.reverseVerb||a.echo||a.keys?.echo?3:0)));
   const maxSeconds=compactMemory?300:limit;
@@ -129,7 +131,7 @@ async function bounce25(clips,buffers,mixer=mixer26()){
   const buses=mixer.lanes.map(l=>{const bus=gain(ctx,l.volume/100);bus.connect(master);return bus});
   let stretched=0;
   for(const a of active){
-    if(!buffers[a.source]||a.from<0||a.to>buffers[a.source].duration+.001||a.to-a.from<.04||a.start<0||
+    if(!buffers[a.source]||a.from<0||a.to>buffers[a.source].duration+media27.offset(buffers[a.source])/SR+.001||a.to-a.from<.04||a.start<0||
        a.fadeIn+a.fadeOut>span25(a)+.0001)throw Error('Check the source range and fade lengths.');
     const prepared=await stretch26(a,buffers[a.source]);
     if(prepared.clip!==a&&(stretched+=span25(a))>(compactMemory?360:1200))throw Error('Use fewer stretched clips.');
@@ -158,11 +160,12 @@ async function recoverMix25(saved,items){
   if(refs[0]!==queue[index]||refs.some(t=>!t))throw Error('Missing source.');
   if(saved.edit)await applyEdit(saved.edit);
   const original=deck.buf,source=editSource,buffers=[original];
+  const pool=media27.pool();
   arrangementBusy=true;busy(true);
   try{
     let seconds=original.duration;
     for(const track of refs.slice(1)){
-      const buf=await decodeTrack(track);
+      const buf=await pool.load(track);
       seconds+=buf.duration;
       if(seconds>(compactMemory?480:limit*2))throw Error('Too much source audio.');
       buffers.push(buf);
@@ -175,7 +178,7 @@ async function recoverMix25(saved,items){
     arrangements.set(refs[0],{refs,original,source,edit:saved.edit,mixer:mixer26(saved.mixer),clips:saved.clips,markers:saved.markers});
     beatMap=analyze(result);drawWave();transport();refreshPlay();
     $('editAudio').classList.add('edited');
-  }finally{arrangementBusy=false;busy(false)}
+  }finally{await pool.close();arrangementBusy=false;busy(false)}
 }
 function layers25(){
   if(loading||locked||!deck.buf||arrangementBusy)return;
@@ -183,6 +186,7 @@ function layers25(){
   const track=queue[index],previous=arrangements.get(track);
   const source=previous?.original||deck.buf;
   const buffers=[source],refs=[track],durationLimit=compactMemory?300:limit;
+  const pool=media27.pool();
   let selected=0,pos=0,span=1,preview=null,busy=false;
   const clips=[clip25(0,source,0)],markers=[];
   const undo=[],redo=[];
@@ -199,6 +203,7 @@ function layers25(){
     '<label><input type="checkbox" id="multi26"> Select multiple</label>'+buttons25({copy26:'Copy',cut26:'Cut',paste26:'Paste'})+
     '<details><summary>Layers, tempo, loops &amp; mastering</summary><div id="mixer26"></div></details>'+
     '<div id="cues25" class="clipTools"></div><div id="panel25"></div>'+
+    '<p id="layerSpace27" class="hint"></p>'+
     '<p id="issue25" role="status"></p><p class="hint">Up to '+(compactMemory?4:8)+' layers · '+durationLimit/60+' min. Apply to hear the combined mix in Studio. Save a project to keep the original sources with your edits.</p>'+
     buttons25({preview25:'Preview mix',reset25:'Restore track',apply25:'Apply mix'})+'</div>');
   dialog.classList.add('creatorWide');
@@ -275,11 +280,21 @@ function layers25(){
       input.onchange=()=>{stop();input.value=target[k]=clamp(+input.value,+input.min,+input.max);paint25()};
     }
     $('cycle26').onchange=e=>{stop();mixer.loop=e.target.checked;paint25()};
-    const bpm=()=>bpmOf(analyze(buffers[a.source]).hits);
-    $('findKey26').onclick=wrap(()=>alert25('Estimated '+(bpm()||'unknown')+' BPM · '+key26(buffers[a.source])));
-    $('tempoMatch26').onclick=wrap(()=>{
+    async function scan(needKey){
+      const b=buffers[a.source];
+      if(!b.disk)return {bpm:bpmOf(analyze(b).hits),key:needKey?key26(b):''};
+      if(!b.metrics)await work(async()=>{
+        const source=await b.read();
+        b.metrics={bpm:bpmOf((await backgroundMap(source)).hits),key:key26(source)};
+      });
+      return b.metrics;
+    }
+    $('findKey26').onclick=wrap(async()=>{
+      const info=await scan(true);alert25('Estimated '+(info.bpm||'unknown')+' BPM · '+info.key);
+    });
+    $('tempoMatch26').onclick=wrap(async()=>{
       unlock(a);
-      const current=bpm(),goal=mixer.bpm||bpmOf(hits);
+      const current=(await scan(false)).bpm,goal=mixer.bpm||bpmOf(hits);
       if(!current||!goal)throw Error('No reliable pulse detected. Set the stretch speed manually.');
       const rate=goal/current;
       if(rate<.5||rate>2)throw Error('Choose a closer tempo.');
@@ -317,7 +332,7 @@ function layers25(){
   onPanelClose(panel,()=>{
     stop();
     // Detached editor callbacks otherwise keep every decoded layer alive.
-    buffers.length=0;
+    buffers.length=0;pool.close();
     panel.remove();
   });
   function alert25(err){if(panel.isConnected)$('issue25').textContent=err.message||String(err)}
@@ -335,10 +350,10 @@ function layers25(){
       let peak=0;
       for(const a of clips){
         if(a.lane!==lane||a.muted||pos<a.start||pos>=end25(a))continue;
-        const samples=buffers[a.source].getChannelData(0);
+        const src=buffers[a.source],samples=src.disk?src.peaks:src.getChannelData(0);
         const t=(pos-a.start)/span25(a),offset=Math.floor((a.from+travel26(a,t)*span25(a))*SR);
         let max=0;
-        for(let i=offset;i<offset+1100;i+=5)max=Math.max(max,Math.abs(samples[i]||0));
+        for(let i=offset;i<offset+1100;i+=5)max=Math.max(max,Math.abs(samples[src.disk?i>>8:i]||0));
         peak+=max*soundValue26(a,'level',t)*mixer.lanes[lane].volume/10000;
       }
       meter.value=peak;
@@ -384,7 +399,7 @@ function layers25(){
       const audio=[];
       let seconds=0;
       for(const t of next.refs){
-        const buf=buffers[refs.indexOf(t)]||await decodeTrack(t);
+        const buf=buffers[refs.indexOf(t)]||await pool.load(t);
         seconds+=buf.duration;
         if(seconds>(compactMemory?480:limit*2)&&audio.length)throw Error('Use shorter clips on this device.');
         audio.push(buf);
@@ -407,22 +422,24 @@ function layers25(){
     if(refs.includes(t))return refs.indexOf(t);
     if(!t)throw Error('Open the source again.');
     if(refs.length>=Math.max(compactMemory?4:8,local?.refs?.length||0))throw Error('Source limit reached on this device.');
-    const buf=await decodeTrack(t);
+    const buf=await pool.load(t);
     if(buf.duration+buffers.reduce((sum,b)=>sum+b.duration,0)>(compactMemory?480:limit*2))throw Error('Use shorter clips on this device.');
     buffers.push(buf);refs.push(t);return refs.length-1;
   }
   function wave25(canvas,a){
-    const c=canvas.getContext('2d'),s=buffers[a.source].getChannelData(0);
+    const c=canvas.getContext('2d'),src=buffers[a.source],s=src.disk?src.peaks:src.getChannelData(0);
     const len=(a.to-a.from)*SR,step=len/canvas.width;
     c.fillStyle='#e3dbff';
     for(let x=0;x<canvas.width;x+=2){
       let p=0;
-      for(let k=0;k<32;k++)p=Math.max(p,Math.abs(s[Math.floor(a.from*SR+(x+k/32)*step)]||0));
+      for(let k=0;k<32;k++)p=Math.max(p,Math.abs(s[Math.floor((a.from*SR+(x+k/32)*step)/(src.disk?256:1))]||0));
       c.fillRect(x,22-p*21,1.5,Math.max(1,p*42));
     }
   }
   function paint25(){
     const enabled=available25(clips);
+    const disk=buffers.filter(b=>b.disk);
+    $('layerSpace27').textContent=disk.length?disk.length+' disk-backed · '+Math.round(disk.reduce((n,b)=>n+b.bytes,0)/1048576)+' MiB on disk · Active intervals load for rendering.':'';
     span=Math.max(1,...clips.map(end25),...markers);
     const grid=mixer.bpm>=30?6000/(mixer.bpm*span):10;
     el.innerHTML=mixer.lanes.slice(0,laneCount()).map(l=>'<div class="lane" style="height:'+l.height+'px;background-size:'+grid+'% 100%" data-label="'+h(l.name)+'"></div>').join('')+

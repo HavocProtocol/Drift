@@ -3,6 +3,7 @@ using System.Collections.Generic;
 using System.IO;
 using System.IO.Compression;
 using System.Net;
+using System.Linq;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text;
@@ -25,7 +26,7 @@ partial class Studio {
     volatile string homeBearer;
     bool homeWorking;
     class HomeEntry : Entry { public string sha256{get;set;} }
-    class HomeIndex { public HomeEntry[] items{get;set;} public HomeEntry[] deleted{get;set;} public long maximum{get;set;} }
+    class HomeIndex { public HomeEntry[] items{get;set;} public HomeEntry[] deleted{get;set;} public long maximum{get;set;} public int transferVersion{get;set;} public Checkpoint[] partial{get;set;} }
     class HomeSession { public string session{get;set;} public long expires{get;set;} }
     HomeSession homeSession;
     readonly object libraryMove=new object();
@@ -76,16 +77,135 @@ partial class Studio {
             return new JavaScriptSerializer{MaxJsonLength=8388608}.Deserialize<T>(Encoding.UTF8.GetString(ms.ToArray()));
         }
     }
-    void TransferBytes(Stream input,Stream output,long length,bool upload){
-        var buffer=new byte[65536];long done=0;
+    class Checkpoint {
+        public string file{get;set;} public string sha256{get;set;}
+        public long size{get;set;} public long done{get;set;}
+    }
+    class TransferRecord {
+        public string file,name,state,error;
+        public long size,done,retry,updated;
+        public bool upload;
+        public int attempts;
+    }
+    // The journal is confined to the signed-in account folder. It stores media
+    // identifiers, titles and fixed error descriptions, never URLs or credentials.
+    class TransferJournal {
+        public Dictionary<string,TransferRecord> rows=new Dictionary<string,TransferRecord>();
+        public Dictionary<string,Entry> online=new Dictionary<string,Entry>();
+        public Dictionary<string,bool> restoring=new Dictionary<string,bool>();
+        public long observed;
+        static readonly object journalLock=new object();
+        static string PathFor(string folder){return Path.Combine(folder,".transfers.json");}
+        static JavaScriptSerializer Serializer(){return new JavaScriptSerializer{MaxJsonLength=16777216};}
+        public static TransferJournal Read(string folder){
+            string path=PathFor(folder);
+            lock(journalLock)return File.Exists(path)?Serializer().Deserialize<TransferJournal>(File.ReadAllText(path)):new TransferJournal();
+        }
+        public void Save(string folder){
+            foreach(var old in rows.Values.Where(x=>x.state=="complete").OrderByDescending(x=>x.updated).Skip(60).ToArray())rows.Remove(old.file);
+            string path=PathFor(folder),part=path+".new";
+            File.WriteAllText(part,Serializer().Serialize(this),new UTF8Encoding(false));
+            lock(journalLock){
+                if(File.Exists(path))File.Replace(part,path,null);else File.Move(part,path);
+            }
+        }
+        public TransferRecord Queue(Entry rec,bool upload){
+            TransferRecord r;
+            if(!rows.TryGetValue(rec.file,out r)||r.state=="complete"||r.upload!=upload||r.size!=rec.size)
+                rows[rec.file]=r=new TransferRecord{file=rec.file,name=rec.name,upload=upload,size=rec.size,state="queued",updated=NowMs()};
+            return r;
+        }
+        public void Finish(TransferRecord r){
+            r.state="complete";r.done=r.size;r.updated=NowMs();r.retry=0;r.error=null;r.attempts=0;
+        }
+        public void Failed(TransferRecord r,string reason){
+            r.state="waiting";r.error=reason;r.updated=NowMs();r.attempts++;
+            r.retry=r.updated+new int[]{3000,8000,20000,45000,120000,300000}[Math.Min(5,r.attempts-1)];
+        }
+    }
+    static bool WifiOnly(string folder){return File.Exists(Path.Combine(folder,".wifi-only"));}
+    static bool WifiPaused(string folder){
+        if(!WifiOnly(folder))return false;
+        try{
+            // Avoid silently falling back to another default route on multi-homed PCs.
+            bool wifi=false;
+            foreach(var adapter in System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()){
+                if(adapter.OperationalStatus!=System.Net.NetworkInformation.OperationalStatus.Up||
+                    adapter.GetIPProperties().GatewayAddresses.Count==0)continue;
+                if(adapter.NetworkInterfaceType!=System.Net.NetworkInformation.NetworkInterfaceType.Wireless80211)return true;
+                wifi=true;
+            }
+            return !wifi;
+        }catch(System.Net.NetworkInformation.NetworkInformationException){return true;}
+    }
+    static void RequireNetwork(string folder){
+        if(WifiPaused(folder))throw new IOException("Waiting for Wi-Fi.");
+    }
+    async Task<object> HomeTransfers(MessageData m){
+        if(identity==null||homeBearer==null||identity.Substring(0,32)!=m.name)throw new IOException("Sign in with Discord first.");
+        var folder=Vault();
+        bool editing=m.data!="read"&&m.data!="wifi";
+        if(editing&&homeWorking)throw new IOException("Wait for the current transfer to finish.");
+        if(editing)homeWorking=true;
+        try{
+            return await Task.Run<object>(()=>{
+                var journal=TransferJournal.Read(folder);
+                string copy=null;
+                if(m.data=="wifi"){
+                    string flag=Path.Combine(folder,".wifi-only");
+                    if(m.enabled)File.WriteAllText(flag,"1");else File.Delete(flag);
+                }else if(m.data=="prepare"){
+                    // Register new saves before a network check, even on an offline launch.
+                    bool changed=false;
+                    foreach(var rec in ReadList(folder)){
+                        if(rec.created<=journal.observed||journal.rows.ContainsKey(rec.file))continue;
+                        journal.Queue(rec,true);changed=true;
+                    }
+                    if(changed)journal.Save(folder);
+                }else if(editing){
+                    if(!Entry.Valid(m.file))throw new IOException("Invalid mix.");
+                    var file=Path.Combine(folder,m.file);
+                    if(m.data=="offline"){
+                        Entry online;
+                        if(!File.Exists(file)&&journal.online.TryGetValue(m.file,out online)){
+                            journal.restoring[m.file]=true;journal.Queue(online,false);
+                        }else{journal.online.Remove(m.file);journal.restoring.Remove(m.file);}
+                    }else if(m.data=="online"&&journal.restoring.Remove(m.file)){
+                        Delete(file+".download");journal.rows.Remove(m.file);
+                    }
+                    else{
+                        var rec=ReadList(folder).FirstOrDefault(x=>x.file==m.file);
+                        if(rec==null)throw new IOException("Make this mix available offline first.");
+                        if(m.data=="online")journal.online[m.file]=rec; // Release only after a fresh server match.
+                        else if(m.data=="copy"||(m.data=="split"&&journal.rows.ContainsKey(m.file)&&journal.rows[m.file].state=="conflict")){
+                            copy=TempName(rec.format);
+                            var target=Path.Combine(folder,copy);rec.file=copy;
+                            File.Copy(file,target);WriteMeta(target,rec);
+                            if(m.data=="split"&&HomeHash(target)==HomeHash(file)){
+                                File.Delete(file);File.Delete(file+".meta");checkedFiles.Remove(file);
+                                journal.rows.Remove(m.file);journal.online.Remove(m.file);
+                            }
+                        }else throw new IOException("Invalid library action.");
+                    }
+                    journal.Save(folder);
+                }
+                return new{wifi=WifiOnly(folder),paused=WifiPaused(folder),rows=journal.rows.Values.ToArray(),online=journal.online.Values.ToArray(),restoring=journal.restoring.Keys.ToArray(),copy};
+            });
+        }finally{if(editing)homeWorking=false;}
+    }
+    void TransferBytes(Stream input,Stream output,long start,long length,TransferRecord row,TransferJournal journal,string folder,Func<bool> current){
+        var buffer=new byte[65536];long done=start;
         var clock=System.Diagnostics.Stopwatch.StartNew();
         while(done<length){
             int n=input.Read(buffer,0,(int)Math.Min(length-done,buffer.Length));
             if(n<=0)throw new EndOfStreamException();
             output.Write(buffer,0,n);done+=n;
-            if(done==n||done==length||clock.ElapsedMilliseconds>=300){
+            if(done==start+n||done==length||clock.ElapsedMilliseconds>=300){
+                if(!current())throw new IOException("Signed out.");
+                RequireNetwork(folder);
                 long count=done;
-                if(IsHandleCreated&&!closing)BeginInvoke((Action)(()=>Send(new{command="transfer",upload,done=count,length})));
+                if(!row.upload&&NowMs()-row.updated>1500){row.done=done;row.updated=NowMs();journal.Save(folder);}
+                if(IsHandleCreated&&!closing)BeginInvoke((Action)(()=>Send(new{command="transfer",upload=row.upload,done=count,length=row.size})));
                 clock.Restart();
             }
         }
@@ -95,6 +215,7 @@ partial class Studio {
         if(HomeOrigin==null||homeBearer==null||identity==null)throw new IOException("Sign in with Discord first.");
         homeWorking=true;
         try{
+            if(sync){string root=Vault();await Task.Run(()=>RequireNetwork(root));}
             await RenewLogin();
             var bearer=homeBearer;
             string folder=sync?Vault():null;
@@ -142,59 +263,153 @@ partial class Studio {
         }
         string token=homeSession.session;
         if(folder==null)return "Account connected.";
+        RequireNetwork(folder);
+        var journal=TransferJournal.Read(folder);
         var index=HomeJson<HomeIndex>(HomeRequest(origin,"items","GET",token));
         var removed=new HashSet<string>();
+        bool dirty=false;
         foreach(var old in index.deleted??new HomeEntry[0]){
             if(!Entry.Valid(old.file)||!Regex.IsMatch(old.sha256??"",@"\A[a-f0-9]{64}\z")||!current())throw new IOException("Invalid removal.");
             removed.Add(old.file);
             var path=Path.Combine(folder,old.file);
+            dirty|=journal.online.Remove(old.file);dirty|=journal.rows.Remove(old.file);
+            dirty|=journal.restoring.Remove(old.file);
             lock(libraryMove){
-                if(File.Exists(path)&&HomeHash(path)==old.sha256){File.Delete(path);File.Delete(path+".meta");checkedFiles.Remove(path);}
+                Delete(path+".download");
+                if(File.Exists(path)&&HomeHash(path)==old.sha256){File.Delete(path);File.Delete(path+".meta");checkedFiles.Remove(path);dirty=true;}
             }
         }
         var local=ReadList(folder);
         int sent=0,received=0;
         var remote=new HashSet<string>();
+        var sources=new Dictionary<string,string>();
+        var copies=new Dictionary<string,string>();
+        var pending=new List<Entry>();
         foreach(var rec in index.items){
             rec.Validate();
             if(!Regex.IsMatch(rec.sha256??"",@"\A[0-9a-f]{64}\z")||!remote.Add(rec.file))throw new IOException("Invalid server index.");
+            sources[rec.sha256+rec.format]=rec.file;
         }
-        bool tooLarge=false;
         foreach(var rec in local){
+            if(rec.created>journal.observed){journal.observed=rec.created;dirty=true;}
             if(remote.Contains(rec.file)||removed.Contains(rec.file))continue;
-            if(!current())throw new IOException("Signed out.");
-            if(rec.size>index.maximum){tooLarge=true;continue;}
-            var file=Path.Combine(folder,rec.file);
-            var req=HomeRequest(origin,"items/"+rec.file,"PUT",token);
-            req.ContentType="application/octet-stream";req.ContentLength=rec.size;
-            req.Headers["X-Drift-Meta"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(rec)));
-            req.Headers["X-Drift-SHA256"]=CheckFile(file);
-            using(var input=File.OpenRead(file))using(var output=req.GetRequestStream())TransferBytes(input,output,rec.size,true);
-            using(var response=HomeResponse(req))if(response.StatusCode==HttpStatusCode.Created)sent++;
+            pending.Add(rec);journal.Queue(rec,true);
         }
         foreach(var rec in index.items){
             if(!current())throw new IOException("Signed out.");
-            var file=Path.Combine(folder,rec.file);
-            if(File.Exists(file)){
-                if(new FileInfo(file).Length!=rec.size||CheckFile(file)!=rec.sha256)throw new IOException("Different mixes share one ID. Both copies were kept.");
-                if(!File.Exists(file+".meta"))WriteMeta(file,rec);
-                continue;
+            var path=Path.Combine(folder,rec.file);
+            if(File.Exists(path)){
+                if(new FileInfo(path).Length!=rec.size||CheckFile(path)!=rec.sha256){
+                    var collision=journal.Queue(rec,false);
+                    collision.state="conflict";collision.error="Different mixes share one ID. Both copies were kept.";
+                    dirty=true;continue;
+                }
+                TransferRecord row;
+                if(journal.rows.TryGetValue(rec.file,out row)&&row.state!="complete"){journal.Finish(row);dirty=true;}
+                if(journal.restoring.Remove(rec.file)){journal.online.Remove(rec.file);dirty=true;}
+                if(journal.online.ContainsKey(rec.file)){
+                    // An online-only request must never remove a new, unsent recording.
+                    if(HomeHash(path)!=rec.sha256)continue;
+                    lock(libraryMove){File.Delete(path);File.Delete(path+".meta");checkedFiles.Remove(path);}
+                    dirty=true;
+                }else{
+                    if(!File.Exists(path+".meta"))WriteMeta(path,rec);
+                    copies[rec.sha256+rec.format]=path;
+                }
+            }else if(!journal.online.ContainsKey(rec.file)||journal.restoring.ContainsKey(rec.file)){
+                pending.Add(rec);journal.Queue(rec,false);
             }
-            if(new DriveInfo(Path.GetPathRoot(folder)).AvailableFreeSpace<rec.size+16777216)throw new IOException("Not enough storage.");
-            string temp=Path.Combine(folder,TempName(".download"));
-            try{
-                using(var res=HomeResponse(HomeRequest(origin,"items/"+rec.file,"GET",token))){
-                    if(res.ContentLength!=rec.size)throw new IOException("Size mismatch.");
-                    using(var f=new FileStream(temp,FileMode.CreateNew,FileAccess.Write))TransferBytes(res.GetResponseStream(),f,rec.size,false);
-                }
-                if(!current()||HomeHash(temp)!=rec.sha256)throw new IOException("Transfer interrupted or corrupt.");
-                lock(libraryMove){
-                    if(!File.Exists(file)){File.Move(temp,file);WriteMeta(file,rec);received++;}
-                    else if(CheckFile(file)!=rec.sha256)throw new IOException("Different mixes share one ID. Both copies were kept.");
-                }
-            }finally{Delete(temp);}
         }
-        if(tooLarge)throw new IOException("A mix exceeds the Drift Home file limit.");
+        if(dirty||pending.Count>0)journal.Save(folder);
+        foreach(var rec in pending){
+            if(!current())throw new IOException("Signed out.");
+            RequireNetwork(folder);
+            var row=journal.rows[rec.file];
+            if(row.retry>NowMs()&&row.retry<=NowMs()+300000)continue;
+            string file=Path.Combine(folder,rec.file);
+            row.state="active";row.updated=NowMs();row.error=null;row.retry=0;
+            journal.Save(folder);
+            try{
+                if(row.upload){
+                    if(rec.size>index.maximum){journal.Failed(row,"Mix exceeds the server file limit.");continue;}
+                    string digest=CheckFile(file),source;
+                    var prior=(index.partial??new Checkpoint[0]).FirstOrDefault(p=>p.file==rec.file&&p.size==rec.size&&p.sha256==digest&&p.done>0&&p.done<rec.size);
+                    bool modern=index.transferVersion>=1;
+                    row.done=modern&&prior!=null?prior.done:0;
+                    sources.TryGetValue(digest+rec.format,out source);
+                    bool reuse=modern&&source!=null&&row.done==0;
+                    using(var input=File.OpenRead(file)){
+                        input.Position=row.done;
+                        while(row.done<rec.size){
+                            RequireNetwork(folder);
+                            long count=reuse?0:Math.Min(rec.size-row.done,modern?4194304L:rec.size);
+                            var req=HomeRequest(origin,"items/"+rec.file,"PUT",token);
+                            req.ContentType="application/octet-stream";req.ContentLength=count;
+                            req.Headers["X-Drift-Meta"]=Convert.ToBase64String(Encoding.UTF8.GetBytes(new JavaScriptSerializer().Serialize(rec)));
+                            req.Headers["X-Drift-SHA256"]=digest;
+                            if(modern){
+                                req.Headers["X-Drift-Size"]=rec.size.ToString();
+                                req.Headers["X-Drift-Offset"]=row.done.ToString();
+                                if(reuse)req.Headers["X-Drift-Source"]=source;
+                            }
+                            if(count>0)using(var output=req.GetRequestStream())TransferBytes(input,output,row.done,row.done+count,row,journal,folder,current);
+                            using(var response=HomeResponse(req)){
+                                if(response.StatusCode==HttpStatusCode.Created)sent++;
+                                if(response.StatusCode==HttpStatusCode.Accepted&&count>0&&row.done+count<rec.size){
+                                    row.done+=count;row.updated=NowMs();journal.Save(folder);continue;
+                                }
+                                if(response.StatusCode!=HttpStatusCode.OK&&response.StatusCode!=HttpStatusCode.Created)throw new IOException("Upload incomplete.");
+                                break;
+                            }
+                        }
+                    }
+                    sources[digest+rec.format]=rec.file;copies[digest+rec.format]=file;
+                }else{
+                    var item=(HomeEntry)rec;
+                    string temp=file+".download",source;
+                    long start=File.Exists(temp)?new FileInfo(temp).Length:0;
+                    if(start>rec.size){File.Delete(temp);start=0;}
+                    row.done=start;
+                    if(new DriveInfo(Path.GetPathRoot(folder)).AvailableFreeSpace<rec.size-start+16777216){
+                        journal.Failed(row,"Not enough storage on this device.");continue;
+                    }
+                    if(start==0&&copies.TryGetValue(item.sha256+rec.format,out source))File.Copy(source,temp,true);
+                    else if(start<rec.size){
+                        var req=HomeRequest(origin,"items/"+rec.file,"GET",token);
+                        if(start>0&&index.transferVersion>=1)req.AddRange(start);
+                        using(var res=HomeResponse(req)){
+                            if(res.StatusCode==HttpStatusCode.OK)start=0;
+                            else if(res.StatusCode!=HttpStatusCode.PartialContent||res.Headers["Content-Range"]!="bytes "+start+"-"+(rec.size-1)+"/"+rec.size)throw new IOException("Invalid transfer range.");
+                            if(res.ContentLength!=rec.size-start)throw new IOException("Size mismatch.");
+                            using(var f=new FileStream(temp,start>0?FileMode.Append:FileMode.Create,FileAccess.Write))
+                                TransferBytes(res.GetResponseStream(),f,start,rec.size,row,journal,folder,current);
+                        }
+                    }
+                    if(!current())throw new IOException("Signed out.");
+                    if(HomeHash(temp)!=item.sha256){
+                        File.Delete(temp);row.done=0;journal.Failed(row,"Checksum mismatch. Download will restart.");continue;
+                    }
+                    lock(libraryMove){
+                        if(!File.Exists(file)){File.Move(temp,file);if(!File.Exists(file+".meta"))WriteMeta(file,rec);received++;}
+                        else if(CheckFile(file)!=item.sha256)throw new IOException("Different mixes share one ID. Both copies were kept.");
+                        else Delete(temp);
+                    }
+                    journal.restoring.Remove(rec.file);journal.online.Remove(rec.file);
+                    copies[item.sha256+rec.format]=file;
+                }
+                journal.Finish(row);
+            }catch(WebException e){
+                var res=e.Response as HttpWebResponse;
+                int code=res==null?0:(int)res.StatusCode;
+                journal.Failed(row,code==413||code==507?"Server storage limit reached.":code==409?"Recording changed or busy.":"Connection interrupted.");
+                if(code==413||code==507||code==409){res.Dispose();continue;}
+                throw;
+            }catch(IOException){
+                if(!row.upload&&File.Exists(file+".download"))row.done=new FileInfo(file+".download").Length;
+                journal.Failed(row,WifiPaused(folder)?"Waiting for Wi-Fi.":"Transfer interrupted. Check storage and connection.");
+                throw;
+            }finally{journal.Save(folder);}
+        }
         return "Synced · "+received+" received · "+sent+" sent";
     }
 }

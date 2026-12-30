@@ -9,6 +9,7 @@ const files=new Map(['index.html','site.css','site.js','mark.svg','coast.webp','
 const site=createServer((req,res)=>{
   const path=req.url.split('?')[0],asset=files.get(path==='/'?'/index.html':path);
   res.setHeader('X-Content-Type-Options','nosniff');
+  res.setHeader('X-Drift-Service','website');
   res.setHeader('Referrer-Policy','no-referrer');
   res.setHeader('Content-Security-Policy',"default-src 'self'; connect-src 'self' https://drift-home.taild3d561.ts.net:10000; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'");
   if(!asset||!['HEAD','GET'].includes(req.method))return res.writeHead(404).end();

@@ -23,6 +23,7 @@ function reset(){
   resetOperations();
   clearPremium();
   watch?.abort();watch=null;revision=undefined;$('capacity').textContent='';$('backup').textContent='';
+  $('routePanel').hidden=true;$('routes27').replaceChildren();
   for(const id of ['people','premium','mixes','size'])$(id).textContent='';
   clearTimeout(expiry);generation++;session='';accounts=[];filter='all';
   $('search').value='';$('key').value='';$('rows').replaceChildren();
@@ -130,6 +131,34 @@ function watchUploads(){
   })().catch(()=>{/* The regular refresh below restarts a dropped watch. */})
     .finally(()=>{if(watch===current)watch=null});
 }
+function servicePanel(data){
+  const s=data.service;
+  $('routePanel').hidden=!s;
+  if(!s)return;
+  $('routeHelp27').hidden=s.routes.site.state==='unconfigured';
+  const hours=Math.floor(s.uptime/3600), minutes=Math.floor(s.uptime/60)%60;
+  $('uptime27').textContent='Running '+hours+'h '+minutes+'m · Started '+new Date(s.started).toLocaleString();
+  const alerts=[];
+  if(s.backup==='overdue')alerts.push('No recent verified backup. Check the backup folder and available storage.');
+  if(s.backup==='failed')alerts.push('Backup verification failed. Check storage before relying on recovery.');
+  if(s.storage!=='ok')alerts.push(s.storage==='reserved'?'Storage reserve reached. Uploads may stop.':'Storage is low. Plan more space soon.');
+  const list=$('routes27');
+  list.replaceChildren();
+  for(const [key,label] of [['site','Website'],['sync','Account & sync'],['dashboard','Private dashboard']]){
+    const r=s.routes[key],row=make('div','', 'route27'),bad=r.state==='unreachable';
+    const state={ok:'Reachable',checking:'Checking',unreachable:'Unreachable',unconfigured:'Checks off'}[r.state];
+    row.append(make('strong',label),make('span',state,bad?'low':''));
+    if(r.checked){
+      const total=r.successes+r.failures;
+      row.append(make('small',r.successes+' of '+total+' checks passed since startup · Last check '+new Date(r.checked).toLocaleTimeString()+
+        (r.failedAt?' · Last failure '+new Date(r.failedAt).toLocaleString():'')));
+    }
+    if(bad)alerts.push(label+' is unreachable from the phone.'+(key==='dashboard'?' The phone may lack private DNS. Keep this route private.':''));
+    list.append(row);
+  }
+  $('warning27').textContent=alerts.join(' ');
+  $('warning27').classList.toggle('low',!!alerts.length);
+}
 async function refresh(automatic=false){
   const stamp=++generation;
   const data=await api('accounts');
@@ -141,12 +170,13 @@ async function refresh(automatic=false){
     $('capacity').textContent=bytes(data.free)+' free on server · '+bytes(available)+' available for uploads · '+bytes(data.quota)+' per account';
     $('capacity').classList.toggle('low',available<data.reserve);
   }
+  servicePanel(data);
   if(data.operations)renderOperations(data);
   const b=data.backup;
   if(b){
     const last=b.latest?' · Last verified '+new Date(b.latest).toLocaleString():'';
     $('backup').textContent=(b.failed?'Backup needs attention':b.active?'Verifying backup':b.count?b.count+' of 7 daily backups on this server':'First server backup pending')+last;
-    $('backup').classList.toggle('low',!!b.failed);
+    $('backup').classList.toggle('low',!!b.failed||data.service?.backup==='overdue');
   }
   const dates=new Map((data.grants||[]).map(x=>[x.owner,x.expires]));
   for(const a of data.accounts)if(dates.has(a.id))a.expires=dates.get(a.id);
@@ -419,7 +449,7 @@ $('clearFilters').onclick=()=>{selectedOwner=selectedId='';pageIndex=historyInde
 let reviewList='',editingOps=false;
 function resetOperations(){
   editingOps=false;reviewList='';$('ops').hidden=true;
-  for(const k of ['healthLine','charts','history','reviews','opsResult'])$(k).replaceChildren();
+  for(const k of ['healthLine','charts','history','moderation27','reviews','opsResult'])$(k).replaceChildren();
   $('opsKey').value=$('announcement').value='';$('maintenance').checked=false;
 }
 for(const k of ['announcement','maintenance'])$(k).oninput=()=>editingOps=true;
@@ -462,6 +492,9 @@ function renderOperations(data){
   $('history').replaceChildren(make('p','Users by platform and version · 30 days'),...o.platforms.map(v=>make('div',v.platform+' · '+v.version+' · '+v.n)),
     make('p','Sync request failures · UTC'),...o.failures.map(v=>make('div',date(v.date)+' · HTTP '+v.code+' × '+v.n)),
     make('p','Verified snapshots'),...(data.backup.history||[]).map(n=>make('div',fmt.format(n))));
+  $('moderation27').replaceChildren(...(o.moderation||[]).map(p=>make('p',fmt.format(p.at)+' · '+p.kind+' · '+
+    p.name+' · '+p.status+(p.reason?' · '+p.reason:''))));
+  if(!o.moderation?.length)$('moderation27').append(make('p','No review history yet.'));
   const list=JSON.stringify(o.posts);if(list===reviewList)return;reviewList=list;
   $('reviews').replaceChildren();
   if(!o.posts.length)$('reviews').append(make('p','No submissions yet.'));
@@ -483,10 +516,14 @@ function renderOperations(data){
         }catch{listen.disabled=false;listen.textContent='Retry review'}
       };row.append(listen);
     }
+    const reason=make('input','');
+    reason.placeholder='Optional note to creator';reason.autocomplete='off';reason.maxLength=160;
+    reason.setAttribute('aria-label','Optional review note for '+p.name);
+    row.append(reason,make('br',''));
     for(const op of ['approve','remove']){
       if(op==='approve'&&p.status==='live'&&!p.reports)continue;
       const b=make('button',op==='remove'?'Take down':p.reports?'Approve & clear reports':'Approve');
-      b.onclick=()=>operate({op,id:p.id});row.append(b);
+      b.onclick=()=>operate({op,id:p.id,reason:reason.value.trim()});row.append(b);
     }
     $('reviews').append(row);
   }

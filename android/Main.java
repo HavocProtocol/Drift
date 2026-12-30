@@ -5,6 +5,7 @@ import android.database.Cursor;
 import android.net.Uri;
 import android.os.*;
 import android.provider.OpenableColumns;
+import android.provider.DocumentsContract;
 import android.view.*;
 import android.webkit.*;
 import android.util.Base64;
@@ -23,7 +24,8 @@ public class Main extends Activity {
     ExecutorService worker=Executors.newSingleThreadExecutor(),jobs=LibraryJob.jobs;
     final Map<String,File> exposed=new ConcurrentHashMap<>();
     File tmp,pcm,frames,mixed,decoded;
-    FileOutputStream pcmStream,frameStream;
+    FileOutputStream pcmStream;
+    RandomAccessFile frameStream;
     String vcodec;
     Uri saveAs; JSONObject pending,render;
     final List<Uri> queue=new ArrayList<>();
@@ -154,17 +156,108 @@ public class Main extends Activity {
         try(OutputStream stream=getContentResolver().openOutputStream(to,"wt")){Files.copy(from.toPath(),stream);}
     }
     File projectPart,projectInput;
-    File cacheDir(){return new File(getCacheDir(),"export-checkpoints");}
+    String batchOwner,renderOwner;
+    void checkRenderOwner()throws IOException{
+        if((batchFile!=null&&!Objects.equals(account.owner,batchOwner))||
+           (render!=null&&!Objects.equals(account.owner,renderOwner)))
+            throw new IOException("Export stopped because the active account changed.");
+    }
+    File cacheDir(){
+        String owner=account.owner;
+        return new File(new File(getCacheDir(),"export-checkpoints"),owner==null?"guest":owner);
+    }
     File checkpoint(String key)throws IOException{
         if(!key.matches("[a-f0-9]{32}"))throw new IOException("Unknown checkpoint");
         File dir=cacheDir();dir.mkdirs();return new File(dir,key+".part");
     }
     long storedBytes(boolean clear){
+        // 2.6 caches predate owner directories. Never offer them for reuse.
+        File[] legacy=cacheDir().getParentFile().listFiles();
+        if(legacy!=null)for(File f:legacy)if(f.isFile()&&f.getName().matches("[a-f0-9]{32}\\.part")&&
+            System.currentTimeMillis()-f.lastModified()>604800000L)f.delete();
         long total=0;File[] files=cacheDir().listFiles();
         if(files!=null)for(File f:files){
+            if(journal!=null&&(f.equals(journal.file)||f.equals(journal.index)))continue;
             if(clear||System.currentTimeMillis()-f.lastModified()>604800000L)f.delete();else total+=f.length();
         }
         return total;
+    }
+    static byte[] fileDigest(File file)throws Exception{
+        java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+        try(InputStream in=new FileInputStream(file)){
+            byte[] b=new byte[65536];int n;
+            while((n=in.read(b))>0)sha.update(b,0,n);
+        }
+        return sha.digest();
+    }
+    // FFmpeg reads the original byte stream directly. The 44-byte records
+    // verify complete frame ranges without a second copy of the video.
+    static final class FrameJournal {
+        final File file,index;
+        final int total,interval;
+        int end;
+        long offset;
+        FrameJournal(File path,int fps,int count)throws IOException{
+            if((fps!=24&&fps!=30&&fps!=60)||count<=0||count>2410*fps)throw new IOException("Invalid frame count.");
+            total=count;interval=fps*8;file=path;index=new File(path+".idx.part");
+        }
+        static byte[] digest(RandomAccessFile data,long length,java.util.function.BooleanSupplier stop)throws Exception{
+            java.security.MessageDigest sha=java.security.MessageDigest.getInstance("SHA-256");
+            byte[] block=new byte[65536];
+            while(length>0){
+                if(stop.getAsBoolean())throw new IOException("Export canceled.");
+                int n=data.read(block,0,(int)Math.min(block.length,length));
+                if(n<=0)throw new EOFException();
+                sha.update(block,0,n);length-=n;
+            }
+            return sha.digest();
+        }
+        RandomAccessFile open(java.util.function.BooleanSupplier stop)throws Exception{
+            RandomAccessFile data=new RandomAccessFile(file,"rw");
+            try(RandomAccessFile idx=new RandomAccessFile(index,"rw")){
+                long valid=0;
+                while(end<total&&idx.length()-idx.getFilePointer()>=44){
+                    int frame=idx.readInt();long next=idx.readLong();
+                    if(frame!=Math.min(total,end+interval)||next<=offset||next>data.length())break;
+                    byte[] expected=new byte[32];idx.readFully(expected);
+                    if(!Arrays.equals(expected,digest(data,next-offset,stop)))break;
+                    end=frame;offset=next;valid=idx.getFilePointer();
+                }
+                idx.setLength(valid);data.setLength(offset);data.seek(offset);return data;
+            }catch(Exception e){data.close();throw e;}
+        }
+        void seal(RandomAccessFile data,int frame,java.util.function.BooleanSupplier stop)throws Exception{
+            long next=data.getFilePointer();
+            if(end>=total||frame!=Math.min(total,end+interval)||next<=offset)throw new IOException("Incomplete video segment.");
+            data.getFD().sync();data.seek(offset);
+            byte[] hash=digest(data,next-offset,stop);
+            try(RandomAccessFile idx=new RandomAccessFile(index,"rw")){
+                idx.seek(idx.length());idx.writeInt(frame);idx.writeLong(next);idx.write(hash);idx.getFD().sync();
+            }
+            end=frame;offset=next;
+        }
+        boolean complete(RandomAccessFile data)throws IOException{return end==total&&data.length()==offset;}
+    }
+    FrameJournal journal;
+    int resumeFrames(JSONObject m)throws Exception{
+        checkRenderOwner();
+        String key=m.getString("file"),codec=m.getString("codec");
+        if(render==null||!render.optString("format").equals("mp4")||frameStream!=null||cancel||
+            !key.matches("[a-f0-9]{64}")||!codec.matches("h264|mjpeg"))throw new IOException("Invalid video checkpoint.");
+        File dir=cacheDir();dir.mkdirs();
+        FrameJournal j=new FrameJournal(new File(dir,key+"."+codec+".part"),m.getInt("fps"),m.getInt("totalFrames"));
+        frameStream=j.open(()->cancel);
+        journal=j;frames=j.file;vcodec=codec;
+        return j.end;
+    }
+    void clearFrames(boolean keep){
+        if(keep&&journal!=null&&frameStream!=null)try{frameStream.setLength(journal.offset);}catch(IOException ignored){}
+        if(frameStream!=null)try{frameStream.close();}catch(IOException ignored){}
+        if(journal==null||!keep||journal.end==0){
+            if(frames!=null)frames.delete();
+            if(journal!=null)journal.index.delete();
+        }
+        frameStream=null;frames=null;journal=null;
     }
     void appendOutput(File source,String name,String ext)throws Exception{
         if(batch==null||batchCount>=50||!ext.matches("mp3|wav|flac|m4a|mp4"))throw new IOException("Invalid batch");
@@ -220,12 +313,13 @@ public class Main extends Activity {
         runOnUiThread(()->{
             if(pending!=null){reply(m,null,"A picker is already open.");return;}
             pending=m;
-            Intent it=new Intent(kind<3||kind==5||kind==8||kind==9||kind==11?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
-            it.addCategory(Intent.CATEGORY_OPENABLE);
+            Intent it=new Intent(kind==27?Intent.ACTION_OPEN_DOCUMENT_TREE:kind<3||kind==5||kind==8||kind==9||kind==11?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
+            if(kind!=27)it.addCategory(Intent.CATEGORY_OPENABLE);
             if(kind==1){
                 it.setType("*/*");it.putExtra(Intent.EXTRA_MIME_TYPES,new String[]{"audio/*","video/*"});it.putExtra(Intent.EXTRA_ALLOW_MULTIPLE,true);
                 it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION|Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
             }
+            else if(kind==27)it.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
             else if(kind==2)it.setType("mp4".equals(m.optString("format"))?"video/mp4":"image/*");
             else if(kind==8||kind==9||kind==11)it.setType("*/*");
             else if(kind==12){it.setType("application/octet-stream");it.putExtra(Intent.EXTRA_TITLE,"Drift."+m.optString("format"));}
@@ -248,14 +342,31 @@ public class Main extends Activity {
             .put("format",n.contains(".")?suffix(n).toUpperCase(Locale.ROOT):"Audio").put("key",queue.size());
         queue.add(uri);return item;
     }
+    JSONArray folderTracks(Uri tree)throws Exception{
+        if(tree==null||!"content".equals(tree.getScheme()))throw new IOException("Choose a readable folder.");
+        String root=DocumentsContract.getTreeDocumentId(tree);
+        Uri children=DocumentsContract.buildChildDocumentsUriUsingTree(tree,root);
+        JSONArray entries=new JSONArray();
+        String[] cols={DocumentsContract.Document.COLUMN_DOCUMENT_ID,DocumentsContract.Document.COLUMN_MIME_TYPE};
+        try(Cursor rows=getContentResolver().query(children,cols,null,null,null)){
+            if(rows==null)throw new IOException("Cannot open this folder.");
+            while(entries.length()<50&&rows.moveToNext()){
+                String type=rows.getString(1);
+                if(type==null||(!type.startsWith("audio/")&&!type.startsWith("video/")))continue;
+                entries.put(enqueue(DocumentsContract.buildDocumentUriUsingTree(tree,rows.getString(0))));
+            }
+        }
+        return entries;
+    }
     @Override protected void onActivityResult(int k,int status,Intent intent){
         super.onActivityResult(k,status,intent);
         if(k==Updates.PERMISSION){updates.permissionResult();return;}
         JSONObject m=pending;pending=null;if(m==null)return;
-        if(status!=RESULT_OK||intent==null){if(k==7)worker.execute(this::clearBatch);reply(m,null,null);return;}
+        if(status!=RESULT_OK||intent==null){if(k==7)worker.execute(this::clearBatch);reply(m,k==27?new JSONArray():null,null);return;}
         worker.execute(()->{
             try{
                 Uri u=intent.getData();
+                if(k==27){reply(m,folderTracks(u),null);return;}
                 if(k==1){
                     JSONArray list=new JSONArray();ClipData clip=intent.getClipData();
                     for(int i=0;i<(clip==null?1:clip.getItemCount());i++){
@@ -297,7 +408,7 @@ public class Main extends Activity {
                     try(OutputStream out=getContentResolver().openOutputStream(u,"wt")){out.write(bytes);}
                     reply(m,true,null);
                 }else if(k==7){
-                    try{export(batchFile,u);}finally{clearBatch();}
+                    try{checkRenderOwner();export(batchFile,u);}finally{clearBatch();}
                     reply(m,true,null);
                 }else{export(account.file(m.getString("file")),u);reply(m,true,null);}
             }catch(Exception e){reply(m,null,e.toString());}
@@ -312,6 +423,8 @@ public class Main extends Activity {
         }
     }
     void startMix(JSONObject m,Uri destination)throws Exception{
+        if(render!=null)throw new IOException("Export already active.");
+        checkRenderOwner();renderOwner=account.owner;
         if(m.optBoolean("inside")){
             account.folder();
             if(!m.optString("format").matches("mp3|mp4"))throw new IOException("Invalid library format");
@@ -322,13 +435,16 @@ public class Main extends Activity {
         runOnUiThread(()->web.setKeepScreenOn(true));
     }
     void cleanup(){
-        try{if(pcmStream!=null)pcmStream.close();if(frameStream!=null)frameStream.close();}catch(Exception ignored){}
-        if(frames!=null)frames.delete();if(pcm!=null)pcm.delete();if(mixed!=null)mixed.delete();
-        pcmStream=null;frameStream=null;pcm=null;frames=null;mixed=null;render=null;
+        try{if(pcmStream!=null)pcmStream.close();}catch(Exception ignored){}
+        clearFrames(true);
+        if(pcm!=null)pcm.delete();if(mixed!=null)mixed.delete();
+        pcmStream=null;pcm=null;mixed=null;render=null;
         runOnUiThread(()->web.setKeepScreenOn(false));
     }
     String finish(JSONObject m)throws Exception{
+        checkRenderOwner();
         if(cancel||render==null)throw new IOException("Canceled");
+        if(journal!=null&&!journal.complete(frameStream))throw new IOException("Video segments are incomplete.");
         String ext=render.getString("format");
         int fps=m.optInt("fps",30),audio=m.optInt("audioKbps",ext.equals("mp3")?320:256);
         if(fps!=24&&fps!=60)fps=30;
@@ -346,9 +462,14 @@ public class Main extends Activity {
         else if(ext.equals("m4a"))Collections.addAll(args,"-c:a","aac","-b:a",audio+"k");
         else Collections.addAll(args,"-c:a",ext.equals("wav")?"pcm_s16le":"flac");
         args.add(mixed.getPath());ff(args.toArray(new String[0]));
+        checkRenderOwner();
         if(cancel)throw new IOException("Canceled");
         if(batch!=null){
-            if(!m.optString("file").isEmpty())Files.copy(mixed.toPath(),checkpoint(m.getString("file")).toPath());
+            if(!m.optString("file").isEmpty()){
+                File copy=checkpoint(m.getString("file"));
+                Files.copy(mixed.toPath(),copy.toPath());
+                Files.write(new File(copy+".sha.part").toPath(),fileDigest(copy));
+            }
             appendOutput(mixed,render.getString("name"),ext);
         }else if(saveAs!=null)export(mixed,saveAs);
         else{
@@ -356,7 +477,7 @@ public class Main extends Activity {
             Files.move(mixed.toPath(),out.toPath());
             account.meta(out,new JSONObject().put("name",render.getString("name")).put("file",out.getName()).put("visual",m.optInt("visual")).put("size",out.length()).put("seconds",pcm.length()/176400.0).put("format",ext).put("created",System.currentTimeMillis()));
         }
-        if(batch==null&&saveAs==null)LibraryJob.later(this);cleanup();return "Saved";
+        if(batch==null&&saveAs==null)LibraryJob.later(this);clearFrames(false);cleanup();return "Saved";
     }
     class Bridge{
         @JavascriptInterface public void send(String s){
@@ -367,7 +488,8 @@ public class Main extends Activity {
             if(op.equals("mediaStateClear")){runOnUiThread(()->PlaybackService.detach(Main.this));return;}
             if(op.equals("cancelDiscord")){reply(m,account.cancelDiscord(),null);return;}
             if(op.equals("abort")){cancel=true;try{FFmpegKit.cancel();}catch(Throwable ignored){}}
-            (op.equals("workspace")||op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
+            boolean editTransfer=op.equals("homeTransfers")&&!m.optString("data").equals("read")&&!m.optString("data").equals("wifi");
+            (editTransfer||op.equals("workspace")||op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
                 try{
                     Object v=null;
                     switch(op){
@@ -384,6 +506,12 @@ public class Main extends Activity {
                             if(!m.getString("format").matches("drift|srt|lrc|json"))throw new IOException("Unsupported file type.");
                             picker(m,12);return;
                         case "open":picker(m,1);return;
+                        case "openFolder":picker(m,27);return;
+                        case "discordInvite":{
+                            String invite=m.optString("data","");
+                            if(!invite.matches("https://discord\\.gg/[a-zA-Z0-9-]{2,64}"))throw new IOException("This Discord invite is unavailable.");
+                            startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(invite)).addCategory(Intent.CATEGORY_BROWSABLE));v=true;break;
+                        }
                         case "picture":picker(m,2);return;
                         case "readLyrics":picker(m,8);return;
                         case "readFont":picker(m,9);return;
@@ -392,10 +520,11 @@ public class Main extends Activity {
                         case "writePreset":picker(m,6);return;
                         case "batchBegin":
                             if(render!=null||batchFile!=null)throw new IOException("Export already active.");
-                            batchFile=temp("zip");
+                            batchOwner=account.owner;batchFile=temp("zip");
                             batch=new java.util.zip.ZipOutputStream(new BufferedOutputStream(new FileOutputStream(batchFile)));
                             batch.setLevel(0);v=true;break;
                         case "batchEnd":
+                            checkRenderOwner();
                             if(batch==null||batchCount==0||render!=null)throw new IOException("No completed batch.");
                             batch.close();batch=null;picker(m,7);return;
                         case "copy":picker(m,4);return;
@@ -435,12 +564,20 @@ public class Main extends Activity {
                               .put("cache",decoded==null?0:decoded.length()/1048576.0).put("saved",storedBytes(false)/1048576.0);
                             break;}
                         case "resumeExport":{
-                            File cached=checkpoint(m.getString("file"));v=cached.isFile();
-                            if(cached.isFile())appendOutput(cached,m.getString("name"),m.getString("format"));break;}
+                            checkRenderOwner();
+                            File cached=checkpoint(m.getString("file")),sha=new File(cached+".sha.part");
+                            boolean valid=cached.isFile()&&sha.length()==32&&Arrays.equals(Files.readAllBytes(sha.toPath()),fileDigest(cached));
+                            if(valid)appendOutput(cached,m.getString("name"),m.getString("format"));v=valid;break;}
                         case "cleanCache":clearDecoded();break;
-                        case "clearExports":if(batch==null)storedBytes(true);break;
-                        case "forgetExport":checkpoint(m.getString("file")).delete();break;
-                        case "resetFrames":if(frameStream!=null)frameStream.close();frameStream=null;if(frames!=null)frames.delete();frames=null;break;
+                        case "clearExports":if(batchFile==null&&render==null)storedBytes(true);break;
+                        case "forgetExport":{
+                            File cached=checkpoint(m.getString("file"));cached.delete();new File(cached+".sha.part").delete();break;}
+                        case "resumeFrames":v=resumeFrames(m);break;
+                        case "saveFrames":
+                            checkRenderOwner();
+                            if(journal==null||frameStream==null||cancel)throw new IOException("No active video checkpoint.");
+                            journal.seal(frameStream,m.getInt("endFrame"),()->cancel);v=true;break;
+                        case "resetFrames":clearFrames(false);break;
                         case "exportNotice":{
                             NotificationManager nm=getSystemService(NotificationManager.class);
                             if(nm.areNotificationsEnabled()){
@@ -451,9 +588,24 @@ public class Main extends Activity {
                         case "decode":
                             Uri u=queue.get(m.getInt("key"));
                             String stamp26=audioStamp(u);
+                            int fromMs=m.optInt("fromMs",0),spanMs=m.optInt("spanMs",0);
+                            if(fromMs<0||fromMs>86400000||spanMs<0||spanMs>600000||(spanMs==0?fromMs!=0:spanMs<100))
+                                throw new IOException("Choose a valid section within 10 minutes.");
+                            if(stamp26!=null)stamp26+=":"+fromMs+":"+spanMs;
                             if(stamp26!=null&&stamp26.equals(decodedStamp)&&decoded!=null&&decoded.exists()){v=decodedUrl;break;}
                             File src=temp("src"),wav=temp("wav");
-                            try{copyUri(u,src);ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());}
+                            try{
+                                copyUri(u,src);
+                                if(spanMs==0)ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());
+                                else{
+                                    int earlier=Math.max(0,fromMs/1000-1);
+                                    long firstSample=((fromMs-earlier*1000)*44100L+500)/1000;
+                                    long endSample=firstSample+(spanMs*44100L+500)/1000;
+                                    String trim="aresample=44100,atrim=start_sample="+firstSample+":end_sample="+endSample+",asetpts=PTS-STARTPTS";
+                                    ff("-protocol_whitelist","file,pipe","-ss",Integer.toString(earlier),"-i",src.getPath(),"-map","0:a:0","-af",trim,"-vn","-t",Double.toString(spanMs/1000.0),"-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());
+                                    if(wav.length()<8900)throw new IOException("Choose an earlier start in this recording.");
+                                }
+                            }
                             catch(Exception e){wav.delete();throw e;}
                             finally{src.delete();}
                             if(wav.length()>105841000L){wav.delete();throw new IOException("Choose a track up to 10 minutes for mobile.");}
@@ -463,7 +615,9 @@ public class Main extends Activity {
                         case "target":if(!m.optBoolean("inside")&&batch==null){picker(m,3);return;}startMix(m,null);v=true;break;
                         case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "frame":
-                            if(frameStream==null){vcodec="h264".equals(m.optString("codec"))?"h264":"mjpeg";frames=temp("raw");frameStream=new FileOutputStream(frames);}
+                            if(render==null||!render.optString("format").equals("mp4")||cancel)throw new IOException("No active video.");
+                            if(frameStream==null){vcodec="h264".equals(m.optString("codec"))?"h264":"mjpeg";frames=temp("raw");frameStream=new RandomAccessFile(frames,"rw");}
+                            if(!vcodec.equals(m.optString("codec")))throw new IOException("Video codec changed during export.");
                             frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "abort":cleanup();clearBatch();break;
                         case "finish":v=finish(m);break;
@@ -487,6 +641,7 @@ public class Main extends Activity {
                         case "view":v=expose(account.file(m.getString("file")));break;
                         case "sync":v=account.sync(m);break;
                         case "homeLink":case "homeSync":v=account.home.run(op.equals("homeSync"));break;
+                        case "homeTransfers":v=account.home.transfers(m);break;
                         case "forget":account.forget();break;
                     }
                     if(m.optInt("id")!=0)reply(m,v,null);

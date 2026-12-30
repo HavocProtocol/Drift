@@ -2,6 +2,24 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
+## 2.7.0 development preview
+
+Use the tested Home ZIP and its matching website package. Keep the database, media, backup keys and previous archives separate. Check a recent verified backup before upgrading. Existing 2.6 clients keep their original copy protocol. No hosting, payment or role change is required.
+
+### Service availability
+
+The signed-in dashboard shows time since this process started, HTTPS probe results, the last failure for each route, free space and backup warnings. Counts restart with the process. A backup that failed, has not appeared after 30 minutes or is older than 25 hours needs attention. Storage warnings start below twice the configured reserve. The existing low-space safeguards still apply.
+
+On the separate-client production configuration for a Tailscale hostname with the private origin on 8443, the phone makes unauthenticated HTTPS GET requests to the website on 443, client health on 10000 and private health on 8443. Each checks a service marker, without credentials, redirects or administrative account requests. Checks start after five seconds and repeat every five minutes, every minute during a failure. Only state changes are logged. Set DRIFT_ROUTE_CHECKS to off to disable these checks. Other deployments show checks as unconfigured.
+
+The probes show what the phone itself can reach. Some phones cannot resolve their private hostname. An unreachable private check can coexist with a working dashboard on another tailnet device. Independently check the public site and client API from outside the tailnet. The probes do not edit Tailscale settings. If all routes disappear, use Homedroid logs and check Serve status on the phone. Keep the private dashboard and the Homedroid console out of Funnel.
+
+### Library and community
+
+The client listing now advertises transfer support. Interrupted uploads keep owner-specific fragments for up to 24 hours, cleaned on restart or the next applicable listing. Fragments are excluded from backup and sharing. Successful transfers validate the complete digest and size. Identical content may share storage within one account, with independent metadata and quota accounting. Dashboard media totals represent logical file sizes. Actual free disk space includes temporary uploads and backup use.
+
+Review reports and enter a clear moderation reason for the creator. The dashboard displays the latest 100 decisions across accounts. Each creator can see their own recent submission events, including removal reasons. Treat moderator notes as visible to the submitter. Private project comments are tied to current sharing access. A listener can only read their own mix feedback and creator replies. Check access, moderation and account deletions again after any restore.
+
 ## Drift 2.6.0
 
 Run `node --test server/test.mjs` and `node tools/check-ui.cjs --community` on an isolated machine with the development dependencies. Package with `./tools/package-home.ps1`. Use the package with its fonts and `features.mjs`. Preserve the previous bundle and a verified recovery snapshot. Test a restore into an empty directory before an approved upgrade. The service adds SQLite tables on first start. Old clients keep their existing library protocol.

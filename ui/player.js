@@ -63,7 +63,7 @@ function remapSources(before){
   }
   const list=jobs();
   for(const job of list)for(const source of job.sources)source.index=locate(source.index,source.name);
-  if(list.length)put('renderQueue',list);
+  if(list.length)saveJobs(list);
 }
 function saveListening(){
   if(restoringList||!queue[index]||!shouldRemember()||loading)return;
@@ -75,7 +75,7 @@ function saveListening(){
     lastOrder=id;
     if(native)request('saveQueue',{data:JSON.stringify(order)}).catch(()=>{lastOrder=''});
   }
-  const state={order,selected:items.indexOf(queue[index]),position:Math.floor(deck.time*10)/10,
+  const state={order,sections:media27.ranges(items),selected:items.indexOf(queue[index]),position:Math.floor(deck.time*10)/10,
     p:params,enabled,edit:audioEdit,recent:recently.map(t=>items.indexOf(t)).filter(n=>n>=0)};
   const mix=arrangements.get(queue[index]);
   if(mix){
@@ -91,7 +91,7 @@ function saveListening(){
   }
 }
 function forgetListening(){
-  lastOrder=lastPosition='';put('listening',null);put('renderQueue',[]);post('clearExports');put('layerDraft',null);put('composition',null);recently=[];
+  lastOrder=lastPosition='';put('listening',null);saveJobs([]);put(exports27.storage('exportHistory'),[]);post('clearExports');put('layerDraft',null);put('composition',null);recently=[];
   if(native)request('saveQueue',{data:'[]'}).catch(()=>{});
 }
 async function resumeListening(){
@@ -100,7 +100,7 @@ async function resumeListening(){
     if(s&&native&&Array.isArray(s.order)&&s.order.length<=50){
       const tracks=await request('readQueue').catch(()=>null);
       if(Array.isArray(tracks)&&tracks.length===s.order.length){
-        const demo=queue[0],items=tracks.map((t,i)=>s.order[i]===-1?demo:t);
+        const demo=queue[0],items=media27.restore(tracks.map((t,i)=>s.order[i]===-1?demo:t),s.sections);
         const selected=items[s.selected];
         if(selected){
           queue=items.filter(Boolean);
@@ -184,8 +184,9 @@ async function loadTags(t){
   if(info.title)$('title').textContent=$('title').title=info.title;
   if(info.artist)$('artist').textContent=[info.artist,info.album].filter(Boolean).join(' · ');
   if(art){
-    const url=URL.createObjectURL(new Blob([art],{type:art[0]===255?'image/jpeg':'image/png'}));
-    const img=new Image();img.src=url;
+    const blob=new Blob([art],{type:art[0]===255?'image/jpeg':'image/png'});
+    const url=URL.createObjectURL(blob);
+    const img=new Image();img.src=url;img.driftCover=blob;
     try{await img.decode()}catch{URL.revokeObjectURL(url);return}
     if(queue[index]!==t){URL.revokeObjectURL(url);return}
     if(coverURL)URL.revokeObjectURL(coverURL);
@@ -251,6 +252,10 @@ function jumpTrack(delta){
   if(n>=0&&!loading&&!locked)return loadTrack(n,deck.playing);
 }
 function queueTools(){
+  if(native){
+    $('more').insertAdjacentHTML('afterend','<button class="subbtn full" id="openSection27">Open a section of a long recording</button>');
+    $('openSection27').onclick=media27.openSection;
+  }
   const controls='<div class="editPair"><button class="secondary" id="shuffleTracks" aria-pressed="'+randomOrder+'">Shuffle '+(randomOrder?'on':'off')+'</button><button class="secondary" id="playOptions">Playback settings</button></div>';
   inner.querySelector('h2').insertAdjacentHTML('afterend',controls);
   $('shuffleTracks').onclick=()=>{randomOrder=!randomOrder;shufflePick=null;cancelNext();put('shuffle',randomOrder);showQueue();updateQueueUI()};

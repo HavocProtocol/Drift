@@ -8,6 +8,10 @@ const path=require('node:path');
  try{
   const [line]=await once(srv.stdout,'data');
   const base='http://127.0.0.1:'+String(line).match(/on (\d+)/)[1]+'/';
+  const landing=await fetch(base);
+  assert.equal(landing.headers.get('x-drift-service'),'website');
+  const html=await landing.text();
+  const configured=/<meta name="discord-invite" content="https:\/\/discord\.gg\/[A-Za-z0-9-]{2,64}"/.test(html);
   for(const file of ['admin/accounts','admin.js','server.mjs','v1/items','.env','index.html/../private'])assert.equal((await fetch(base+file)).status,404);
   assert.equal((await fetch(base+'demo.mp3',{headers:{range:'bytes=12-18'}})).status,206);
   browser=await chromium.launch({args:['--mute-audio']});
@@ -19,7 +23,7 @@ const path=require('node:path');
    await page.goto(base);
    await page.evaluate(()=>document.fonts.ready);
    await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.foot')).opacity)===1);
-   assert.equal(await page.locator('.soon button').isDisabled(),true);
+   assert.equal(await page.locator('.soon button').isDisabled(),!configured);
    assert.equal(await page.locator('a[href*="discord"]').count(),0);
    const downloads=await page.locator('.platforms a').evaluateAll(links=>links.map(link=>link.href));
    assert.deepEqual(downloads,['exe','apk'].map(ext=>'https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.'+ext));
@@ -49,6 +53,13 @@ const path=require('node:path');
    assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth),width);
    assert.deepEqual(errors,[]);
    await page.close();console.log('Site passed at',width);
+  }
+  for(const [invite,enabled] of [['https://discord.gg/fixture-27',true],['https://discord.gg/fixture?to=elsewhere',false],['https://discord.gg.invalid/example',false]]){
+    const page=await browser.newPage();
+    await page.route(base,r=>r.fulfill({contentType:'text/html',body:html.replace(/<meta name="discord-invite" content="[^"]*" \/>/,'<meta name="discord-invite" content="'+invite+'" />')}));
+    await page.goto(base);
+    assert.equal(await page.locator('.soon button').isEnabled(),enabled);
+    await page.close();
   }
  }finally{srv.kill();await browser?.close()}
 })().catch(e=>{console.error(e);process.exitCode=1});

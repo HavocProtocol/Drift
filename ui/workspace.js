@@ -96,12 +96,125 @@ function saveDocument(kind,id,value,rev=0){
   storeWorkspace(u);
   u.dirty=true;queueHome();
 }
+function compareEdits(mine,server){
+  const lines=[];
+  function visit(a,b,key){
+    if(JSON.stringify(a)===JSON.stringify(b))return;
+    if([a,b].every(v=>v==null||typeof v==='object'&&!Array.isArray(v))&&(a||b)){
+      for(const k of new Set([...Object.keys(a||{}),...Object.keys(b||{})]))visit(a?.[k],b?.[k],key?key+' · '+k:k);
+      return;
+    }
+    const label=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v)||'Empty';
+    lines.push('<p style="overflow-wrap:anywhere"><strong>'+h(key)+'</strong><br>My edit · '+h(label(a))+'<br>Drift Home · '+h(label(b))+'</p>');
+  }
+  visit(mine,server,'');
+  return lines.join('')||'<p>These edits match.</p>';
+}
+async function keepBoth(u,d){
+  if(u!==account||u.conflict!==d||!u.pending.includes(d)||d.kind==='profile')throw Error('Open the current edit to compare again.');
+  let id=randomId();
+  if(d.kind==='mix'){
+    const result=await transferControl(u,'copy',d.id);
+    if(!result?.copy||u!==account||!u.pending.includes(d))throw Error('Make this mix available offline first.');
+    id=result.copy;
+  }
+  const limit=d.kind==='mix'?260:60;
+  const name=(d.value.name||'Mix').slice(0,limit-7).trimEnd()+' · copy';
+  u.pending=u.pending.filter(x=>x!==d);
+  u.conflict=null;
+  saveDocument(d.kind,id,{...d.value,name},0);
+}
 function reviewChanges(){
   const u=account,d=u.conflict;if(!d)return profile();
-  popup('Review changes','<p>Drift could not apply your edit to “'+h(d.value.name||d.kind)+'”. The server copy may have changed on another device.</p>'+
-    '<button id="retryMine" class="primary full">Keep my edit</button><button class="secondary full" id="discardMine">Discard my edit</button>');
-  $('retryMine').onclick=()=>{const live=u.docs.find(x=>x.id===d.id&&x.kind===d.kind);saveDocument(d.kind,d.id,d.value,live?.rev||0);dialog.close()};
-  $('discardMine').onclick=()=>{u.pending=u.pending.filter(x=>x!==d);u.conflict=null;storeWorkspace(u);dialog.close();queueHome();if(viewName==='shelf')showShelf(true)};
+  const live=u.docs.find(x=>x.id===d.id&&x.kind===d.kind);
+  popup('Review changes','<p>Compare “'+h(d.value.name||d.kind)+'” with '+(live?'Drift Home revision '+h(live.rev):'the missing server copy')+'.</p>'+
+    compareEdits(d.value,live?.value)+'<p id="compareError" role="status"></p>'+
+    (d.kind!=='profile'?'<button class="primary full" id="keepBoth">Keep both</button>':'')+
+    '<button id="retryMine" class="secondary full">Keep my edit</button><button class="subbtn full" id="discardMine">Discard my edit</button>');
+  const finish=()=>{dialog.close();if(viewName==='shelf')showShelf(true)};
+  if($('keepBoth'))$('keepBoth').onclick=async e=>{
+    e.currentTarget.disabled=true;
+    try{await keepBoth(u,d);finish()}
+    catch(err){if($('compareError')){$('compareError').textContent=err.message;$('keepBoth').disabled=false}}
+  };
+  $('retryMine').onclick=()=>{if(account!==u||!u.pending.includes(d))return;saveDocument(d.kind,d.id,d.value,live?.rev||0);finish()};
+  $('discardMine').onclick=()=>{if(account!==u)return;u.pending=u.pending.filter(x=>x!==d);u.conflict=null;storeWorkspace(u);finish();queueHome()};
+}
+window.driftWifiPaused=()=>!!account?.transfers?.paused;
+async function transferControl(u,data='read',file='',enabled=false){
+  if(!u?.space||u!==account||u.leaving)return;
+  const result=await request('homeTransfers',{name:u.space,data,file,enabled});
+  if(u!==account||u.leaving||!Array.isArray(result?.rows))return;
+  u.transfers=result;
+  return result;
+}
+function transferItems(u,items){
+  const present=new Set(items.map(x=>x.file));
+  const online=(u.transfers?.online||[]).filter(x=>!present.has(x.file)&&!u.deleted.includes(x.file));
+  const restoring=new Set(u.transfers?.restoring);
+  return [...items,...online.map(x=>({...x,remoteOnly:true,restoring:restoring.has(x.file)}))];
+}
+function onlinePreference(u,x){return !x.restoring&&u.transfers?.online?.some(y=>y.file===x.file)}
+async function changeAvailability(x){
+  const u=account,download=onlinePreference(u,x);
+  try{
+    const result=await transferControl(u,download?'offline':'online',x.file);
+    if(!result)return;
+    u.refreshAvailability=true;dialog.close();queueHome();
+    if(viewName==='shelf')showShelf(true);
+    toast(download?'Keeping an offline copy on this device':'Local copy will be removed after Drift Home verifies the upload.');
+  }catch(e){toast(e.message)}
+}
+function transferPanel(){
+  const u=account;
+  popup('Library transfers','<div class="consentLine"><input id="wifiTransfers" type="checkbox" disabled><label for="wifiTransfers">Wi-Fi only</label></div>'+
+    '<p class="hint">Applies to automatic Drift Home library transfers on this device, including background copies. Keep Drift open for faster retries.</p>'+
+    '<p id="transferStatus" role="status"></p><div id="transferHistory"></div>');
+  const box=$('wifiTransfers'),status=$('transferStatus'),list=$('transferHistory');
+  let timer,changing=false;
+  const visible=()=>account===u&&dialog.open&&box.isConnected&&!u.leaving;
+  function paint(data){
+    if(!visible()||changing)return;
+    if(!data){status.textContent='Transfer details require an updated app.';return}
+    box.disabled=false;box.checked=data.wifi;
+    const rows=[...data.rows].sort((a,b)=>(a.state==='complete')-(b.state==='complete')||b.updated-a.updated);
+    const waiting=rows.filter(r=>r.state!=='complete').length;
+    status.textContent=data.paused?'Waiting for Wi-Fi':rows.some(r=>r.state==='conflict')?'Review conflicting recordings':waiting?waiting+' pending · Automatic retries':u.status||'No pending transfers';
+    const size=n=>(n<1048576?Math.round(n/1024)+' KiB':(n/1048576).toFixed(1)+' MiB');
+    list.innerHTML=rows.map((r,i)=>{
+      const complete=r.state==='complete',active=r.state==='active'&&u.busy;
+      const percent=active&&u.progress!=null?u.progress:Math.floor(100*r.done/r.size);
+      const stamp=new Date(r.updated).toLocaleString();
+      const retry=r.retry>Date.now()?' · Retry after '+new Date(r.retry).toLocaleTimeString():'';
+      return '<section style="overflow-wrap:anywhere"><strong>'+h(r.name)+'</strong><p>'+
+        (r.upload?'Upload':'Download')+' · '+(complete?'Complete':active?'In progress':r.state==='conflict'?'Conflict':'Waiting')+
+        ' · '+size(r.done)+' / '+size(r.size)+'<br>'+h(stamp)+(r.attempts?' · Attempts '+r.attempts:'')+
+        (r.error?'<br>'+h(r.error):'')+h(retry)+'</p>'+
+        (complete?'':'<progress aria-label="Transfer progress" max="100" value="'+percent+'"></progress>')+
+        (r.state==='conflict'?'<button class="secondary full" data-split="'+i+'">Keep both recordings</button>':'')+'</section>';
+    }).join('')||'<p>Completed and pending recordings appear here.</p>';
+    list.querySelectorAll('[data-split]').forEach(btn=>btn.onclick=async()=>{
+      btn.disabled=true;
+      try{
+        const r=rows[+btn.dataset.split];
+        if(await transferControl(u,'split',r.file)){dialog.close();queueHome();if(viewName==='shelf')showShelf(true)}
+      }catch(err){status.textContent=err.message;btn.disabled=false}
+    });
+  }
+  async function refresh(){
+    if(!visible())return;
+    try{paint(await transferControl(u))}catch(e){status.textContent=e.message}
+    if(visible())timer=setTimeout(refresh,2500);
+  }
+  box.onchange=async()=>{
+    changing=true;box.disabled=true;
+    try{
+      const data=await transferControl(u,'wifi','',box.checked);
+      changing=false;paint(data);if(data)queueHome();
+    }catch(e){changing=false;box.disabled=false;box.checked=!box.checked;status.textContent=e.message}
+  };
+  dialog.addEventListener('close',()=>clearTimeout(timer),{once:true});
+  refresh();
 }
 async function onlineAction(command){
   const user=account;
@@ -145,9 +258,11 @@ function profileTools(){
     (user.notice?'<p>'+h(user.notice)+'</p>':'')+
     '<button id="editProfile" class="subbtn full">Profile &amp; devices</button>'+
     '<button id="membership" class="subbtn full">Drift+ · Premium &amp; codes</button>'+
+    '<button id="accountTransfers" class="subbtn full">Library transfers</button>'+
     (user.conflict?'<button class="secondary full" id="review">Review unsynced edit</button>':'');
   if($('profileBanner26'))$('profileBanner26').style.backgroundImage='url("'+user.banner+'")';
   community26.bind(user);
+  $('accountTransfers').onclick=transferPanel;
   if($('review'))$('review').onclick=reviewChanges;
   if($('membership'))$('membership').onclick=()=>showMembership(user);
   $('editProfile').onclick=()=>editProfile(user,profile);
@@ -175,7 +290,9 @@ function editMix(x){
     '<label class="field">Folder<input id="folder" maxlength="48" value="'+h(v.folder||'')+'" placeholder="Unfiled"></label>'+
     '<label class="field">Playlists<input id="tags" value="'+h((v.tags||[]).join(', '))+'" placeholder="Night drive, Favorites"></label>'+
     '<p class="hint">Separate playlists with commas. New names create new collections.</p><p id="editError" role="status"></p>'+
+    (account.transfers?'<button class="secondary full" id="availability">'+(onlinePreference(account,x)?'Keep offline on this device':'Make online only on this device')+'</button>':'')+
     '<button id="saveMixInfo" class="primary full">Save changes</button><button class="subbtn full danger" id="removeMix">Delete mix</button>');
+  if($('availability'))$('availability').onclick=()=>changeAvailability(x);
   $('saveMixInfo').onclick=()=>{
     const name=$('mixTitle').value.trim(),folder=$('folder').value.trim();
     const tags=[...new Set($('tags').value.split(',').map(t=>t.trim()).filter(Boolean))];
@@ -234,7 +351,7 @@ function libraryTools(items){
   const u=account;
   const folders=new Set(),tags=new Set();
   const meta=new Map(documents('mix').map(r=>[r.id,r.value]));
-  const rows=items.filter(x=>!u.deleted.includes(x.file)).map(x=>{
+  const rows=transferItems(u,items).filter(x=>!u.deleted.includes(x.file)).map(x=>{
     const v=meta.get(x.file)||{};
     if(v.folder)folders.add(v.folder);
     for(const t of v.tags||[])tags.add(t);
@@ -242,12 +359,13 @@ function libraryTools(items){
   });
   const options=(set,prefix)=>[...set].sort().map(t=>'<option value="'+prefix+h(t)+'">'+h(t)+'</option>').join('');
   const focus=document.activeElement?.id==='librarySearch',cursor=$('librarySearch')?.selectionStart;
-  $('tools').innerHTML='<div class="collection"><div class="overview"><strong id="results"></strong><span id="syncStatus" role="status"></span></div>'+
+  $('tools').innerHTML='<div class="collection"><div class="overview"><strong id="results"></strong><button id="libraryTransfers" class="subbtn">Transfers</button><span id="syncStatus" role="status"></span></div>'+
     '<progress id="transferMeter" aria-label="File transfer" hidden max="100"></progress><div class="organize"><label class="search">'+icon('search',16)+'<input type="search" id="librarySearch" aria-label="Search library" placeholder="Search library" value="'+h(u.search)+'"></label>'+
-    '<select id="collection" aria-label="Collection"><option value="">All mixes</option><option value="projects">Projects</option><option value="unfiled">Unfiled</option>'+
+    '<select id="collection" aria-label="Collection"><option value="">All mixes</option><option value="projects">Projects</option><option value="offline">Available offline</option><option value="online">Online only</option><option value="unfiled">Unfiled</option>'+
     '<optgroup label="Folders">'+options(folders,'f:')+'</optgroup><optgroup label="Playlists">'+options(tags,'p:')+'</optgroup></select>'+
     '<select id="sort" aria-label="Sort by"><option value="recent">Newest first</option><option value="old">Oldest first</option><option value="name">Title A–Z</option><option value="length">Duration</option><option value="size">File size</option></select>'+
     '<button id="newProject" class="secondary">Save project</button></div></div>';
+  $('libraryTransfers').onclick=transferPanel;
   $('newProject').onclick=()=>projectEditor();
   $('collection').value=u.section;
   if($('collection').selectedIndex<0)$('collection').value=u.section='';
@@ -260,7 +378,7 @@ function libraryTools(items){
     const projects=u.section==='projects',key=u.section.slice(2),q=u.search.trim().toLowerCase();
     const projectRows=documents('project').map(r=>({...r.value,project:r}));
     library=(projects?projectRows:rows).filter(x=>
-      (!u.section||projects||(u.section==='unfiled'?!x.folder:u.section.startsWith('f:')?x.folder===key:x.tags?.includes(key)))&&
+      (!u.section||projects||(u.section==='offline'?!x.remoteOnly:u.section==='online'?x.remoteOnly:u.section==='unfiled'?!x.folder:u.section.startsWith('f:')?x.folder===key:x.tags?.includes(key)))&&
       [x.name,x.track,x.format,x.folder,...(x.tags||[])].join(' ').toLowerCase().includes(q));
     if(projects){
       $('sort').value='name';$('sort').disabled=true;

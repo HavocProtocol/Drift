@@ -1,4 +1,9 @@
 .home26{display:grid;gap:11px;overflow-wrap:anywhere}
+#user{position:relative}
+#user[data-connection]::after{content:"";position:absolute;bottom:3px;right:3px;width:7px;height:7px;border-radius:50%;background:#afa6ca;box-shadow:0 0 0 2px #181721}
+#user[data-connection="Online"]::after{background:#8ddaba}
+#user:is([data-connection^="Unavailable"],[data-connection="Maintenance"],[data-connection="Offline"],[data-connection^="Waiting"])::after{background:#efb78d}
+#advice27{line-height:1.55}
 .home26 h3,.home26 p{margin:3px 0}
 .home26 summary{cursor:pointer;padding:12px 0;color:var(--accent,#cbb6ff);font-weight:650}
 .home26 progress,.home26 select,.home26 input{width:100%;min-width:0}
@@ -21,3 +26,18 @@
 #pic26{display:grid;place-items:center;background:#241f31;font-size:24px;color:#e1d6ff;box-shadow:0 0 0 3px #fff5}
 .select26{display:block;background:#100f18;border:1px solid #fff2;color:#f0e7ff;padding:15px;border-radius:14px;overflow-wrap:anywhere;user-select:text;-webkit-user-select:text;width:100%;margin-block:14px}
 .home26 .editPair{grid-template-columns:repeat(2,minmax(0,1fr))}
+.home26,.home26>*{min-width:0}
+.home26 .field{margin:0;min-width:0}
+.home26 .field select{height:43px}
+.projectInfo27{display:grid;gap:9px;min-width:0;overflow-wrap:anywhere;padding:10px 12px 14px;color:#dfd5ee;border-radius:12px;background:#16141e;margin-bottom:12px;font-size:14px;line-height:1.5}
+.projectInfo27>div:not(#contents27){display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.projectInfo27 b{flex:none;font-variant-numeric:tabular-nums}
+.projectInfo27 small,.projectInfo27 #contents27 strong{display:block;color:#c8bbdc}
+.projectInfo27 #contents27{display:grid;gap:5px}
+.projectInfo27 #contents27 strong{color:#efdeff}
+.version27.secondary.full{height:auto;white-space:normal;line-height:1.35;min-height:44px;padding:10px;font-size:13px}
+.changes27{list-style:disc;padding-inline-start:20px;line-height:1.65;font-size:14px;margin:0}
+.notes27{max-height:40vh;overflow:auto;overscroll-behavior:contain}
+.notes27 strong{font-variant-numeric:tabular-nums}
+.notes27 p{line-height:1.5}
+#repairStatus27:empty{display:none}

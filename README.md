@@ -4,6 +4,42 @@ Drift is a remix studio for Windows and Android. Start with the included track, 
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.6.0.
 
+## 2.7.0 development preview
+
+All tools remain free. The separate Windows and Android preview profiles can use the same live account as the regular app. Changes to synced content affect that account. Use local projects and guest exports for isolated tests. Service changes require the matching Drift Home upgrade. The public downloads still point to the stable release.
+
+### Connection and transfers
+
+The Account indicator and Settings show connection status. Drift uses the public announcement endpoint and ordinary sync results to detect failures and reconnect. The [private dashboard](server/README.md) tracks service uptime, route checks, storage pressure and late backups.
+
+Open **Account → Transfers** or the transfer view in Library for the file, direction, progress, retry time and reason for a delay. Up to 60 completed transfers are kept per account on this device. Wi-Fi only pauses automatic library copies on other networks. It does not disable sign-in, updates, community requests or manual local pairing. A VPN or second default route may prevent Drift from confirming Wi-Fi.
+
+Keep a mix offline or choose **Make online only** to free device storage after a verified server match. Select the offline option again to download it. Library filters distinguish the copies. Review conflicting edits in Account and keep both versions when offered. A matching file can be reused within the same account while its name and edits stay independent. Resuming partial uploads, ranged downloads and server-side reuse require Drift Home 2.7. Older servers still support whole-file transfers.
+
+### Longer recordings and low-memory editing
+
+**Track queue → Open a section of a long recording** lets you set a start and length in seconds before picking a file. The encoder seeks to that interval. A project saved from it includes only the selected audio. Available duration is limited to the remainder of the recording and to 20 minutes on Windows or 10 on Android. Android can still need temporary disk space for the original file. Large standard imports show the estimated decoded memory cost.
+
+Multitrack can keep secondary layers on disk. It displays compact peaks while editing, reads the required span of each active source for rendering and keeps the original sample precision. Existing project WAV files can be read directly. Unsupported storage providers fall back to ordinary in-memory editing. The main track, rendered mix and some analysis still require decoded audio in RAM. **Settings → Performance** shows recommendations. Preview quality can adapt under pressure independently of export settings.
+
+### Exporting
+
+- Save **Export profiles** to reuse format and quality settings. Reorder queued jobs, choose a subset and review **Recent exports** in the queue. History follows playback restoration and keeps the 20 most recent jobs per profile.
+- **Run in background** collapses progress into a control while you browse inside Drift. Open it again to pause between steps or cancel. Editing stays locked during rendering. Keep Drift running, especially on Android where the system can suspend it.
+- With playback restoration enabled, videos longer than 10 seconds keep verified eight-second segments. After interruption, reopen the same project, restore its media and choose the same export again. A matching job regenerates the audio and reuses valid video segments. Changes to audio, artwork, timing, export settings or encoder can require a fresh render. Completed queue files can also be reused. The operating system may reclaim cache files. Discard checkpoints from Settings to release space.
+
+### Project files and review
+
+Project details show missing files and storage by media type. Scan up to 50 audio sources directly in one folder. Drift only relinks matching names with verified content automatically. Replacements without a matching fingerprint require a separate choice. Review the impact on versions before proceeding. **Version history** compares changes and lets you restore a prior version in Studio or as a separate project. **Share a .drift file** previews package size and included or omitted media. Even edits-only packages include names, sizes and fingerprints.
+
+On the updated server, leave timestamped notes and suggestions on shared projects. Use **Community → Mix feedback** with an approved mix link for a private listener and creator conversation. Project feedback belongs to the current collaboration. Replacing an invitation or ending access clears that feedback. Unpublishing a mix link clears its conversation. Review creator profiles, approved work and submission decisions in Community.
+
+The community invite is independent of Discord sign-in. It stays inactive while the public `discord-invite` meta tag in `ui/index.html` is empty. Only insert an official public https://discord.gg/ invite for a server you manage. Rebuild both apps and the website package to use the same invitation.
+
+### Preview checks
+
+Use PowerShell 7 and Node 24 with the dependencies in `tools`. Run `node tools/check-ui.cjs --27`, `node tools/check-ui.cjs --community`, `node tools/check-export27.cjs --journals --browser`, and `node --test server/test.mjs server/health27.test.mjs server/transfers27.test.mjs server/collab27.test.mjs tools/check-transfers27.cjs tools/check-collab27.cjs`. Run `node tools/check-transfer.mjs` on Windows for WebView2, the bundled encoder, interrupted video resume and loopback transfers. Use `./build.ps1 -Preview` and `./tools/test-android.ps1` for separate installations.
+
 ## What's new in 2.6.0
 
 All tools, exports, account features and community features are free on Windows and Android.

@@ -235,7 +235,7 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
     }
   }
   const fps=opt.fps||30,total=Math.ceil(seconds*fps);
-  let enc=null,pending=Promise.resolve(),error=null,queueSize=0;
+  let enc=null,pending=Promise.resolve(),error=null,queueSize=0,packets=0;
   // Annex B packets can be concatenated without re-encoding. Limit outstanding
   // transfers and reuse acknowledged buffers instead of sending a string per frame.
   const blockSize=256*1024, free=[];
@@ -255,6 +255,7 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
   }
   function packet(chunk){
     if(error)return;
+    packets++;
     if(block && used+chunk.byteLength>block.length)flushBlock();
     if(!block)block=chunk.byteLength>blockSize?new Uint8Array(chunk.byteLength):free.pop()||new Uint8Array(blockSize);
     chunk.copyTo(block.subarray(used,used+chunk.byteLength));
@@ -263,20 +264,33 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
   }
   const config={codec:W*H>2560*1440||height>1440?'avc1.420033':W*H>1920*1080||height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:opt.videoKbps*1000||(height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000),framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
   if(fps===60)config.codec=height>1440?'avc1.420034':height>1080?'avc1.420033':'avc1.42002a';
-  let supportedHW=false;
-  if(!opt.fallback&&hardwareMode!=='software'&&format!=='webm'&&window.VideoEncoder){
-    const hw={...config,hardwareAcceleration:'prefer-hardware'};
-    supportedHW=!!(await VideoEncoder.isConfigSupported(hw).catch(()=>null))?.supported;
-    if(supportedHW&&(hardwareMode==='hardware'||!compactMemory))Object.assign(config,hw);
-  }
-  if(!opt.fallback&&format!=='webm'&&hardwareMode!=='software'&&window.VideoEncoder&&(await VideoEncoder.isConfigSupported(config).catch(()=>null))?.supported){
+  const selected=!opt.fallback&&format!=='webm'&&await exports27.encoder(config);
+  if(selected){
     try{
-      enc=new VideoEncoder({error:e=>error=Object.assign(Error(e.message),{driftEncoder:true}),output:packet});enc.configure(config);
-    }catch{enc?.close();enc=null}
+      enc=new VideoEncoder({error:e=>error=Object.assign(Error(e.message),{driftEncoder:true}),output:packet});enc.configure(selected);
+    }catch{exports27.rejectEncoder(config);if(enc&&enc.state!=='closed')enc.close();enc=null}
   }
-  renderStats.encoder=enc?(config.hardwareAcceleration?'H.264 · hardware preferred':supportedHW?'H.264 · automatic, GPU available':'H.264 · WebCodecs'):'FFmpeg · software';
+  renderStats.encoder=enc?(selected.hardwareAcceleration==='prefer-hardware'?'H.264 · hardware preferred':'H.264 · WebCodecs'):'FFmpeg · software';
+  async function drain(end){
+    if(!enc)return;
+    try{await enc.flush()}catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
+    flushBlock();await pending;
+    if(error)throw error;
+    if(packets!==end)throw Object.assign(Error('Encoder skipped video frames.'),{driftEncoder:true});
+  }
   try{
-    for(let i=0;i<total;i++){
+    const interval=fps*8;
+    let start=0;
+    if(opt.checkpoint){
+      const file=await exports27.key([opt.checkpoint,enc?selected:'mjpeg',interval,total]);
+      start=await request('resumeFrames',{file,totalFrames:total,fps,codec:enc?'h264':'mjpeg'});
+      if(!Number.isSafeInteger(start)||start<0||start>total||(start!==total&&start%interval))throw Error('Invalid video checkpoint.');
+      packets=start;
+      if(start){progress(start/total);runningJob?.recovered?.(start/fps)}
+    }
+    // Everything uses absolute frame indices, including the beat map, lyrics,
+    // GIF loop, movie seek and composited scene timestamps after a restart.
+    for(let i=start;i<total;i++){
       check();if(error)throw error;
       if(runningJob)await runningJob.step(check);
       let t=i/fps+(opt.start||0)/active().speed;
@@ -299,7 +313,9 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
       scenery(c,W,H,t,map.sample(i/fps),visual,frame||source,options,true);
       if(enc){
         const item=new VideoFrame(canvas,{timestamp:Math.round(i*1e6/fps),duration:Math.round(1e6/fps)});
-        try{enc.encode(item,{keyFrame:i%(2*fps)===0})}finally{item.close()}
+        try{enc.encode(item,{keyFrame:i%(2*fps)===0})}
+        catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
+        finally{item.close()}
         if(queueSize>=2)await pending;
         while(enc.encodeQueueSize>(bounded?1:3)){
           check();if(error)throw error;
@@ -316,10 +332,15 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
         await sendMedia('frame',new Uint8Array(await jpeg.arrayBuffer()),'mjpeg');
       }
       if(i%6===0)progress(i/total);
+      if(opt.checkpoint&&((i+1)%interval===0||i+1===total)){
+        await drain(i+1);check();
+        await request('saveFrames',{endFrame:i+1});
+      }
     }
-    if(enc){await enc.flush();flushBlock();await pending;if(error)throw error}
+    if(!opt.checkpoint)await drain(total);
   }catch(err){
     await pending;
+    if(err.driftEncoder||error?.driftEncoder||(enc&&enc.state==='closed'&&!error))exports27.rejectEncoder(config);
     if(error?.driftEncoder)throw error;
     if(enc&&enc.state==='closed'&&!error)throw Object.assign(Error('Encoder stopped'),{driftEncoder:true});
     throw err;

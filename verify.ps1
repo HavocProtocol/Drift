@@ -20,6 +20,14 @@ try {
     } finally { $env:Path=$oldPath }
     if(-not $proc.WaitForExit(1200000)){throw 'Timed out waiting for Windows test'}
     Get-Content "$qa\native.log"
+    $resumed=(& ffprobe.exe -v error -show_entries stream=codec_type,nb_frames,duration,avg_frame_rate -of json "$qa\resumed.mp4" | ConvertFrom-Json).streams
+    $video=$resumed|Where-Object codec_type -eq 'video'
+    $audio=$resumed|Where-Object codec_type -eq 'audio'
+    if(!$audio -or !$video -or $video.nb_frames -ne 264 -or $video.avg_frame_rate -ne '24/1' -or
+      [Math]::Abs([double]$audio.duration-11) -gt .05 -or [Math]::Abs([double]$video.duration-11) -gt .05){throw 'Video resume lost synchronization.'}
+    & ffmpeg.exe -v error -xerror -i "$qa\resumed.mp4" -f null -
+    if($LASTEXITCODE){throw 'Resumed video has a decode error.'}
+    Write-Output "Verified resumed video, 264 frames at 24 fps and 11 seconds of audio."
     if(!(Select-String -SimpleMatch 'WAV imported with bundled FFmpeg' -Quiet -Path "$qa\native.log")){throw 'Standalone import failed.'}
     if(!(Select-String -SimpleMatch 'QR round trip passed' -Quiet -Path "$qa\native.log")){throw 'Library or QR test did not complete.'}
     if(!(Select-String -SimpleMatch 'Windows tests complete' -Quiet -Path "$qa\native.log")){throw 'Playback, mini player or tray test did not complete.'}

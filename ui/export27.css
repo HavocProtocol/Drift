@@ -1,0 +1,22 @@
+.profile27 .row button:first-child { text-align:left; overflow-wrap:anywhere; min-width:0 }
+.profile27 .editPair { margin-top:10px }
+#exportTitle, .history27 strong, .queue27 strong { overflow-wrap:anywhere }
+.history27, .queue27 { display:grid; gap:6px; padding:13px 0; border-bottom:1px solid var(--line) }
+.history27 small, .queue27 small { color:var(--muted); font-size:12px }
+.queue27 label, .queue27 div { display:flex; gap:8px; align-items:center; flex-wrap:wrap }
+.queue27 label strong { min-width:0; flex:1 }
+.queue27 label input { accent-color:var(--accent); width:18px; height:18px }
+.queue27 button { padding:6px 8px; font-size:13px }
+.queue27 [data-run] { margin-left:auto }
+#resumed27:empty { display:none }
+#exportPill27:not([hidden]) {
+  position:fixed; z-index:30; bottom:max(18px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
+  width:max-content; max-width:calc(100vw - 32px); color:#25193d; font-size:13px; font-weight:700;
+  padding:14px 18px; line-height:1.45; background:#d1bcff; border:1px solid #eadfff; border-radius:18px;
+  box-shadow:0 8px 28px #08061288; font-variant-numeric:tabular-nums
+}
+.exporting27 header>button, .exporting27 #page .pick, .exporting27 .pageHead button { opacity:.48; cursor:default }
+.exporting27 #page { padding-bottom:80px }
+@media(max-width:820px) {
+  #exportPill27:not([hidden]) { bottom:calc(84px + env(safe-area-inset-bottom)); padding:10px 14px }
+}

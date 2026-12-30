@@ -61,7 +61,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $failures = @()
-          foreach ($suite in '--next','--community','--26','--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace') {
+          foreach ($suite in '--27','--next','--community','--26','--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace','--discord') {
             Write-Host "Running $suite"
             $options = $suite.Split(' ')
             node tools/check-ui.cjs @options
@@ -71,8 +71,10 @@ jobs:
       - name: Drift Home and private deployment package
         if: ${{ !cancelled() }}
         run: |
-          node --test server/test.mjs
+          node --test server/test.mjs server/health27.test.mjs server/collab27.test.mjs server/transfers27.test.mjs tools/check-collab27.cjs tools/check-transfers27.cjs
           if ($LASTEXITCODE) { throw 'Server tests failed' }
+          node tools/check-export27.cjs --journals --browser
+          if ($LASTEXITCODE) { throw 'Export recovery tests failed' }
           .\tools\package-home.ps1
       - name: Website on loopback
         if: ${{ !cancelled() }}

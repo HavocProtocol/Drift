@@ -401,6 +401,10 @@ async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,
   const bypass=buf.numberOfChannels===2&&Object.keys(p).every(k=>p[k]===neutral[k]||(!Object.hasOwn(neutral,k)&&(k==='eq'?!p.eq.some(Boolean):!p[k])));
   let mixed=bypass?buf:await renderMix(buf,p,x=>progress('Rendering effects',(video?20:63)*x));
   check();
+  if(video&&native&&shouldRemember()&&mixed.duration>10){
+    progress('Checking video inputs',20);
+    opt={...opt,checkpoint:await exports27.identity(mixed,p,kind,opt,track,check)};
+  }
   await sendPCM(mixed,async data=>{if(runningJob)await runningJob.step(check);check();return sendMedia('pcm',data)},
     x=>progress('Writing audio',video?20+6*x:63+28*x));
   check();

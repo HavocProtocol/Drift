@@ -20,7 +20,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.6.0.0")]
+[assembly:AssemblyVersion("2.7.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -83,9 +83,13 @@ class MessageData {
     public int visual {get;set;}
     public int height {get;set;}
     public int fps {get;set;}
+    public int totalFrames {get;set;}
+    public int endFrame {get;set;}
     public int audioKbps {get;set;}
     public int videoKbps {get;set;}
     public double seconds {get;set;}
+    public int fromMs {get;set;}
+    public int spanMs {get;set;}
     public bool spectrum {get;set;}
 }
 partial class Studio:Form {
@@ -305,6 +309,15 @@ partial class Studio:Form {
         }
         return null;
     }
+    object FolderTracks(){
+        using(var dlg=new FolderBrowserDialog{Description="Choose a folder containing the missing audio",ShowNewFolderButton=false}){
+            if(dlg.ShowDialog(this)!=DialogResult.OK)return new object[0];
+            var files=Directory.EnumerateFiles(dlg.SelectedPath)
+                .Where(p=>audioExt.Contains(Path.GetExtension(p).ToLowerInvariant())&&
+                    (File.GetAttributes(p)&(FileAttributes.ReparsePoint|FileAttributes.Hidden))==0).Take(50).ToArray();
+            return files.Length==0?new object[0]:AddPaths(files);
+        }
+    }
     object Picture(bool video){
         using(var dlg=new OpenFileDialog{Title="Choose a visual",Filter=video?"MP4 video|*.mp4":"Images and GIFs|*.jpg;*.jpeg;*.png;*.webp;*.gif"}){
             if(dlg.ShowDialog(this)!=DialogResult.OK)return null;
@@ -384,12 +397,18 @@ partial class Studio:Form {
     }
     readonly List<KeyValuePair<string,string>> batchFiles=new List<KeyValuePair<string,string>>();
     bool batching;
+    string batchOwner,renderOwner;
+    void CheckRenderOwner(){
+        if((batching&&identity!=batchOwner)||(target!=null&&identity!=renderOwner))
+            throw new IOException("Export stopped because the active account changed.");
+    }
     void ClearBatch(){
         batching=false;
         foreach(var pair in batchFiles)Delete(pair.Key);
         batchFiles.Clear();
     }
     async Task<bool> SaveBatch(){
+        CheckRenderOwner();
         if(!batching||target!=null||batchFiles.Count==0)throw new IOException("No completed batch.");
         var files=batchFiles.ToArray();
         try{
@@ -412,6 +431,7 @@ partial class Studio:Form {
                             archive.CreateEntryFromFile(pair.Key,pair.Value,CompressionLevel.NoCompression);
                         }
                 });
+                CheckRenderOwner();
                 if(!batching||closing)throw new IOException("Export canceled.");
                 if(File.Exists(output))File.Replace(partFile,output,null);else File.Move(partFile,output);
                 completed=output;return true;
@@ -425,15 +445,22 @@ partial class Studio:Form {
         public ulong total,free,page,pageFree,virt,virtFree,extended;
     }
     [DllImport("kernel32.dll")] static extern bool GlobalMemoryStatusEx(ref MemoryLoad status);
-    string RecoveryDir {get{return Path.Combine(App.Home,"export-cache");}}
+    string RecoveryDir {get{return Path.Combine(App.Home,"export-cache",identity??"guest");}}
     string RecoveryPath(string id){
         if(!System.Text.RegularExpressions.Regex.IsMatch(id??"",@"\A[0-9a-f]{32}\z"))throw new IOException("Unknown checkpoint.");
         Directory.CreateDirectory(RecoveryDir);return Path.Combine(RecoveryDir,id+".part");
     }
     long SavedExports(bool clear){
+        // 2.6 caches predate owner directories. Never offer them for reuse.
+        var legacy=Directory.GetParent(RecoveryDir);
+        if(legacy.Exists)foreach(var f in legacy.EnumerateFiles("*.part")){
+            if(f.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-7)&&
+                System.Text.RegularExpressions.Regex.IsMatch(f.Name,@"\A[a-f0-9]{32}\.part\z"))Delete(f.FullName);
+        }
         if(!Directory.Exists(RecoveryDir))return 0;
         long size=0;
         foreach(var f in new DirectoryInfo(RecoveryDir).EnumerateFiles("*.part")){
+            if(journal!=null&&(f.FullName==journal.PathName||f.FullName==journal.Index))continue;
             if(clear||f.LastWriteTimeUtc<DateTime.UtcNow.AddDays(-7))Delete(f.FullName);else size+=f.Length;
         }
         return size;
@@ -445,20 +472,33 @@ partial class Studio:Form {
             saved=SavedExports(false)/1048576.0,space=new DriveInfo(Path.GetPathRoot(session)).AvailableFreeSpace/1048576};
     }
     async Task<bool> ResumeExport(MessageData m){
+        CheckRenderOwner();
         if(!batching||target!=null||batchFiles.Count>=50||!new[]{"mp3","wav","mp4","m4a","webm","flac"}.Contains(m.format))return false;
         var path=RecoveryPath(m.file);if(!File.Exists(path))return false;
         var safe=new string(m.name.Where(c=>!Path.GetInvalidFileNameChars().Contains(c)).Take(100).ToArray());
         string copy=Path.Combine(session,TempName(m.format));
-        await Task.Run(()=>File.Copy(path,copy));
+        if(!await Task.Run(()=>VerifiedCopy(path,copy)))return false;
+        CheckRenderOwner();
         if(!batching){Delete(copy);return false;}
         batchFiles.Add(new KeyValuePair<string,string>(copy,(batchFiles.Count+1).ToString("D2")+" - "+safe+"."+m.format));return true;
     }
-    async Task<string> Decode(int key){
+    async Task<string> Decode(int key,int fromMs,int spanMs){
+        if(fromMs<0||fromMs>86400000||spanMs<0||spanMs>1200000||(spanMs==0?fromMs!=0:spanMs<100))
+            throw new IOException("Choose a valid section within 20 minutes.");
+        // Pre-roll from a whole second for resampler history, then trim exact
+        // 44.1 kHz samples. A raw seek into 48 kHz material alters the first frames.
+        int earlier=Math.Max(0,fromMs/1000-1);
+        long start=((fromMs-earlier*1000)*44100L+500)/1000;
+        long end=start+(spanMs*44100L+500)/1000;
+        string seek=spanMs==0?"":" -ss "+earlier;
+        string trim=spanMs==0?"":" -af aresample=44100,atrim=start_sample="+start+":end_sample="+end+",asetpts=PTS-STARTPTS";
+        string length=spanMs==0?"1201":(spanMs/1000.0).ToString("0.000",System.Globalization.CultureInfo.InvariantCulture);
         var input=paths[key];string dest=Path.Combine(session,TempName("wav"));aborted=false;
-        var stat=new FileInfo(input);string stamp=key+"-"+stat.Length+"-"+stat.LastWriteTimeUtc.Ticks;
+        var stat=new FileInfo(input);string stamp=key+"-"+stat.Length+"-"+stat.LastWriteTimeUtc.Ticks+"-"+fromMs+"-"+spanMs;
         if(decodedStamp==stamp&&File.Exists(currentWav))return Expose(currentWav);
         try{
-            await Task.Run(()=>RunFF("-protocol_whitelist file,pipe -i "+Quote(input)+" -map 0:a:0 -t 1201 -vn -ar 44100 -ac 2 -c:a pcm_s16le "+Quote(dest),0));
+            await Task.Run(()=>RunFF("-protocol_whitelist file,pipe"+seek+" -i "+Quote(input)+" -map 0:a:0"+trim+" -t "+length+" -vn -ar 44100 -ac 2 -c:a pcm_s16le "+Quote(dest),0));
+            if(spanMs!=0&&new FileInfo(dest).Length<8900)throw new IOException("The section starts beyond the recording. Choose an earlier start.");
             if(new FileInfo(dest).Length>211681000L)throw new Exception("Choose a track up to 20 minutes long. Longer tracks are not truncated.");
         }catch{Delete(dest);throw;}
         Delete(currentWav);decodedStamp=stamp;currentWav=dest;return Expose(dest);
@@ -491,6 +531,7 @@ partial class Studio:Form {
         }
     }
     bool SetTarget(string file,string format){
+            CheckRenderOwner();renderOwner=identity;
             OfferMediaBuffer();
             target=file;kind=format;aborted=false;
             pcmPath=Path.Combine(session,TempName("pcm"));
@@ -530,16 +571,108 @@ partial class Studio:Form {
     }
     string videoPath,videoCodec,mixName;
     bool toLibrary;
+    // Frame bytes stay in their native demuxer format. The journal consists of
+    // fixed-length (end frame, byte offset, SHA-256) records. Only a contiguous
+    // verified prefix is reusable after a crash, cancellation or cache eviction.
+    sealed class FrameJournal {
+        public readonly string PathName;
+        readonly int total,interval;
+        public int End;
+        long offset;
+        public FrameJournal(string path,int fps,int count){
+            if((fps!=24&&fps!=30&&fps!=60)||count<=0||count>2410*fps)throw new IOException("Invalid frame count.");
+            PathName=path;total=count;interval=fps*8;
+        }
+        public string Index {get{return PathName+".idx.part";}}
+        static byte[] Digest(FileStream data,long length,Func<bool> stop){
+            using(var sha=System.Security.Cryptography.SHA256.Create()){
+                byte[] block=new byte[65536];
+                while(length>0){
+                    if(stop())throw new IOException("Export canceled.");
+                    int n=data.Read(block,0,(int)Math.Min(block.Length,length));
+                    if(n==0)throw new EndOfStreamException();
+                    sha.TransformBlock(block,0,n,null,0);length-=n;
+                }
+                sha.TransformFinalBlock(block,0,0);return sha.Hash;
+            }
+        }
+        public FileStream Open(Func<bool> stop){
+            var data=new FileStream(PathName,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None,65536);
+            try{
+                using(var idx=new FileStream(Index,FileMode.OpenOrCreate,FileAccess.ReadWrite,FileShare.None))
+                using(var reader=new BinaryReader(idx)){
+                    long valid=0;
+                    while(End<total&&idx.Length-idx.Position>=44){
+                        int end=reader.ReadInt32();long next=reader.ReadInt64();
+                        if(end!=Math.Min(total,End+interval)||next<=offset||next>data.Length)break;
+                        if(!reader.ReadBytes(32).SequenceEqual(Digest(data,next-offset,stop)))break;
+                        End=end;offset=next;valid=idx.Position;
+                    }
+                    idx.SetLength(valid);
+                }
+                data.SetLength(offset);data.Position=offset;
+                return data;
+            }catch{data.Dispose();throw;}
+        }
+        public void Seal(FileStream data,int end,Func<bool> stop){
+            long next=data.Position;
+            if(End>=total||end!=Math.Min(total,End+interval)||next<=offset)throw new IOException("Incomplete video segment.");
+            data.Flush(true);data.Position=offset;
+            var hash=Digest(data,next-offset,stop);
+            using(var idx=new FileStream(Index,FileMode.Append,FileAccess.Write))
+            using(var writer=new BinaryWriter(idx)){
+                writer.Write(end);writer.Write(next);writer.Write(hash);writer.Flush();idx.Flush(true);
+            }
+            offset=next;End=end;
+        }
+        public bool Complete(FileStream data){return End==total&&data.Length==offset;}
+        public void Trim(FileStream data){data.SetLength(offset);}
+    }
+    FrameJournal journal;
+    async Task<int> ResumeFrames(MessageData m){
+        CheckRenderOwner();
+        if(pcm==null||frames!=null||aborted||(kind!="mp4"&&kind!="webm")||
+            (m.codec!="mjpeg"&&m.codec!="h264")||!System.Text.RegularExpressions.Regex.IsMatch(m.file??"",@"\A[a-f0-9]{64}\z"))
+            throw new IOException("Invalid video checkpoint.");
+        Directory.CreateDirectory(RecoveryDir);
+        var j=new FrameJournal(Path.Combine(RecoveryDir,m.file+"."+m.codec+".part"),m.fps,m.totalFrames);
+        var active=pcm;
+        var data=await Task.Run(()=>j.Open(()=>aborted||closing));
+        if(active!=pcm||aborted||closing||identity!=renderOwner){data.Dispose();throw new IOException("Export canceled.");}
+        journal=j;frames=data;videoCodec=m.codec;videoPath=j.PathName;
+        return j.End;
+    }
+    void ClearFrames(bool keep){
+        if(keep&&journal!=null&&frames!=null)try{journal.Trim(frames);}catch(IOException){}
+        if(frames!=null){frames.Dispose();frames=null;}
+        if(journal==null||!keep||journal.End==0){
+            Delete(videoPath);
+            if(journal!=null)Delete(journal.Index);
+        }
+        journal=null;videoPath=null;
+    }
+    static string FileDigest(string path){
+        using(var stream=File.OpenRead(path))
+        using(var sha=System.Security.Cryptography.SHA256.Create())return Hex(sha.ComputeHash(stream));
+    }
+    static bool VerifiedCopy(string path,string copy){
+        if(!File.Exists(path+".sha.part")||new FileInfo(path+".sha.part").Length!=64)return false;
+        File.Copy(path,copy);
+        if(FileDigest(copy)==File.ReadAllText(path+".sha.part"))return true;
+        Delete(copy);return false;
+    }
     void Frame(MessageData m){
         if(pcm==null||(kind!="mp4"&&kind!="webm")||aborted)throw new Exception("No video render in progress.");
         if(frames==null){
             videoPath=Path.Combine(session,TempName("raw"));frames=File.Create(videoPath);
             videoCodec=m.codec=="h264"?"h264":"mjpeg";
         }
+        if(videoCodec!=m.codec)throw new IOException("Video codec changed during export.");
         WriteMedia(frames,m);
     }
     string VideoArgs(MessageData m){
         if(frames==null)throw new Exception("Missing video frames.");
+        if(journal!=null&&!journal.Complete(frames))throw new IOException("Video segments are incomplete.");
         frames.Dispose();frames=null;
         int fps=m.fps==60||m.fps==24?m.fps:30;
         int rate=Math.Max(500,Math.Min(60000,m.videoKbps));
@@ -553,6 +686,7 @@ partial class Studio:Form {
         return (new[]{128,192,256,320}.Contains(m.audioKbps)?m.audioKbps:fallback)+"k ";
     }
     async Task<string> Finish(MessageData m){
+        CheckRenderOwner();
         if(pcm==null||aborted||m.format!=kind)throw new Exception("The export is no longer active.");
         double seconds=pcm.Length/176400.0;pcm.Dispose();pcm=null;
         if(seconds<=0||seconds>2410)throw new Exception("The render length is invalid.");m.seconds=seconds;
@@ -567,13 +701,16 @@ partial class Studio:Form {
         args+=Quote(part);
         await Task.Run(()=>RunFF(args,(kind=="mp4"||kind=="webm")?seconds:0));
         if(aborted||closing)throw new Exception("Canceled.");
+        CheckRenderOwner();
         if(File.Exists(target))File.Replace(part,target,null);else File.Move(part,target);
-        completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;Delete(videoPath);videoPath=null;
+        completed=target;target=null;part=null;Delete(pcmPath);pcmPath=null;ClearFrames(false);
         if(toLibrary)WriteMeta(completed,new Entry{file=Path.GetFileName(completed),name=mixName,created=DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),seconds=seconds,visual=m.visual,format=kind});
         if(batching){
             if(!String.IsNullOrEmpty(m.file)){
                 string cache=RecoveryPath(m.file),output=completed;
-                await Task.Run(()=>File.Copy(output,cache));
+                await Task.Run(()=>{File.Copy(output,cache);File.WriteAllText(cache+".sha.part",FileDigest(cache));});
+                if(!batching||aborted)throw new IOException("Export canceled.");
+                CheckRenderOwner();
             }
             string label=(batchFiles.Count+1).ToString("D2")+" - "+mixName+"."+kind;
             batchFiles.Add(new KeyValuePair<string,string>(completed,label));
@@ -586,7 +723,7 @@ partial class Studio:Form {
         aborted=true;
         var p=encoder;if(p!=null)try{p.Kill();p.WaitForExit(1500);}catch{}
         if(pcm!=null){pcm.Dispose();pcm=null;}
-        if(frames!=null){frames.Dispose();frames=null;}Delete(videoPath);videoPath=null;Delete(pcmPath);Delete(part);pcmPath=part=target=null;
+        ClearFrames(true);Delete(pcmPath);Delete(part);pcmPath=part=target=null;
     }
     // Discord's local RPC pipe is opt-in. Never send filenames, account details or tokens.
     NamedPipeClientStream presence;
@@ -685,22 +822,35 @@ partial class Studio:Form {
                 case "readProject":case "startProject":case "projectPart":case "finishProject":
                     await Task.Yield();v=await ProjectFile(m);break;
                 case "open":v=OpenTracks();break;
+                case "openFolder":v=FolderTracks();break;
+                case "discordInvite":
+                    if(!System.Text.RegularExpressions.Regex.IsMatch(m.data??"",@"\Ahttps://discord\.gg/[a-zA-Z0-9-]{2,64}\z"))
+                        throw new Exception("This Discord invite is unavailable.");
+                    Process.Start(new ProcessStartInfo(m.data){UseShellExecute=true});v=true;break;
                 case "drop":v=AddPaths(e.AdditionalObjects.OfType<CoreWebView2File>().Select(x=>x.Path));break;
                 case "readFont":case "readLyrics":case "thumbnail":v=CreatorFile(m);break;
                 case "picture":v=Picture(m.format=="mp4");break;
                 case "readPreset":case "writePreset":v=PresetFile(m.op=="writePreset",m.data);break;
                 case "resources":v=Resources();break;
                 case "cleanCache":Delete(currentWav);currentWav=decodedStamp=null;break;
-                case "clearExports":if(!batching)SavedExports(true);break;
+                case "clearExports":if(!batching&&target==null)SavedExports(true);break;
                 case "resumeExport":v=await ResumeExport(m);break;
-                case "forgetExport":Delete(RecoveryPath(m.file));break;
+                case "forgetExport":{var cache=RecoveryPath(m.file);Delete(cache);Delete(cache+".sha.part");break;}
                 case "exportNotice":if(tray.Visible)tray.ShowBalloonTip(3000,"Drift","Export complete",ToolTipIcon.Info);return;
-                case "resetFrames":if(frames!=null)frames.Dispose();frames=null;Delete(videoPath);videoPath=null;break;
+                case "resumeFrames":v=await ResumeFrames(m);break;
+                case "saveFrames":{
+                    CheckRenderOwner();
+                    var active=journal;var stream=frames;
+                    if(active==null||stream==null||aborted)throw new IOException("No active video checkpoint.");
+                    await Task.Run(()=>active.Seal(stream,m.endFrame,()=>aborted||closing));
+                    v=true;break;
+                }
+                case "resetFrames":ClearFrames(false);break;
                 case "batchBegin":
                     if(target!=null||batching)throw new IOException("An export is running.");
-                    batching=true;v=true;break;
+                    batchOwner=identity;batching=true;v=true;break;
                 case "batchEnd":v=await SaveBatch();break;
-                case "decode":v=await Decode(m.key);break;
+                case "decode":v=await Decode(m.key,m.fromMs,m.spanMs);break;
                 case "freeSpace":v=new DriveInfo(Path.GetPathRoot(session)).AvailableFreeSpace;break;
                 case "target":v=ChooseTarget(m.name,m.format,m.inside);break;
                 case "frame":Frame(m);break;
@@ -720,6 +870,7 @@ partial class Studio:Form {
                 case "discord":v=await Discord(m.client);break;
                 case "cancelDiscord":v=discordCancel!=null && discordCancel.TrySetResult(true);break;
                 case "workspace":v=await HomeAction(false,m.data??"",m.file);break;
+                case "homeTransfers":v=await HomeTransfers(m);break;
                 case "homeLink":case "homeSync":v=await HomeAction(m.op=="homeSync");break;
                 case "logout":if(homeWorking)throw new IOException("Wait for Drift Home to finish.");ForgetLogin();break;
                 case "list":v=ReadList(Vault());break;
@@ -778,6 +929,15 @@ partial class Studio:Form {
         if(!BundledFFmpeg().StartsWith(Path.Combine(App.Home,"encoders")+Path.DirectorySeparatorChar,StringComparison.OrdinalIgnoreCase))
             throw new Exception("Unexpected encoder location.");
         File.AppendAllText("native.log","WAV imported with bundled FFmpeg\n");
+        await web.ExecuteScriptAsync(@"window.clipTest=null;(async()=>{
+          const full=deck.buf.getChannelData(0);
+          const part=await decodeTrack(media27.section(queue[index],1250,1500));
+          const x=part.getChannelData(0);
+          window.clipTest=x.length===66150&&x.every((v,i)=>v===full[i+55125]);
+        })().catch(()=>window.clipTest=false)");
+        await WaitForCheck("window.clipTest!==null","Bounded import");
+        if(await web.ExecuteScriptAsync("window.clipTest")!="true")throw new Exception("Excerpt changed source samples.");
+        File.AppendAllText("native.log","Bounded 1.5 second source import passed\n");
         File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.length,inner.innerText])")+"\n");
         if(await web.ExecuteScriptAsync("index")!="1"){Close();return;}
         await web.ExecuteScriptAsync("volume(0);$('play').click()");
@@ -818,6 +978,41 @@ partial class Studio:Form {
         await web.ExecuteScriptAsync("window.testDone=false;(async()=>{queue.pop();await applyEdit(null);setParams(presets[0].p);changeArt(2);window.testDone=true})()");
         await WaitForCheck("window.testDone && deck.length>4.99","Restore source");
         File.AppendAllText("native.log","MP4 background, edited audio and portrait batch passed\n");
+        // Interrupt after a durable boundary, then use the actual native writer,
+        // compositor, project fingerprint and FFmpeg muxer on the retry.
+        await web.ExecuteScriptAsync(@"window.segmentResult=null;(async()=>{
+          const send=request,mode=hardwareMode;
+          const buf=new AudioBuffer({length:11*44100,numberOfChannels:2,sampleRate:44100});
+          const options={fps:24,start:0,end:11,size:[320,180]};
+          let stopped=false,at=0;
+          try{
+            hardwareMode='software';format='mp4';
+            request=async(op,data,extra)=>{
+              const value=await send(op,data,extra);
+              if(op==='saveFrames'&&!stopped){stopped=true;throw Error('qa stop')}
+              if(op==='resumeFrames')at=value;
+              return value;
+            };
+            for(let attempt=0;attempt<2;attempt++){
+              await request('target',{name:'Verify recovery',format:'mp4'});
+              try{
+                const seconds=await renderTrack(buf,neutral,'mp4',180,false,()=>{},()=>{},options.size,queue[index],options);
+                if(!stopped||at!==192)throw Error('Missing boundary');
+                await request('finish',{format:'mp4',seconds,...options});
+              }catch(e){
+                post('abort');
+                if(attempt||e.message!=='qa stop')throw e;
+              }
+            }
+            window.segmentResult='ok';
+          }catch(e){window.segmentResult=e.message}
+          finally{request=send;hardwareMode=mode}
+        })()");
+        await WaitForCheck("window.segmentResult!==null","Video segment recovery",150000);
+        if(await web.ExecuteScriptAsync("window.segmentResult==='ok'")!="true")
+            throw new Exception("Segment recovery failed "+await web.ExecuteScriptAsync("window.segmentResult"));
+        File.Move("quality.mp4","resumed.mp4");
+        File.AppendAllText("native.log","Resumed 11-second video at frame 192\n");
         await web.ExecuteScriptAsync("window.authPaused=false;request('auth',{}).catch(e=>window.authPaused=e.message.includes('temporarily unavailable'))");
         await WaitForCheck("window.authPaused","email sign-in pause");
         // Exercise storage only inside the isolated test build, never via the public bridge.

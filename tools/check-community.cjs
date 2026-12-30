@@ -8,6 +8,7 @@ module.exports=async(browser,url)=>{
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'drift-community-')),errors=[];
   const adminKey=randomBytes(32).toString('hex'),applicationId='123456789012345678';
   const app=createService({directory:path.join(root,'data'),applicationId,origin:'https://dashboard.test',enableClientApi:true,adminKey,
+    routeProbe:async name=>name!=='sync',
     authorize:async()=>({application:{id:applicationId},user:{username:'QA',id:'123456789012345679'},scopes:['identify'],expires:new Date(Date.now()+3600000).toISOString()})});
   const address=s=>'http://127.0.0.1:'+s.address().port;
   const pages=[];
@@ -72,9 +73,19 @@ module.exports=async(browser,url)=>{
     await post('Lilac');await win.click('#sharePreset');await post('My preset');
     await win.click('#shareTemplate');await post('My scene');
     console.log("Opening private review");
+    await app.monitor.check();
     await dashboard.goto(address(app)+'/');await dashboard.fill('#key',adminKey);await dashboard.click('#access button');
     await dashboard.waitForFunction(()=>!document.getElementById('board').hidden||document.getElementById('loginError').textContent);
     if(await dashboard.locator('#loginError').textContent())throw Error(await dashboard.locator('#loginError').textContent());
+    await dashboard.waitForSelector('#uptime27');
+    assert.equal(await dashboard.locator('#routes27 .route27').count(),3);
+    assert.match(await dashboard.locator('#warning27').textContent(),/Account & sync is unreachable/);
+    assert.equal(await dashboard.locator('#routes27 .low').count(),1);
+    assert(await dashboard.locator('#routeHelp27').isVisible());
+    await dashboard.setViewportSize({width:360,height:820});
+    assert(await dashboard.locator('#routePanel').evaluate(el=>el.scrollWidth<=el.clientWidth+2&&el.getBoundingClientRect().right<=362));
+    await dashboard.setViewportSize({width:1240,height:820});
+    assert.match(await dashboard.locator('#uptime27').textContent(),/Running/);
     await dashboard.click('#ops>summary');assert.equal(await dashboard.locator('#charts article').count(),3);
     const pending=dashboard.locator('#reviews button',{hasText:'Approve'});
     assert.equal(await pending.count(),3);

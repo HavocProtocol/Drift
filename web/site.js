@@ -2,6 +2,14 @@
 const $ = id => document.getElementById(id);
 const motion = matchMedia('(prefers-reduced-motion: reduce)');
 const header = document.querySelector('header');
+const discordInvite=document.querySelector('meta[name="discord-invite"]')?.content||'';
+if(/^https:\/\/discord\.gg\/[A-Za-z0-9-]{2,64}$/.test(discordInvite)){
+  const button=document.querySelector('.soon button');
+  button.disabled=false;
+  button.parentElement.title='Join the Drift community';
+  button.setAttribute('aria-label','Join Discord');
+  button.onclick=()=>window.open(discordInvite,'_blank','noopener,noreferrer');
+}
 function scrolling(){
   header.classList.toggle('dark',scrollY>35);
   if(!motion.matches && scrollY<innerHeight*1.2)

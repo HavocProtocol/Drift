@@ -35,6 +35,12 @@
  <article><span>Media storage</span><strong id="size">0 B</strong></article></div>
  <p id="capacity" role="status"></p>
  <p id="backup" role="status"></p>
+ <section id="routePanel" hidden aria-label="Service availability">
+  <h2>Service availability</h2>
+  <p id="uptime27"></p><p id="warning27" role="status"></p>
+  <div id="routes27"></div>
+  <p id="routeHelp27" hidden>Checks run from this server every five minutes, or every minute when a route fails. Check Tailscale Serve and Funnel if a route stays unreachable.</p>
+ </section>
  <details id="ops" class="panel" hidden>
   <summary>Health, activity &amp; community</summary>
   <p id="healthLine"></p><div id="charts"></div>
@@ -47,6 +53,8 @@
   <button id="postNotice">Apply settings</button><p id="opsResult" role="status"></p>
   <h3>Community review</h3>
   <p>Review rights and content before approval. Removing a profile also takes down its posts. Removing a link keeps the original mix private.</p>
+  <details><summary>Recent moderation history</summary><div id="moderation27"></div></details>
+  <p>Review notes appear in the creator’s private submission history.</p>
   <div id="reviews"></div>
  </details>
  <div class="tools"><input id="search" type="search" placeholder="Find a username or Discord ID" aria-label="Find a username or Discord ID">

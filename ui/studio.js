@@ -74,15 +74,15 @@ function signInNotice(id){
 }
 function showTerms(back){
   popup('Terms of Service','<article class="termsCopy">'+
-    '<p>Drift · Terms and privacy · 28 December 2026</p>'+
+    '<p>Drift · Terms and privacy · 30 December 2026</p>'+
     '<h3>Using Drift</h3><p>Use the studio and export to your device as a guest. Signing in enables your account library. Only use Discord if you meet its age and eligibility requirements. Get a parent or guardian’s permission where required.</p>'+
     '<h3>Your recordings</h3><p>You keep your rights. Only save, remix or distribute material you have permission to use. This includes music, artwork and recordings. You allow the service to store and transfer your saved mixes to operate your library. This does not grant rights to other people’s work.</p>'+
     '<h3>What gets uploaded</h3><p>With Drift Home enabled, signing in sends your Discord access token over HTTPS to verify your account. The server records your Discord ID, username, avatar reference, plan and connection dates. It can request your Discord avatar. It stores your profile, library organization, new account presets, project settings and source filenames. A random installation ID, platform and last activity identify up to 20 recent devices for 90 days. It receives your existing and new library audio and videos, titles, size, duration, creation times, visual numbers and file checksums. The operator can access stored files and see usage. Imports, batch exports and shared preset files stay local until you choose to share them.</p>'+
-    '<h3>Activity and preferences</h3><p>Drift can check for public announcements on startup without sending an account or device ID. Drift Home keeps up to 90 days of account activity by day, platform and app version, and aggregate failed request and storage totals. It does not collect listening history. Settings and favorites sync when enabled. Profile photos and banners stay private. Remote sign-out acts on the next connection. Optional verification protects sensitive actions. Keep your recovery key private.</p>'+
-    '<h3>Community</h3><p>Your library stays private by default. Approved public names, bios, presets and visual templates appear in Community. Anyone with an approved mix link can access and copy that mix. Moderators can review submissions, reports and copyright concerns. Use Report or contact the maintainer. Unpublishing cannot recall copies. Likes, favorites and follows are stored with your account. Sharing a project gives the invited editor access to change it and copy included files. Share only with permission. Optional Discord activity shows a general studio status.</p>'+
+    '<h3>Activity and preferences</h3><p>Drift can check service availability and public announcements while open without sending an account or device ID. Drift Home keeps up to 90 days of account activity by day, platform and app version, and aggregate failed request and storage totals. It does not collect listening history. Settings and favorites sync when enabled. Profile photos and banners stay private. Remote sign-out acts on the next connection. Optional verification protects sensitive actions. Keep your recovery key private.</p>'+
+    '<h3>Community</h3><p>Your library stays private by default. Approved public names, bios, genres, presets and visual templates appear in Community. Anyone with an approved mix link can access and copy that mix. Moderators can review submissions, reports and copyright concerns. Use Report or contact the maintainer. Unpublishing cannot recall copies. Likes, favorites and follows are stored with your account. Sharing a project gives the invited editor access to change it and copy included files. Share only with permission. Drift Home stores timestamped comments and replies for the active project collaborators or the individual listener and mix creator. Ending access or unpublishing the link clears the associated messages from the live service. The service keeps up to 100 submission events per account, including removed titles and moderation notes, until pruned or the account is deleted. Optional Discord activity shows a general studio status.</p>'+
     '<h3>Optional badge</h3><p>Drift+ shows a badge on your profile. All tools are free. There are no charges or automatic renewals. Drift Home stores key verifiers, membership activity, expiry dates and optional order details. Deleting your account removes its association with the Premium history. Anonymized transaction records stay on the server to prevent reuse.</p>'+
     (signInServer.startsWith('https://')?'<p>Service address<br>'+h(signInServer)+'</p>':'')+
-    '<h3>Automatic copies</h3><p>Drift checks on sign-in, opening your library and saving a mix. Background transfers depend on your device and network. Allow time for sync before closing. Copies can use mobile data and device storage. Files may wait when offline or over a limit. Delete mix in Drift removes the server copy and matching files on connected 2.2 devices when they sync. Deleting files outside Drift can cause them to download again. Keep your own backups.</p>'+
+    '<h3>Automatic copies</h3><p>Drift checks on sign-in, opening your library and saving a mix. Background transfers depend on your device and network. Allow time for sync before closing. Copies can use mobile data and device storage. Your device can keep a transfer history and unfinished downloads. Choosing online-only for a mix removes the device copy after the server copy is verified. Synced projects and portable files include source sizes and content fingerprints even when media is omitted. Files may wait when offline or over a limit. Delete mix in Drift removes the server copy and matching files on connected 2.2 devices when they sync. Deleting files outside Drift can cause them to download again. Keep your own backups.</p>'+
     '<h3>Private devices</h3><p>Drift remembers your session using device-protected storage. Sign out on shared devices. Signing out clears the saved login and leaves local files on the device. Revoke Discord access in Discord’s Authorized Apps. Optional PC pairing transfers library files directly over a trusted network. Only scan your own PC code. Camera frames are read on the device and discarded.</p>'+
     '<h3>Storage and requests</h3><p>Delete your account in Profile &amp; devices to remove live server data. A salted identifier blocks automatic re-registration. Device files and exports remain. Encrypted daily backups on the server rotate after seven successful snapshots. A separate administrative history with shortened identifiers is retained up to 30 days. Signing out or revoking Discord does not erase existing copies. For access, correction, removal or copyright concerns, contact the Drift maintainer through the HavocProtocol/Drift project on GitHub to arrange a private request. Never post account details, keys or media publicly.</p>'+
     '<h3>Responsible use</h3><p>Do not upload unlawful or harmful material, interfere with the service or access another person’s account. Access may be limited for abuse, maintenance or storage constraints. Availability and recovery are not guaranteed. These terms do not limit rights provided by law or the software licenses listed in About Drift.</p></article>'+
@@ -204,6 +204,15 @@ async function syncHome(user){
   if(!user.ready||user.dirty){user.status='Syncing your library…';showConnection()}
   let delay=viewName==='shelf'||viewName==='projects'?12000:45000;
   try{
+    const before=user.transfers;
+    const state=await transferControl(user,!user.ready||user.dirty?'prepare':'read');
+    if(user!==account||user.leaving)return;
+    if(state?.paused){
+      user.status='Waiting for Wi-Fi · Saved on this device';
+      delay=12000;
+      if(!before&&viewName==='shelf')await showShelf(true);
+      return;
+    }
     // Restore access even if downloading a large library takes minutes or storage is full.
     if(user.docs&&(!user.ready||!memberState(user))){
       try{await changeServer(user,{op:'membership'})}catch{ /* Older servers return the badge in read. */ }
@@ -211,6 +220,15 @@ async function syncHome(user){
     }
     const message=await request('homeSync');
     if(user!==account)return;
+    window.driftConnectionHealth?.(true);
+    const transfers=await transferControl(user);
+    if(user!==account||user.leaving)return;
+    if(transfers?.paused){user.status='Waiting for Wi-Fi · Saved on this device';delay=12000;return}
+    const pending=transfers?.rows.filter(r=>r.state!=='complete')||[];
+    const next=Math.min(...pending.filter(r=>r.retry>Date.now()).map(r=>r.retry));
+    if(Number.isFinite(next))delay=Math.max(1000,Math.min(delay,next-Date.now()));
+    const changedFiles=transfers&&(!before||JSON.stringify(before.online)!==JSON.stringify(transfers.online)||
+      pending.length!==before.rows.filter(r=>r.state!=='complete').length);
     const metaChanged=await refreshWorkspace(user);
     if(user===account&&user.studioVersion)await projects26.sync(user);
     if(user===account&&user.hubVersion){
@@ -220,11 +238,19 @@ async function syncHome(user){
     if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
     user.status=user.conflict?'Review unsynced edits in Account':
+      pending.length?pending.length+' pending · See Transfers':
       user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||user.prefIssue||'Library up to date';
-    if(viewName==='shelf'&&(metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
+    if(viewName==='shelf'&&(user.refreshAvailability||changedFiles||metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
+    user.refreshAvailability=false;
   }catch(e){
     if(user!==account)return;
     const problem=String(e.message||'');
+    if(/waiting for wi-fi/i.test(problem)){
+      user.status='Waiting for Wi-Fi · Saved on this device';
+      if(user.transfers)user.transfers.paused=true;
+      delay=12000;return;
+    }
+    if(/offline|network|unavailable|cannot reach|connection|timed out/i.test(problem))window.driftConnectionHealth?.(false);
     if(/account removed/i.test(problem)){
       if(user.space)put(spaceKey(user),null);
       account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Drift Home account removed');return;
@@ -334,7 +360,7 @@ async function pair(){
   }
 }
 async function backgroundSync(){
-  if(!mobile||!account||account.busy||account.leaving||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
+  if(!mobile||!account||account.busy||account.leaving||window.driftWifiPaused?.()||!get('paired',false)||syncing||locked||document.hidden||dialog.open)return;
   const user=account;user.localPending=false;
   syncing=true;
   try{const result=await request('sync',{host:get('host',''),pin:''});if(user===account&&!/\b0 received\b/.test(String(result))){user.queued=true;if(viewName==='shelf')showShelf(true)}}
@@ -354,16 +380,23 @@ async function showShelf(quiet=false){
   if($('newMix'))$('newMix').onclick=()=>{if(deck.buf&&!loading)exportDialog(true)};
   if(!quiet&&!account.busy)queueHome();
   const owner=account;
+  if(owner.space&&owner.home&&!owner.transfers)await transferControl(owner).catch(()=>{});
+  if(viewName!=='shelf'||owner!==account)return;
   const items=await request("list");if(viewName!=='shelf'||owner!==account)return;library=items;
   if(owner.docs)return libraryTools(items);
   $('tools').innerHTML='<div class="row"><strong>'+library.length+' saved '+(library.length===1?'mix':'mixes')+'</strong></div><p id="syncStatus">'+h(account.name)+'</p>';showConnection();
   drawMixes();
 }
 function drawMixes(){
-  $('list').innerHTML=library.map((x,i)=>'<div class="soundRow"><button class="pick" data-view="'+i+'"><span class="cover" style="background-image:url('+(art[x.visual]||art[0])+')">'+icon(x.format==='mp4'?'film':'play',18)+'</span><span class="details"><strong>'+h(x.name)+'</strong><small>'+h(x.format.toUpperCase())+' · '+time(x.seconds)+' · '+new Date(x.created).toLocaleDateString()+(x.folder?' · '+h(x.folder):'')+'</small></span></button>'+(connected()?'<button class="subbtn editMix" data-edit="'+i+'">Edit</button>':'')+'<button class="iconbtn download" data-out="'+i+'" title="Export a copy">'+icon('download')+'</button></div>').join('')||'<div class="welcome">'+icon('disc-3',38)+'<h2>Your library is ready</h2><p>Choose Save mix to keep the current track here.</p></div>';
+  $('list').innerHTML=library.map((x,i)=>'<div class="soundRow"><button class="pick" data-view="'+i+'"><span class="cover" style="background-image:url('+(art[x.visual]||art[0])+')">'+icon(x.format==='mp4'?'film':'play',18)+'</span><span class="details"><strong>'+h(x.name)+'</strong><small>'+h(x.format.toUpperCase())+' · '+time(x.seconds)+' · '+new Date(x.created).toLocaleDateString()+(x.folder?' · '+h(x.folder):'')+(x.restoring?' · Saving offline…':x.remoteOnly?' · Online only':account.transfers?' · Available offline':'')+'</small></span></button>'+(connected()?'<button class="subbtn editMix" data-edit="'+i+'">Edit</button>':'')+'<button class="iconbtn download" data-out="'+i+'" title="Export a copy">'+icon('download')+'</button></div>').join('')||'<div class="welcome">'+icon('disc-3',38)+'<h2>Your library is ready</h2><p>Choose Save mix to keep the current track here.</p></div>';
   page.querySelectorAll('[data-edit]').forEach(b=>b.onclick=()=>editMix(library[+b.dataset.edit]));
-  page.querySelectorAll('[data-out]').forEach(b=>b.onclick=()=>saveCopy(library[+b.dataset.out]));
+  page.querySelectorAll('[data-out]').forEach(b=>{
+    const x=library[+b.dataset.out];
+    if(x.remoteOnly){b.title=x.restoring?'Cancel offline copy':'Keep offline on this device';b.onclick=()=>changeAvailability(x)}
+    else b.onclick=()=>saveCopy(x);
+  });
   page.querySelectorAll('[data-view]').forEach(b=>b.onclick=async()=>{
+    if(library[+b.dataset.view].remoteOnly)return editMix(library[+b.dataset.view]);
     const x=library[+b.dataset.view];deck.pause();transport();refreshPlay();const url=await request('view',{file:x.file});
     const tag=x.format==='mp4'?'video':'audio';
     popup(x.name,'<'+tag+' id="record" controls autoplay playsinline src="'+h(url)+'"></'+tag+'>'+chip("copyOut","download","Export a copy","primary full"));
@@ -373,13 +406,7 @@ function drawMixes(){
   });
 }
 async function saveCopy(x){if(await request("copy",{file:x.file,name:x.name})){if(dialog.open)dialog.close();toast("Copy exported")}}
-if(native)setTimeout(()=>{
-  if(!account||!account.ready)request('announcement').then(data=>{
-    if(data?.announcement&&get('lastNotice','')!==data.announcement){
-      put('lastNotice',data.announcement);toast(data.announcement,11000);
-    }
-  }).catch(()=>{});
-},4000);
+// connection27.js handles maintenance notices, reachability and retries.
 if(native&&!mobile&&get('presence',false))request('presence',{enabled:true,client:discordApplicationId()}).catch(()=>{});
 if(native)request('session').then(v=>{
   if(!v||account)return;

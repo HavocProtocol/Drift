@@ -626,6 +626,7 @@ $("prefs").onclick = () => {
           '"></button></div>',
       )
       .join("") + performancePanel()+
+      '<p id="connection27" class="hint" role="status"></p><p class="hint" id="advice27"></p>'+
       (mobile ?
         '<h3>Phone controls</h3><div class="phoneTips">'+
         '<p><strong>Playback</strong>Swipe down while playing to pause, skip or seek. Tap the player to return to Drift.</p>'+
@@ -647,6 +648,7 @@ $("prefs").onclick = () => {
       '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button>',
   );
   bindPerformance();
+  connection27.paint();media27.advice();
   for (const [k] of opts)
     $(k).onclick = () => {
       const on = $(k).classList.toggle("on");
@@ -668,7 +670,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.6.0",
+      "Drift 2.7.0",
       '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -896,14 +898,18 @@ function busy(on) {
   for (let k of ["play", "export", "store", "open", "queue"])
     $(k).disabled = on || (!deck.buf && ["play", "export"].includes(k));
 }
-async function decodeTrack(track) {
+async function decodeTrack(track,confirmLarge=false) {
   let bytes;
-  if (track.file) bytes = await track.file.arrayBuffer();
+  const before=confirmLarge?media27.before:null;
+  if(track.file){
+    if(await media27.wave(track.file))return readWaveStream(new Response(track.file),before);
+    bytes=await track.file.arrayBuffer();
+  }
   else {
-    const url = track.url || (await request("decode", { key: track.key }));
+    const url = track.url || (await media27.nativeSource(track));
     const res = await fetch(url);
     if (!res.ok) throw Error("Could not read this audio file.");
-    if(!track.url&&res.body&&/\.wav(?:[?#]|$)/i.test(url))return readWaveStream(res);
+    if(!track.url&&res.body&&/\.wav(?:[?#]|$)/i.test(url))return readWaveStream(res,before);
     bytes = await res.arrayBuffer();
   }
   const buf = await deck.ctx.decodeAudioData(bytes);
@@ -921,7 +927,7 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
   let track = queue[idx];
   let notice = setTimeout(() => toast("Opening " + track.name + "…", 45000), 350);
   try {
-    const buf = await decodeTrack(track);
+    const buf = await decodeTrack(track,!restoring&&!autoplay);
     arrangements.delete(queue[index]);
     await deck.load(buf);beatMap=await backgroundMap(buf);
     editSource=audioEdit=null;$('editAudio').classList.remove('edited');
@@ -941,7 +947,7 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
     transport();
     return true;
   } catch (err) {
-    if(!restoring)fail(err);
+    if(!restoring&&err.name!=='AbortError')fail(err);
     return false;
   } finally {
     clearTimeout(notice);
@@ -1073,7 +1079,7 @@ let dust,
 function resize() {
   // Limit only the transparent live effects surface on small-memory high-DPI devices.
   dust = size($("dust"), previewCap());
-  meter = size($("meter"));
+  meter = size($("meter"),Math.max(1,previewCap()));
   const g = meter.ctx.createLinearGradient(0, meter.h, 0, 0);
   g.addColorStop(0, "#ddbdff");
   g.addColorStop(0.65, "#ffe8e9");
@@ -1162,6 +1168,7 @@ document.addEventListener("visibilitychange", () => {
 });
 let format = get("format", "mp3");
 function exportDialog(saveInside=false,batch=null,jobId=null) {
+  if(locked||loading||arrangementBusy)return;
   const t = queue[index],
     secs = renderLength(deck.buf, active());
   const names = saveInside?["mp3","mp4"]:["mp3","wav","flac","mp4","m4a",...(!mobile?["webm"]:[])];if(!names.includes(format))format="mp3";
@@ -1190,6 +1197,8 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
       (batch?"Export selected tracks":saveInside?"Save to library":"Choose where to save")+"</button>",
   );
   if(!saveInside&&!batch)batchButton();
+  if(batch)exports27.batchTools();
+  exports27.profiles(names);
   if(!saveInside&&native){
     inner.insertAdjacentHTML('beforeend','<div class="editPair"><button class="secondary" id="queueJob">Queue settings</button><button id="showJobs" class="secondary">Export queue · '+jobs().length+'</button></div>');
     $('queueJob').onclick=()=>{try{addJob(batch)}catch(err){toast(err.message)}};
@@ -1227,6 +1236,7 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
       }),
   );
   $("render").onclick = async () => {
+    if(locked||loading||arrangementBusy)return;
     if (!native) {
       fail(Error("Open the Drift desktop app to save mixes."));
       return;
@@ -1243,85 +1253,62 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
     }
     let opt;
     try{opt=outputOptions()}catch(err){$('estimate').textContent=err.message;return}
+    if(batch){
+      const job=queueSettings(tracks,opt);
+      const remember=shouldRemember()&&canRememberExports(tracks)&&(jobId||jobs().length<10);
+      if(remember){
+        if(jobId)dropJob(jobId);
+        saveJobs([...jobs(),job]);
+      }
+      put('format',format);
+      return runQueue([job],!!remember);
+    }
     $("render").disabled = true;
     const p = { ...active() };
     let cancelled = false;
+    locked=true;inner.inert=true;
     try {
-      await capacity(format,opt,renderLength({duration:opt.end-opt.start},p));
-      let ok = batch ? await request("batchBegin") : await request("target", { name: t.name, format,inside:saveInside,visual,...opt });
-      if (!ok) {
+      const secondsExpected=renderLength({duration:opt.end-opt.start},p);
+      let selected;
+      try{
+        await capacity(format,opt,secondsExpected);
+        selected=await request("target", { name: t.name, format,inside:saveInside,visual,...opt });
+      }finally{inner.inert=false}
+      if(!selected){
+        locked=false;
         $("render").disabled = false;
         return;
       }
       put("format", format);
-      locked = true;
       deck.pause();
       transport();
-      popup(
-        "Exporting " + format.toUpperCase(),
-        '<div class="row">' +
-          icon("loader-circle") +
-          '<strong id="status">Rendering effects</strong><small id="percent">0%</small></div><div class="bar"><div id="bar"></div></div><p>' +
-          '<span id="exportTitle">'+h(tracks[0].name)+'</span>' +
-          '</p><p class="hint" id="remaining">Estimating time…</p><div class="editPair"><button id="pauseJob" class="secondary">Pause</button><button id="cancel" class="secondary">Cancel export</button></div>',
-      );
-      $("dismiss").hidden = true;
-      $("dismiss").style.display = "none";
-      inner.querySelector(".row svg").classList.add("busy");
-      runningJob=jobControl();
-      $("cancel").onclick = () => {
-        runningJob?.resume();
-        cancelled = true;
-        $("cancel").disabled = true;
-        $("cancel").textContent = "Canceling…";
-        post("abort");
-      };
+      runningJob=exports27.begin(t.name,format.toUpperCase(),1,secondsExpected,()=>cancelled=true);
       const check = () => {
         if (cancelled) throw Error("Export canceled");
+        runningJob.check();
       };
       const parked = await deck.parkStretch();
       let file;
       try {
-        for(const [i,track] of tracks.entries()){
-          check();
-          const progress=(label,n)=>report(label,(i*100+n)/tracks.length);
-          $("exportTitle").textContent=(batch?(i+1)+" of "+tracks.length+" · ":"")+track.name;
-          progress("Opening track",0);
-          let buf=track===t?deck.buf:await decodeTrack(track);
-          if(!batch&&(opt.start>0||opt.end<buf.duration))buf=editedBuffer(buf,{start:opt.start,end:opt.end,fadeIn:0,fadeOut:0,cuts:[]});
-          if(batch)await capacity(format,opt,renderLength(buf,p));
-          await runningJob.step(check);
-          check();
-          if(batch&&!await request("target",{name:track.name,format,inside:false,visual,...opt}))throw Error("Cannot start this export.");
-          check();
-          const seconds=await renderTrack(buf,p,format,height,vertical,check,progress,outputSize,track,opt);
-          check();
-          await runningJob.step(check);
-          $('pauseJob').disabled=true;
-          progress("Encoding " + format.toUpperCase(),92);
-          file=await request("finish",{format,visual,height,spectrum,seconds,...opt});
-          $("pauseJob").disabled=false;
-          check();
-        }
+        check();
+        let buf=deck.buf;
+        if(opt.start>0||opt.end<buf.duration)buf=editedBuffer(buf,{start:opt.start,end:opt.end,fadeIn:0,fadeOut:0,cuts:[]});
+        await runningJob.step(check);
+        const seconds=await renderTrack(buf,p,format,height,vertical,check,report,outputSize,t,opt);
+        await runningJob.step(check);
+        $('pauseJob').disabled=true;
+        report("Encoding " + format.toUpperCase(),92);
+        file=await request("finish",{format,visual,height,spectrum,seconds,...opt});
+        check();
       } finally {
-        runningJob=null;
         if(parked)await deck.restoreStretch();
       }
       check();
-      if(batch){
-        report("Saving files",99);
-        $("cancel").hidden=true;
-        const savedBatch=await request("batchEnd");
-        if(savedBatch)exportNotice();
-        if(jobId&&savedBatch)dropJob(jobId);
-        locked=false;
-        dialog.close();
-        toast(savedBatch?tracks.length+" mixes exported":"Export canceled");
-        return;
-      }
+      const background=runningJob.stop('Saved');
       locked = false;
       if(jobId)dropJob(jobId);
       exportNotice();
+      if(background&&!saveInside)return;
       if(saveInside){dialog.close();librarySaved();navigate("shelf");toast("Saved to your library");return}
       if(mobile){dialog.close();toast("Export saved");return}
       popup(
@@ -1339,6 +1326,8 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
       $("done").onclick = () => dialog.close();
     } catch (err) {
       if(!cancelled)post("abort");
+      inner.inert=false;
+      runningJob?.stop(cancelled?'Canceled':'Failed');
       locked = false;
       if (cancelled) {
         dialog.close();
@@ -1348,7 +1337,10 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
   };
 }
 function report(label, n) {
-  runningJob?.status(n);
+  if(runningJob){
+    if(label==='Encoding video')n=runningJob.encoded(n);
+    runningJob.progress(n,label);
+  }
   if (!$("status")) return;
   if($("status").textContent!==label)$("status").textContent = label;
   if($("percent").textContent===Math.floor(n)+"%")return;

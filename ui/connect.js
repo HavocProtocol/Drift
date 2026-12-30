@@ -94,6 +94,7 @@ const community26=(()=>{
   }
   function accept(u,data){
     u.hubVersion=data.hubVersion||0;u.prefsRev=data.prefsRev||0;
+    u.communityVersion=data.communityVersion||0;
     if(data.announcement&&get('lastNotice','')!==data.announcement){
       put('lastNotice',data.announcement);toast(data.announcement,11000);
     }
@@ -133,6 +134,7 @@ const community26=(()=>{
     const enabled=!!get(syncKey(u),null);
     popup('Account & security','<div class="home26"><div class="cover26" id="banner26"><span id="pic26"></span></div>'+
       '<strong>'+h(u.name)+'</strong><p>'+size(d.used)+' of '+size(d.quota)+' used by mixes and projects</p><progress value="'+d.used+'" max="'+d.quota+'"></progress>'+
+      (Number.isFinite(d.projectBytes)?'<small>Projects · '+size(d.projectBytes)+' &nbsp; Mixes · '+size(d.used-d.projectBytes)+'</small>':'')+
       '<div class="editPair">'+btn('avatar26','Photo')+btn('chooseBanner','Banner')+'</div>'+btn('resetPic','Use Discord photo & clear banner','subbtn')+
       '<h3>Settings & favorites</h3><p>Sync your studio, scene and playback preferences, including scene captions. Opt in on each device. Private files, account access and presence stay local.</p>'+
       (enabled?btn('syncPrefs','Stop on this device'):(d.prefs?btn('pullPrefs','Use account settings & stay synced','primary'):'')+
@@ -209,7 +211,7 @@ const community26=(()=>{
     if(kind==='mix'&&!mixes.length)return toast('Save a mix to your library first.');
     const tip={profile:'Choose a public alias. Your private profile, photos and Discord ID stay separate.',preset:'Share the current effect settings without the track.',template:'Share the current built-in background and visual settings. Text, layers and personal media are excluded.',mix:'Anyone with the link can play or copy this mix. Choose a synced file. It will stay out of search.'};
     popup('Share '+kind,'<p>'+tip[kind]+'</p>'+field('title26',kind==='profile'?'Public name':'Public title')+
-      (kind==='profile'?field('bio26','Short public bio',160):'')+
+      (kind==='profile'?field('bio26','Short public bio',160)+(u.communityVersion>=2?field('genre27','Genre or style (optional)',48):''):'')+
       (kind==='mix'?'<label class="field">Mix<select id="source26">'+mixes.map((x,i)=>'<option value="'+i+'">'+h(x.name)+'</option>').join('')+'</select></label>':'')+
       '<label class="consentLine"><input type="checkbox" id="rights26"> I have permission to publish this and agree to public access after moderation.</label>'+
       btn('publish26','Submit for review','primary')+btn('back26','Cancel','subbtn'));
@@ -218,35 +220,112 @@ const community26=(()=>{
     wire('back26',()=>feed(u));
     wire('publish26',async()=>{
       const name=$('title26').value.trim();if(!name||!$('rights26').checked)throw Error('Enter a name and confirm permission.');
-      const fields=kind==='preset'?{p:params}:kind==='mix'?{file:mixes[+$('source26').value].file}:kind==='profile'?{bio:$('bio26').value}:
+      const fields=kind==='preset'?{p:params}:kind==='mix'?{file:mixes[+$('source26').value].file}:kind==='profile'?{bio:$('bio26').value,genre:$('genre27')?.value}:
         {look:{...look,caption:'',metadata:false},art:visual<7?visual:0,particles,cat:dancer,spectrum,react:reactive};
       await api(u,'publish',{kind,name,rights:true,...fields});await feed(u);toast('Submitted for review');
     });
   }
-  async function feed(u,filter='all',search=''){
-    const data=await api(u,'feed');
+  const stamp=ms=>Math.floor(ms/60000)+':'+String(Math.floor(ms/1000)%60).padStart(2,'0')+'.'+String(ms%1000).padStart(3,'0');
+  function mixLink(value){
+    const prefix=signInServer+'/share/';
+    const id=value.trim().slice(prefix.length);
+    if(!signInServer.startsWith('https://')||!value.trim().startsWith(prefix)||!/^[a-f0-9]{32}$/.test(id))
+      throw Error('Paste a full mix link from this Drift Home server.');
+    return id;
+  }
+  async function feedback(u,target,id,d){
+    const project=target==='project',item={target,id},result=await api(u,'feedback',item);
+    const refresh=()=>feedback(u,target,id,d),time=project?projects26.playhead(d):null;
+    const canWrite=project?result.rev===d.rev&&!d.dirty:!result.host;
+    const notes=result.notes||[];
+    if(!result.notes)throw Error('Feedback is unavailable for this link.');
+    const entry='<div class="editPair"><label class="field">Time in seconds<input id="seconds27" type="number" min="0" step=".001" max="'+
+      result.maxMs/1000+'" value="'+Math.min(time||0,result.maxMs)/1000+'"></label>'+
+      '<label class="field">Type<select id="kind27"><option value="comment">Comment</option><option value="suggestion">Suggestion</option></select></label></div>'+
+      (time!=null?btn('mark27','Use playhead','subbtn'):'')+field('message27','Message',400)+btn('send27','Send feedback','primary');
+    popup('Feedback','<div class="home26"><strong>'+h(project?d.name:result.name)+'</strong><p>'+
+      (project?'Revision '+result.rev+' · Shared only with the current editor and owner. Ending access clears this conversation.':
+       result.host?'You can reply privately to each listener. Unpublishing the link removes its feedback.':
+       'Only you and the creator can see your feedback and their reply. Listen using the shared link and enter the time here.')+'</p>'+
+      (canWrite?entry:project?'<p>Wait for the current revision to sync before commenting.</p>':'')+
+      '<div class="editPair">'+btn('refresh27','Refresh')+btn('back27',project?'Project':'Community')+'</div>'+
+      '<div class="notes27">'+notes.map((n,i)=>'<article><small>'+h(n.mine?'You':n.owner?'Owner':project?'Editor':'Listener')+
+        ' · '+h(n.kind)+(n.rev?' · Revision '+n.rev:'')+' · '+h(new Date(n.at).toLocaleString())+'</small>'+
+        (time!=null&&n.rev===d.rev?'<button id="seek27'+i+'">Go to '+stamp(n.ms)+'</button>':'<strong>'+stamp(n.ms)+'</strong>')+
+        (n.done?'<small>Resolved</small>':'')+'<p>'+h(n.message)+'</p>'+
+        (n.reply?'<small>Creator reply</small><p>'+h(n.reply)+'</p>':'')+
+        (result.host||project?'<button id="done27'+i+'">'+(n.done?'Reopen':'Resolve')+'</button>':'')+
+        (!project&&result.host&&!n.mine?'<button id="reply27'+i+'">'+(n.reply?'Edit reply':'Reply')+'</button>':'')+
+        (result.host||n.mine?'<button id="erase27'+i+'">Delete</button>':'')+'</article>').join('')+
+        (notes.length?'':'<p>No feedback yet.</p>')+'</div></div>');
+    wire('refresh27',refresh);
+    wire('back27',()=>project?projects26.details(d):feed(u));
+    wire('mark27',()=>$('seconds27').value=Math.min(projects26.playhead(d)||0,result.maxMs)/1000);
+    wire('send27',async()=>{
+      const text=$('message27').value.trim(),seconds=$('seconds27'),ms=Math.round(seconds.valueAsNumber*1000);
+      if(!text||!Number.isSafeInteger(ms)||ms<0||ms>result.maxMs)throw Error('Enter a message and time up to '+stamp(result.maxMs)+'.');
+      await api(u,'note',{...item,kind:$('kind27').value,text,ms,rev:result.rev});await refresh();
+    });
+    notes.forEach((n,i)=>{
+      const note=n.id;
+      wire('seek27'+i,()=>projects26.jump(d,n.ms));
+      wire('done27'+i,async()=>{await api(u,'resolve',{...item,note,done:!n.done});await refresh()});
+      wire('erase27'+i,()=>{
+        popup('Delete feedback?','<p>This removes the note and any reply.</p>'+btn('delete27','Delete','secondary')+btn('cancel27','Cancel','subbtn'));
+        wire('delete27',async()=>{await api(u,'eraseNote',{...item,note});await refresh()});wire('cancel27',refresh);
+      });
+      wire('reply27'+i,()=>{
+        popup('Private reply','<p>'+h(n.message)+'</p>'+field('answer27','Reply to listener',400,n.reply||'')+
+          btn('submitReply27','Save reply','primary')+btn('cancel27','Cancel','subbtn'));
+        wire('submitReply27',async()=>{await api(u,'reply',{...item,note,text:$('answer27').value.trim()});await refresh()});
+        wire('cancel27',refresh);
+      });
+    });
+  }
+  function submissionHistory(rows){
+    return '<details><summary>Submission history · '+rows.length+'</summary><div class="notes27">'+
+      (rows.map(p=>'<article><small>'+h(new Date(p.at).toLocaleString())+' · '+h(p.kind)+'</small>'+
+        '<strong>'+h(p.name)+' · '+h(p.status)+'</strong>'+(p.reason?'<p>'+h(p.reason)+'</p>':'')+'</article>').join('')||'<p>No submissions yet.</p>')+
+      '</div></details>';
+  }
+  async function feed(u,filter='all',search='',creator=''){
+    const data=await api(u,'feed'),modern=u.communityVersion>=2;
+    const invite=document.querySelector('meta[name="discord-invite"]')?.content||'';
+    const configured=/^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/.test(invite);
+    if(creator){
+      const entry=await api(u,'creator',{id:creator});
+      data.posts=[entry.profile,...entry.posts];
+    }
     const profile=data.mine.find(x=>x.kind==='profile');
-    popup('Community','<div class="home26"><p>Discover free presets and visuals. Only reviewed posts appear here.</p>'+
+    popup(creator?'Creator profile':'Community','<div class="home26">'+
+      (creator?btn('discover27','Back to discovery','subbtn'):'<p>Discover free presets and visuals. Only reviewed posts appear here.</p>')+
       '<div class="editPair"><input type="search" id="find26" aria-label="Search community" placeholder="Search…">'+
       '<select id="filter26" aria-label="Show"><option value="all">Discover</option><option value="preset">Presets</option><option value="template">Visuals</option><option value="profile">Creators</option><option value="following">Following</option><option value="favorite">Favorites</option></select></div>'+
       '<div id="results26"></div><details><summary>My posts &amp; links · '+data.mine.length+'</summary><div id="my26"></div></details>'+
+      (modern?submissionHistory(data.history||[])+
+        '<details><summary>Mix feedback</summary>'+field('mixLink27','Paste a Drift mix link',240)+btn('mixFeedback27','Open feedback')+'</details>':'')+
       (profile?'<div class="editPair">'+btn('sharePreset','Share preset')+btn('shareTemplate','Share visual')+'</div>'+btn('shareMix','Create mix link','primary'):btn('create26','Create a public profile','primary'))+
       '<details><summary>Join a shared project</summary><p>Accept only a trusted creator’s invitation. Both editors can change the latest revision, including any bundled files. The owner controls access. Local copies may remain.</p>'+
       field('invite26','Private invitation code',32)+btn('join26','Accept & sync project')+'</details>'+
-      '<p>Copy a link to share in Discord. The community server invite is coming soon.</p></div>');
+      (configured?btn('discordInvite27','Join the official Drift Discord'):'<small>The official Discord invite is unavailable.</small>')+'</div>');
+    wire('discordInvite27',()=>request('discordInvite',{data:invite}));
+    wire('discover27',()=>feed(u));
+    wire('mixFeedback27',()=>feedback(u,'mix',mixLink($('mixLink27').value)));
     const has=(kind,id)=>data.reactions.some(x=>x.kind===kind&&x.id===id);
     function render(){
       const el=$('results26');
       const rows=data.posts.filter(p=>(filter==='all'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
-        (p.name+' '+p.author).toLowerCase().includes(search.toLowerCase()));
+        (p.name+' '+p.author+' '+(p.genre||'')+' '+(p.bio||'')).toLowerCase().includes(search.toLowerCase()));
       el.innerHTML=rows.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.author)+'</small><strong>'+h(p.name)+'</strong>'+
-        (p.bio?'<p>'+h(p.bio)+'</p>':'')+'<div>'+
+        (p.bio?'<p>'+h(p.bio)+'</p>':'')+(p.kind==='profile'&&modern?'<small>'+(p.genre?h(p.genre)+' · ':'')+p.followers+' followers</small>':'')+'<div>'+
+        (modern&&!creator?'<button id="creator27'+i+'">View creator</button>':'')+
         (p.kind!=='profile'?'<button id="use'+i+'">Apply</button>':'')+
         '<button aria-label="Like" aria-pressed="'+has('like',p.id)+'" id="like'+i+'">'+(has('like',p.id)?'♥':'♡')+' '+p.likes+'</button><button id="favorite'+i+'">'+(has('favorite',p.id)?'Saved':'Favorite')+'</button>'+
         '<button id="follow'+i+'">'+(has('follow',p.creator)?'Following':'Follow')+'</button><button id="share'+i+'">Share</button><button id="flag'+i+'">Report</button></div></article>').join('')||'<p>No matching posts yet.</p>';
       rows.forEach((p,i)=>{
+        wire('creator27'+i,()=>feed(u,'all','',p.creator));
         for(const kind of ['like','favorite','follow'])wire(kind+i,async()=>{
-          await api(u,'react',{kind,id:kind==='follow'?p.creator:p.id});await feed(u,filter,search);
+          await api(u,'react',{kind,id:kind==='follow'?p.creator:p.id});await feed(u,filter,search,creator);
         });
         wire('share'+i,()=>share(p.id));
         wire('flag'+i,()=>{
@@ -263,11 +342,15 @@ const community26=(()=>{
     $('filter26').value=filter;$('find26').value=search;
     $('filter26').onchange=e=>{filter=e.target.value;render()};
     $('find26').oninput=e=>{search=e.target.value;render()};render();
-    $('my26').innerHTML=data.mine.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.status)+'</small><strong>'+h(p.name)+'</strong>'+
-      (p.status==='live'&&profile?.status==='live'?'<button id="link26'+i+'">Share</button>':'')+
+    $('my26').innerHTML=data.mine.map((p,i)=>'<article><small>'+h(p.kind)+' · '+
+      h(p.status==='live'&&profile?.status!=='live'?'Waiting for profile approval':p.status)+
+      (p.created?' · '+h(new Date(p.created).toLocaleDateString()):'')+'</small><strong>'+h(p.name)+'</strong>'+
+      (p.status==='live'&&profile?.status==='live'?'<button id="link26'+i+'">Share</button>'+
+        (modern&&p.kind==='mix'?'<button id="feedback27'+i+'">Feedback · '+p.pendingNotes+' open</button>':''):'')+
       '<button id="remove26'+i+'">Unpublish</button></article>').join('')||'<p>Your account is private.</p>';
     data.mine.forEach((p,i)=>{
       wire('link26'+i,()=>share(p.id));
+      wire('feedback27'+i,()=>feedback(u,'mix',p.id));
       wire('remove26'+i,()=>{
         popup('Stop sharing?','<p>'+(p.kind==='profile'?'This removes your public profile and all your public posts and links.':'This disables the link. Your private files stay in your library.')+' Existing copies cannot be recalled.</p>'+btn('stopPublic','Unpublish'));
         wire('stopPublic',async()=>{await api(u,'unpublish',{id:p.id});await feed(u)});
@@ -281,12 +364,19 @@ const community26=(()=>{
   }
   function collaboration(d){
     if(!d.cloud||!d.rev||!account?.hubVersion)return '';
-    return '<p>'+(d.guest?'You are editing a shared copy. Changes sync to its owner.':'Invite one editor to change this synced project, including bundled files. A new invite replaces previous access.')+'</p>'+
+    const shared=d.guest||account.sharedProjects?.includes(d.id);
+    return '<p>'+(d.guest?'You are editing a shared copy. Changes sync to its owner.':'Invite one editor to change this synced project, including bundled files. A new invitation replaces access and clears feedback.')+'</p>'+
+      (shared&&account.communityVersion>=2?btn('projectNotes27','Comments & suggestions'):'')+
       (d.guest?'':btn('inviteEditor','Create private invitation'))+btn('endEdit',d.guest?'Leave shared project':'Revoke editor access','subbtn');
   }
   function bindCollab(u,d){
+    wire('projectNotes27',()=>feedback(u,'project',d.id,d));
     wire('inviteEditor',async()=>showLink('Invite editor',(await api(u,'invite',{id:d.id})).invite,true));
-    wire('endEdit',async()=>{await api(u,'close',{id:d.id});dialog.close();queueHome();toast('Collaboration ended')});
+    wire('endEdit',()=>{
+      popup('End collaboration?','<p>This clears shared feedback. Local project copies stay on each device.</p>'+btn('leave27','End collaboration')+btn('back27','Cancel','subbtn'));
+      wire('leave27',async()=>{await api(u,'close',{id:d.id});dialog.close();queueHome();toast('Collaboration ended')});
+      wire('back27',()=>projects26.details(d));
+    });
   }
   function bind(u){
     wire('tools26',()=>tools(u));wire('public26',()=>feed(u));

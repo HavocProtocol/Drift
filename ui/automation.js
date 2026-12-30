@@ -73,7 +73,7 @@ function mixer26(input={}){
 async function stretch26(a,buf){
   if(!(a.pitch||a.speed&&a.speed!==1||a.keys?.pitch?.length||a.keys?.speed?.length))return {clip:a,buf};
   const duration=span25(a),ctx=new OfflineAudioContext(2,Math.ceil(SR*duration),SR);
-  const start=Math.floor(a.from*SR),frames=Math.min(buf.length-start,Math.ceil((a.to-a.from)*SR));
+  const start=Math.floor(a.from*SR)-media27.offset(buf),frames=Math.min(buf.length-start,Math.ceil((a.to-a.from)*SR));
   const node=await makeStretch(ctx,null);
   try{
     const data=Array.from({length:2},(_,i)=>buf.getChannelData(Math.min(i,buf.numberOfChannels-1)).slice(start,start+frames));
@@ -144,7 +144,7 @@ function dynamics26(ctx,a,src,buf,active,buffers){
     for(let i=0;i<n;i++){
       const pos=a.start+d*i/n-clip.start;
       if(pos>=0&&pos<duration){
-        const start=Math.floor((clip.from+pos*(clip.to-clip.from)/duration)*SR);
+        const start=Math.floor((clip.from+pos*(clip.to-clip.from)/duration)*SR)-media27.offset(source);
         let sum=0;
         for(let j=start;j<start+441;j+=3){
           const v=(samples[j]||0)-(high?samples[j-1]||0:0);sum+=v*v;

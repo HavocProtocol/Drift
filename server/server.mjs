@@ -1,5 +1,6 @@
 // Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
 import {features} from './features.mjs';
+import {phoneProbe,serviceMonitor} from './health.mjs';
 import http from 'node:http';
 import {workspace} from './workspace.mjs';
 import {memberships} from './membership.mjs';
@@ -77,7 +78,7 @@ export function createReadinessServer(directory){
 }
 
 export function createService({directory,adminKey,adminKeySha256,applicationId,origin,quota=2048*MiB,maximum=512*MiB,
-  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false,automaticBackups=false}){
+  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false,automaticBackups=false,routeProbe=null}){
   if(!idPattern.test(applicationId))throw Error('Set the Drift public application ID.');
   if(adminKeySha256!==undefined){
     if(adminKey!==undefined||typeof adminKeySha256!=='string'||!/^[a-f0-9]{64}$/.test(adminKeySha256))
@@ -104,13 +105,30 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const insert=query('INSERT INTO items(owner,file,name,format,visual,created,seconds,size,sha256) VALUES(?,?,?,?,?,?,?,?,?)');
   const summaryRows=query('SELECT a.owner AS id,a.name,a.plan,a.joined,a.seen,count(i.file) AS mixes,coalesce(sum(i.size),0) AS bytes FROM accounts a LEFT JOIN items i ON i.owner=a.owner GROUP BY a.owner ORDER BY a.seen DESC');
   // Only one process owns this directory. Remove only abandoned upload fragments.
+  // Checkpoints are scoped to the authenticated owner and never appear in items,
+  // shares or backups. The file length is the authoritative resume position.
+  function checkpoints(owner){
+    const folder=path.join(content,owner),parts=[];
+    if(!fs.existsSync(folder))return parts;
+    for(const name of fs.readdirSync(folder)){
+      const match=/^([a-f0-9]{32}\.mp[34])\.(\d{1,12})\.([a-f0-9]{64})\.resume$/.exec(name);
+      if(!match)continue;
+      const file=match[1],size=Number(match[2]),sha256=match[3];
+      const part=path.join(folder,name),stat=fs.statSync(part),done=stat.size;
+      if(!done||done>=size||size>maximum||now()-stat.mtimeMs>86400000||item.get(owner,file)){
+        if(!busy.has(owner))fs.rmSync(part,{force:true});
+      }else parts.push({file,size,sha256,done});
+    }
+    return parts;
+  }
+  const sessions=new Map(), busy=new Set(), budgets=new Map();
   for(const entry of fs.readdirSync(content,{withFileTypes:true})){
     if(!entry.isDirectory()||!idPattern.test(entry.name))continue;
+    checkpoints(entry.name);
     for(const n of fs.readdirSync(path.join(content,entry.name))){
       if(/^[a-f0-9]{32}\.(mp3|mp4)\.part$/.test(n))fs.rmSync(path.join(content,entry.name,n),{force:true});
     }
   }
-  const sessions=new Map(), busy=new Set(), budgets=new Map();
   // Private, authenticated long polls carry no account data. A committed upload
   // wakes the dashboard, which then fetches the current totals with its own session.
   let revision=0,hub;
@@ -131,6 +149,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     res.once('close',finish);
     watchers.add(wake);
   }
+  const monitor=serviceMonitor({now,probe:routeProbe,alert:(name,state)=>console.warn('Drift HTTPS check',name,state)});
   const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
     membership.clean();work.expire();hub.sample();
     db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
@@ -160,8 +179,13 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     return {owner:s.owner,key};
   }
   async function save(req,res,owner,file){
-    const size=Number(req.headers['content-length']);
+    const n=Number(req.headers['content-length']),resume=req.headers['x-drift-size']!==undefined;
+    const size=resume?Number(req.headers['x-drift-size']):n;
+    const offset=resume?Number(req.headers['x-drift-offset']):0;
+    const source=req.headers['x-drift-source'];
     check(Number.isSafeInteger(size)&&size>0,'Require Content-Length.');
+    check(Number.isSafeInteger(offset)&&offset>=0&&Number.isSafeInteger(n)&&
+      (source?resume&&filename.test(source)&&!n&&!offset:n>0&&offset+n<=size),'Invalid transfer range.');
     if(size>maximum)fail(413,'Mix exceeds the configured file size limit.');
     const m=readMeta(req.headers['x-drift-meta'],file,size);
     const digest=req.headers['x-drift-sha256'];
@@ -173,23 +197,57 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       if(known.sha256!==digest||known.size!==size)fail(409,'This mix already exists with different contents.');
       req.resume();return json(res,{added:false});
     }
-    const used=usage.get(owner);
-    if(used.bytes+work.studioUsage(owner)+size>work.limit(owner)||used.count>=5000)fail(413,'Account storage limit reached.');
+    const used=usage.get(owner),parts=checkpoints(owner);
+    const prior=parts.find(p=>p.file===file);
+    if(resume&&((prior?.done||0)!==offset||prior&&(prior.sha256!==digest||prior.size!==size)))
+      fail(409,'Read the current upload offset.');
+    const other=parts.filter(p=>p!==prior);
+    if(used.bytes+work.studioUsage(owner)+size+other.reduce((sum,p)=>sum+p.done,0)>work.limit(owner)||used.count>=5000)
+      fail(413,'Account storage limit reached.');
+    if(offset+n<size&&!source&&other.length>=8)fail(409,'Finish another recording first.');
     const stat=fs.statfsSync(directory);
-    if(stat.bavail*stat.bsize<reserve+reserved+size)fail(507,'Insufficient free storage on the server.');
+    if(stat.bavail*stat.bsize<reserve+reserved+size-offset)fail(507,'Insufficient free storage on the server.');
     const folder=path.join(content,owner);
     fs.mkdirSync(folder,{recursive:true,mode:0o700});
-    const dest=path.join(folder,file),temp=dest+'.part';
-    busy.add(owner);reserved+=size;
+    const dest=path.join(folder,file),temp=resume&&!source?dest+'.'+size+'.'+digest+'.resume':dest+'.part';
+    const original=source&&item.get(owner,source);
+    if(source&&(!original||original.sha256!==digest||original.size!==size||original.format!==m.format))
+      fail(409,'Source recording unavailable.');
+    busy.add(owner);reserved+=size-offset;
+    let keep=false;
     let length=0,head=Buffer.alloc(0);
     const sha=createHash('sha256');
     try{
-      const meter=new Transform({transform(chunk,enc,done){
+      function measure(chunk){
         length+=chunk.length;sha.update(chunk);
         if(head.length<16)head=Buffer.concat([head,chunk.subarray(0,16-head.length)]);
-        done(null,chunk);
-      }});
-      await pipeline(req,meter,fs.createWriteStream(temp,{flags:'wx',mode:0o600,flush:true}));
+      }
+      if(source){
+        // Reuse immutable content only within this account. Metadata and deletion
+        // remain independent and logical bytes still count against the quota.
+        const src=path.join(folder,source);
+        try{fs.linkSync(src,temp)}
+        catch(err){
+          if(!['EPERM','EACCES','ENOTSUP','ENOSYS','EMLINK','EXDEV'].includes(err.code))throw err;
+          await fs.promises.copyFile(src,temp,fs.constants.COPYFILE_EXCL);
+        }
+      }else{
+        const meter=new Transform({transform(chunk,enc,done){
+          if(!resume)measure(chunk);
+          done(null,chunk);
+        }});
+        try{
+          await pipeline(req,meter,fs.createWriteStream(temp,{flags:offset?'a':'wx',mode:0o600,flush:true}));
+        }catch(err){
+          if(offset&&fs.existsSync(temp)){fs.truncateSync(temp,offset);keep=true}
+          throw err;
+        }
+        if(resume){
+          check(fs.statSync(temp).size===offset+n,'Incomplete upload.');
+          if(offset+n<size){keep=true;return json(res,{done:offset+n},202)}
+        }
+      }
+      if(resume)for await(const chunk of fs.createReadStream(temp))measure(chunk);
       check(length===size&&sha.digest('hex')===digest,'Incomplete or corrupt upload.');
       check(looksLikeMedia(head,m.format),'Unsupported media.');
       // A crash after rename but before INSERT can leave one complete orphan. Never replace it.
@@ -204,8 +262,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       storageChanged();
       json(res,{added:true,bytes},201);
     }finally{
-      reserved-=size;busy.delete(owner);
-      fs.rmSync(temp,{force:true});
+      reserved-=size-offset;busy.delete(owner);
+      if(!keep)fs.rmSync(temp,{force:true});
     }
   }
 
@@ -229,7 +287,10 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         // The native clients do not send an Origin. No browser access is required here.
         if(req.headers.origin!==undefined)fail(403,'Wrong origin.');
       }else if(req.headers.origin && req.headers.origin!==origin)fail(403,'Wrong origin.');
-      if(method==='GET'&&uri==='/healthz')return json(res,{status:'ok'});
+      if(method==='GET'&&uri==='/healthz'){
+        res.setHeader('X-Drift-Service',clientOnly?'client':'private');
+        return json(res,{status:'ok'});
+      }
       if(!clientOnly&&method==='GET'&&routes.has(uri)){
         const [file,type]=routes.get(uri);
         const packaged=path.join(HERE,'public',file);
@@ -297,7 +358,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(method==='GET'&&uri==='/admin/accounts'){
           membership.clean();
           const stat=fs.statfsSync(directory);
-          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup:backups.status(),operations:hub.operations()});
+          const backup=backups.status(),service=monitor.report(backup,stat.bavail*stat.bsize,reserve);
+          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup,service,operations:hub.operations()});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
@@ -343,7 +405,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(result.documents)Object.assign(result,hub.metadata(owner));
         return json(res,result);
       }
-      if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),deleted:work.deleted(owner),quota:work.limit(owner),maximum});
+      if(method==='GET'&&uri==='/v1/items')return json(res,{items:list.all(owner),deleted:work.deleted(owner),quota:work.limit(owner),maximum,
+        transferVersion:1,partial:checkpoints(owner)});
       const name=uri.startsWith('/v1/items/')?uri.slice(10):'';
       if(!filename.test(name))fail(404,'No such mix.');
       if(method==='PUT')return await save(req,res,owner,name);
@@ -352,9 +415,17 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
         if(!record)fail(404,'No such mix.');
         const dest=path.join(content,owner,name);
         if(fs.statSync(dest).size!==record.size)fail(503,'File requires repair.');
-        res.writeHead(200,{'Content-Length':record.size,'Content-Type':'application/octet-stream',
+        const range=req.headers.range;
+        let start=0,end=record.size-1;
+        if(range!==undefined){
+          const match=/^bytes=(\d{1,12})-(\d{0,12})$/.exec(range);
+          if(match){start=Number(match[1]);if(match[2])end=Math.min(end,Number(match[2]))}
+          if(!match||start>end){res.setHeader('Content-Range','bytes */'+record.size);fail(416,'Invalid media range.')}
+          res.setHeader('Content-Range','bytes '+start+'-'+end+'/'+record.size);
+        }
+        res.writeHead(range?206:200,{'Accept-Ranges':'bytes','Content-Length':end-start+1,'Content-Type':'application/octet-stream',
           'X-Drift-SHA256':record.sha256,'Content-Disposition':'attachment'});
-        return await pipeline(fs.createReadStream(dest),res);
+        return await pipeline(fs.createReadStream(dest,{start,end}),res);
       }
       fail(405,'Unsupported operation.');
     }catch(err){
@@ -372,7 +443,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   }
   server.backups=backups;
   if(automaticBackups)backups.start();
-  const finish=()=>{backups.stop();sessions.clear();db.close()};
+  server.monitor=monitor;
+  const finish=()=>{monitor.stop();backups.stop();sessions.clear();db.close()};
   server.on('close',()=>{
     if(server.clientApi?.listening)server.clientApi.close(finish);
     else finish();
@@ -439,6 +511,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     throw Error('DRIFT_CLIENT_PORT must be a distinct unprivileged port.');
   const instance=staging?createReadinessServer(e.DRIFT_DATA_DIR||''):createService({directory:e.DRIFT_DATA_DIR||'',adminKey:e.DRIFT_ADMIN_KEY,adminKeySha256:e.DRIFT_ADMIN_KEY_SHA256,
     origin:e.DRIFT_ORIGIN,applicationId:cfg.applicationId,enableClientApi:clientPort!==null,automaticBackups:true,
+    routeProbe:clientPort!==null&&e.DRIFT_ROUTE_CHECKS!=='off'?phoneProbe(e.DRIFT_ORIGIN):null,
     quota:Number(e.DRIFT_ACCOUNT_MIB||2048)*MiB,maximum:Number(e.DRIFT_FILE_MIB||512)*MiB,
     reserve:Number(e.DRIFT_RESERVE_MIB||512)*MiB});
   instance.listen(port,'127.0.0.1',()=>{
@@ -448,6 +521,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
       try{
         await checkClientListener(instance.clientApi);
         console.log('Drift client API ready on separate loopback port. Admin routes excluded and login required.');
+        instance.monitor.start();
       }catch{
         console.error('Client check failed. Client listener stopped.');
         instance.clientApi.close();instance.clientApi.closeAllConnections();

@@ -65,8 +65,15 @@ export function features({db,work,now,changed,content,budget}){
     'posts(id TEXT PRIMARY KEY,owner '+fk+',kind TEXT,name TEXT,value TEXT,file TEXT,status TEXT,created INTEGER,FOREIGN KEY(owner,file) REFERENCES items(owner,file) ON DELETE CASCADE)',
     'reactions(owner '+fk+',id TEXT REFERENCES posts(id) ON DELETE CASCADE,kind TEXT,PRIMARY KEY(owner,id,kind))',
     'flags(id TEXT REFERENCES posts(id) ON DELETE CASCADE,reason TEXT,n INTEGER,PRIMARY KEY(id,reason))',
-    'partners(owner '+fk+',id TEXT,invite TEXT UNIQUE,expires INTEGER,guest '+fk+',PRIMARY KEY(owner,id),UNIQUE(guest,id),FOREIGN KEY(owner,id) REFERENCES studios(owner,id) ON DELETE CASCADE)'
+    'partners(owner '+fk+',id TEXT,invite TEXT UNIQUE,expires INTEGER,guest '+fk+',PRIMARY KEY(owner,id),UNIQUE(guest,id),FOREIGN KEY(owner,id) REFERENCES studios(owner,id) ON DELETE CASCADE)',
+    'moderation(seq INTEGER PRIMARY KEY,owner '+fk+',id TEXT,name TEXT,kind TEXT,status TEXT,reason TEXT,at INTEGER)',
+    'feedback(id TEXT PRIMARY KEY,host '+fk+',author '+fk+',project TEXT,mix TEXT REFERENCES posts(id) ON DELETE CASCADE,rev INTEGER,ms INTEGER,kind TEXT,message TEXT,at INTEGER,done INTEGER DEFAULT 0,reply TEXT,'+
+      'CHECK((project IS NULL)!=(mix IS NULL)),FOREIGN KEY(host,project) REFERENCES partners(owner,id) ON DELETE CASCADE)'
   ].map(t=>'CREATE TABLE IF NOT EXISTS '+t+';').join(''));
+  db.exec('CREATE INDEX IF NOT EXISTS feedback_target ON feedback(host,project,mix);'+
+    'CREATE INDEX IF NOT EXISTS feedback_mix ON feedback(mix,done);'+
+    'CREATE INDEX IF NOT EXISTS moderation_creator ON moderation(owner,seq);'+
+    'CREATE INDEX IF NOT EXISTS reaction_totals ON reactions(id,kind);');
   const config=()=>JSON.parse(q("SELECT value FROM config WHERE name='operations'").get()?.value||'{}');
   const today=()=>Math.floor(now()/day)*day;
   const active=()=>{if(config().maintenance)throw Object.assign(Error('Drift Home is under maintenance.'),{status:503})};
@@ -113,12 +120,22 @@ export function features({db,work,now,changed,content,budget}){
       platforms:q('SELECT platform,version,count(DISTINCT owner) n FROM activity WHERE platform!=\'Login\' AND date>=? GROUP BY platform,version ORDER BY n DESC LIMIT 40').all(today()-29*day),
       growth:q('SELECT * FROM daily ORDER BY date').all(),
       failures:q('SELECT * FROM failures ORDER BY date DESC LIMIT 40').all(),
+      moderation:history(),
       posts:q("SELECT id,kind,name,value,status,created,(SELECT group_concat(reason||' × '||n) FROM flags WHERE id=p.id) reports FROM posts p ORDER BY reports IS NULL,status='pending' DESC,created DESC LIMIT 100").all()};
   }
-  function remove(p){
-    if(p.kind==='profile')q('DELETE FROM posts WHERE owner=?').run(p.owner);
-    else q('DELETE FROM posts WHERE id=?').run(p.id);
-    changed();
+  function history(owner){
+    return q('SELECT id,name,kind,status,reason,at FROM moderation'+(owner?' WHERE owner=?':'')+' ORDER BY seq DESC LIMIT 100').all(...(owner?[owner]:[]));
+  }
+  function record(p,status,reason=''){
+    q('INSERT INTO moderation(owner,id,name,kind,status,reason,at) VALUES(?,?,?,?,?,?,?)').run(p.owner,p.id,p.name,p.kind,status,reason,now());
+    q('DELETE FROM moderation WHERE owner=? AND seq IN (SELECT seq FROM moderation WHERE owner=? ORDER BY seq DESC LIMIT -1 OFFSET 100)').run(p.owner,p.owner);
+  }
+  function remove(p,status='withdrawn',reason=''){
+    if(p.kind==='profile'){
+      for(const row of q('SELECT * FROM posts WHERE owner=? AND id!=?').all(p.owner,p.id))record(row,status,'Profile '+status);
+      q('DELETE FROM posts WHERE owner=?').run(p.owner);
+    }else q('DELETE FROM posts WHERE id=?').run(p.id);
+    record(p,status,reason);
   }
   function manage(cmd){
     if(cmd?.op==='settings'){
@@ -126,9 +143,11 @@ export function features({db,work,now,changed,content,budget}){
     }else{
       check(typeof cmd?.id==='string');
       const p=q('SELECT * FROM posts WHERE id=?').get(cmd?.id||'');check(p,404);
-      if(cmd.op==='remove')remove(p);
+      const reason=label(cmd.reason||'',160);
+      if(cmd.op==='remove')remove(p,'removed',reason);
       else{
         check(cmd.op==='approve');
+        record(p,p.status==='live'?'reviewed':'approved',reason);
         q("UPDATE posts SET status='live' WHERE id=?").run(p.id);
         q('DELETE FROM flags WHERE id=?').run(p.id);
       }
@@ -136,13 +155,19 @@ export function features({db,work,now,changed,content,budget}){
     changed();return {ok:true};
   }
   const publicRows=" FROM posts p JOIN posts a ON p.owner=a.owner AND a.kind='profile' AND a.status='live' LEFT JOIN controls c ON c.owner=p.owner WHERE p.status='live' AND coalesce(c.suspended,0)=0";
-  function feed(owner='',id=''){
-    const rows=q("SELECT p.id,p.kind,p.name,p.value,a.name author,a.id creator,(SELECT count(*) FROM reactions WHERE id=p.id AND kind='like') likes"+publicRows+
-      (id?' AND p.id=?':" AND p.kind!='mix'")+" ORDER BY p.created DESC LIMIT 200").all(...(id?[id]:[]));
+  function feed(owner='',id='',creator=''){
+    const rows=q("SELECT p.id,p.kind,p.name,p.value,a.name author,a.id creator,(SELECT count(*) FROM reactions WHERE id=p.id AND kind='like') likes,"+
+      "(SELECT count(*) FROM reactions WHERE id=a.id AND kind='follow') followers"+publicRows+
+      (id?' AND p.id=?':" AND p.kind!='mix'"+(creator?' AND a.id=?':''))+" ORDER BY p.created DESC LIMIT 200").all(...(id||creator?[id||creator]:[]));
     const posts=rows.map(({value,...p})=>({...p,...JSON.parse(value)}));
     if(!owner)return {posts};
-    return {posts,mine:q('SELECT name,id,status,kind FROM posts WHERE owner=? ORDER BY created DESC').all(owner),
-      reactions:q('SELECT id,kind FROM reactions WHERE owner=?').all(owner)};
+    return {posts,mine:q('SELECT name,id,status,kind,created,(SELECT count(*) FROM feedback WHERE mix=p.id AND done=0) pendingNotes FROM posts p WHERE owner=? ORDER BY created DESC').all(owner),
+      history:history(owner),reactions:q('SELECT id,kind FROM reactions WHERE owner=?').all(owner)};
+  }
+  function creatorPage(id){
+    check(id);
+    const profile=feed('',id).posts[0];check(profile?.kind==='profile',404);
+    return {profile,posts:feed('','',id).posts.filter(p=>p.kind!=='profile')};
   }
   function publish(owner,c){
     check(c.rights===true&&['profile','template','mix','preset'].includes(c.kind));
@@ -151,7 +176,7 @@ export function features({db,work,now,changed,content,budget}){
     const id=uid();
     let value={},file=null;
     if(c.kind==='profile'){
-      check(!profile,409);value.bio=label(c.bio||'',160);
+      check(!profile,409);value.bio=label(c.bio||'',160);value.genre=label(c.genre||'',48);
     }else{
       check(profile);
       check(q('SELECT count(*) n FROM posts WHERE owner=?').get(owner).n<51,429);
@@ -167,6 +192,7 @@ export function features({db,work,now,changed,content,budget}){
       }
     }
     q("INSERT INTO posts VALUES(?,?,?,?,?,?,'pending',?)").run(id,owner,c.kind,name,JSON.stringify(value),file,now());
+    record({id,owner,name,kind:c.kind},'submitted');
     changed();return {id};
   }
   function report(id,reason){
@@ -218,11 +244,12 @@ export function features({db,work,now,changed,content,budget}){
     }
     res.setHeader('Content-Security-Policy',"default-src 'none'; style-src 'unsafe-inline'; media-src 'self'; frame-ancestors 'none'; form-action 'self'; base-uri 'none'");
     res.writeHead(200,{'Content-Type':'text/html; charset=utf-8'});
-    const next=p.kind==='profile'?feed().posts.filter(x=>x.creator===p.id&&x.id!==p.id).map(x=>'<p><a href="/share/'+x.id+'">'+esc(x.name)+'</a></p>').join(''):'';
+    const next=p.kind==='profile'?'<p>'+esc(p.genre||'')+' · '+p.followers+' followers</p><h2>Presets &amp; visuals</h2>'+
+      creatorPage(p.id).posts.map(x=>'<p><a href="/share/'+x.id+'">'+esc(x.name)+'</a> · '+x.kind+' · ♥ '+x.likes+'</p>').join(''):'';
     res.end('<!doctype html><meta name="viewport" content="width=device-width, initial-scale=1"><title>Drift · '+esc(p.name)+'</title>'+
       '<style>body{background:#131019;color:#faf7ff;font:17px system-ui;max-width:660px;margin:9vh auto;padding:24px;overflow-wrap:anywhere}video{width:100%;max-height:55vh}a{color:#ccbaff}button,select{padding:11px;border-radius:15px;background:#d7c5ff;border:none}form{margin-top:44px}</style>'+
       'DRIFT · '+p.kind+'<h1>'+esc(p.name)+'</h1><a href="/share/'+p.creator+'">'+esc(p.author)+'</a><p>'+esc(p.bio||'')+'</p>'+next+
-      (p.kind==='mix'?'<video controls preload="metadata" src="/share/'+p.id+'/media"></video>':p.kind==='preset'?'<a href="/share/'+p.id+'/preset">Download for Drift</a>':p.kind==='template'?'<p>Search for this visual in Drift Community.</p>':'')+
+      (p.kind==='mix'?'<video controls preload="metadata" src="/share/'+p.id+'/media"></video><p>To leave private feedback, copy this link into Account → Community → Mix feedback in Drift.</p>':p.kind==='preset'?'<a href="/share/'+p.id+'/preset">Download for Drift</a>':p.kind==='template'?'<p>Search for this visual in Drift Community.</p>':'')+
       (submitted?'<p>Report sent for review.</p>':'<form method="post"><select name="reason" aria-label="Report reason">'+reports.map(x=>'<option>'+x+'</option>').join('')+'</select> <button>Report</button></form>'));
   }
 
@@ -231,7 +258,7 @@ export function features({db,work,now,changed,content,budget}){
     const row=factor(session.owner);
     if(!row||session.verified>now()&&session.factorId===digest(row.secret))return false;
     if(cmd.op==='hub'&&cmd.action==='settings')return cmd.prefs===null;
-    if(cmd.op==='hub')return ['export','revoke','disable','invite','join','publish','unpublish','close','pictures'].includes(cmd.action);
+    if(cmd.op==='hub')return ['export','revoke','disable','invite','join','publish','unpublish','close','pictures','note','reply','eraseNote','resolve'].includes(cmd.action);
     return ['erase','deleteMix','remove'].includes(cmd.op);
   }
   function verify(s,code,setup){
@@ -261,6 +288,7 @@ export function features({db,work,now,changed,content,budget}){
     if(c.op==='list'){
       const list=work.project(owner,c);
       const rows=q('SELECT s.id,s.rev,s.size,s.token FROM partners p JOIN studios s ON p.owner=s.owner AND p.id=s.id LEFT JOIN controls a ON p.owner=a.owner WHERE p.guest=? AND coalesce(a.suspended,0)=0').all(owner);
+      list.shared=q('SELECT id FROM partners WHERE owner=? AND guest IS NOT NULL').all(owner).map(x=>x.id);
       list.items.push(...rows.map(r=>({...r,guest:true})));return list;
     }
     check(typeof c.id==='string');
@@ -269,6 +297,50 @@ export function features({db,work,now,changed,content,budget}){
     check(['get','begin','part','commit'].includes(c.op),403);
     work.allowed(partner.owner);
     return work.project(partner.owner,c);
+  }
+  // A collaboration ends with the invitation. The composite foreign key removes
+  // its notes even if the owner immediately invites someone else. Mix links
+  // never publish a listener's feedback or reveal it to another listener.
+  function feedback(actor,c){
+    const {id,target}=c;check(id&&['project','mix'].includes(target));
+    const project=target==='project';
+    const item=project?q('SELECT p.owner,s.rev FROM partners p JOIN studios s ON p.owner=s.owner AND p.id=s.id WHERE p.id=? AND p.guest IS NOT NULL AND (p.owner=? OR p.guest=?)').get(id,actor,actor):
+      q('SELECT p.owner,p.name,i.seconds FROM posts p JOIN items i ON p.owner=i.owner AND p.file=i.file WHERE p.kind=\'mix\' AND p.id=?').get(id);
+    check(item&&(project||feed('',id).posts.length),404);work.allowed(item.owner);
+    const host=actor===item.owner,maxMs=project?1201000:Math.round(item.seconds*1000);
+    const keys=[item.owner,project?id:null,project?null:id];
+    const where='host=? AND project IS ? AND mix IS ?',visible=where+(!project&&!host?' AND author=?':'');
+    const args=!project&&!host?[...keys,actor]:keys;
+    if(c.action==='feedback'){
+      const notes=q('SELECT id,author,rev,ms,kind,message,at,done,reply FROM feedback WHERE '+visible+' ORDER BY ms,at').all(...args)
+        .map(({author,done,...row})=>({...row,mine:author===actor,owner:author===item.owner,done:!!done}));
+      return {name:item.name,host,rev:item.rev,maxMs,notes};
+    }
+    budget('feedback-'+actor,30);
+    if(c.action==='note'){
+      const message=label(c.text,400);
+      check(message&&['comment','suggestion'].includes(c.kind)&&Number.isSafeInteger(c.ms)&&c.ms>=0&&c.ms<=maxMs);
+      if(project)check(c.rev===item.rev,409);
+      check(q('SELECT count(*) n FROM feedback WHERE '+where).get(...keys).n<200,429);
+      if(!project&&!host)check(q('SELECT count(*) n FROM feedback WHERE '+visible).get(...args).n<25,429);
+      q('INSERT INTO feedback(id,host,project,mix,author,rev,ms,kind,message,at) VALUES(?,?,?,?,?,?,?,?,?,?)')
+        .run(uid(),...keys,actor,item.rev??null,c.ms,c.kind,message,now());
+    }else{
+      check(typeof c.note==='string');
+      const note=q('SELECT id,author FROM feedback WHERE '+visible+' AND id=?').get(...args,c.note);
+      check(note,404);
+      if(c.action==='eraseNote'){
+        check(host||note.author===actor,403);
+        q('DELETE FROM feedback WHERE id=?').run(note.id);
+      }else if(c.action==='reply'){
+        check(!project&&host&&actor!==note.author,403);
+        q('UPDATE feedback SET reply=? WHERE id=?').run(label(c.text,400),note.id);
+      }else{
+        check((host||project)&&c.action==='resolve'&&typeof c.done==='boolean',403);
+        q('UPDATE feedback SET done=? WHERE id=?').run(+c.done,note.id);
+      }
+    }
+    return {ok:true};
   }
   function action(s,c){
     const owner=s.owner,id=c.id;
@@ -284,13 +356,14 @@ export function features({db,work,now,changed,content,budget}){
       case 'disable':q('DELETE FROM authenticator WHERE owner=?').run(owner);return {ok:true};
       case 'account':case 'export':{
         const p=prefs();
-        const data={...p,prefs:JSON.parse(p.prefs||'null'),used:storage(),quota:work.limit(owner),factor:!!factor(owner),
+        const data={...p,prefs:JSON.parse(p.prefs||'null'),used:storage(),projectBytes:work.studioUsage(owner),quota:work.limit(owner),factor:!!factor(owner),
           devices:q('SELECT id,platform,seen FROM devices WHERE owner=? ORDER BY seen DESC').all(owner)};
         if(c.action==='export')Object.assign(data,{
           account:q('SELECT owner,name,joined,seen,plan FROM accounts WHERE owner=?').get(owner),
           items:q('SELECT * FROM items WHERE owner=?').all(owner),projects:project(owner,{op:'list'}).items,
           documents:q('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(x=>({...x,value:JSON.parse(x.value)})),
           posts:q('SELECT id,name,kind,value,status,created FROM posts WHERE owner=?').all(owner),
+          history:history(owner),feedback:q('SELECT project,mix,ms,kind,message,at,rev,done FROM feedback WHERE author=?').all(owner),
           reactions:q('SELECT id,kind FROM reactions WHERE owner=?').all(owner)});
         return data;
       }
@@ -322,10 +395,12 @@ export function features({db,work,now,changed,content,budget}){
         return {ok:true};
       }
       case 'close':q('DELETE FROM partners WHERE (owner=? OR guest=?) AND id=?').run(owner,owner,id);return {ok:true};
+      case 'creator':return creatorPage(id);
+      case 'note':case 'feedback':case 'resolve':case 'reply':case 'eraseNote':return feedback(owner,c);
       case 'feed':return feed(owner);
       case 'publish':return publish(owner,c);
       case 'unpublish':{
-        const p=q('SELECT * FROM posts WHERE owner=? AND id=?').get(owner,id);check(p,404);remove(p);return {ok:true};
+        const p=q('SELECT * FROM posts WHERE owner=? AND id=?').get(owner,id);check(p,404);remove(p);changed();return {ok:true};
       }
       case 'report':case 'react':{
         const p=feed('',id).posts[0];check(p&&id===p.id,404);
@@ -341,7 +416,7 @@ export function features({db,work,now,changed,content,budget}){
     }
   }
   function metadata(owner){
-    return {hubVersion:1,announcement:config().message||'',prefsRev:q('SELECT rev FROM preferences WHERE owner=?').get(owner)?.rev||0};
+    return {hubVersion:1,communityVersion:2,announcement:config().message||'',prefsRev:q('SELECT rev FROM preferences WHERE owner=?').get(owner)?.rev||0};
   }
   return {login,operations,manage,action,project,active,bind,challenge,metadata,sample,media,visitor,held};
 }
