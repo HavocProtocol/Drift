@@ -141,3 +141,12 @@ article span{color:var(--dim);font-size:13px}strong{display:block;font-size:clam
 .alertTools28 details{flex-basis:100%;min-width:0}
 #connection28:empty{display:none}
 #notify28[aria-pressed=true]{background:#493961;color:#f3eaff}
+#live29{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(195px,100%),1fr));gap:12px}
+#live29 figure{height:62px;margin:10px 0 0}
+#live29 strong{font-size:17px;font-variant-numeric:tabular-nums}
+#live29 i{min-width:0}
+#live29 i:last-child{background:#f6b6db}
+#ops select{font:inherit;padding:9px 12px;background:#252131;color:#f2edff;border:1px solid var(--line);border-radius:12px;max-width:100%}
+#challenge29 input,#reviewSearch29{width:100%;display:block;margin-top:6px}
+#active29 button{margin-left:8px}
+#ops .low{color:#ffb39f}

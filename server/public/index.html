@@ -40,6 +40,7 @@
   <p id="uptime27"></p><p id="warning27" role="status"></p>
   <div id="routes27"></div>
   <p id="connection28" role="alert"></p>
+  <p id="delivery29"></p>
   <div class="alertTools28"><button id="notify28" aria-pressed="false">Enable outage alerts</button>
    <span id="alertInfo28" role="status">Optional desktop notifications while signed in here.</span>
    <details><summary>Outage history since startup</summary><div class="events28" id="outages28"></div></details>
@@ -49,6 +50,12 @@
  <details id="ops" class="panel" hidden>
   <summary>Health, activity &amp; community</summary>
   <p id="healthLine"></p>
+  <h3>Live performance</h3>
+  <p id="sample29">Waiting for the first five-second sample…</p>
+  <div id="live29"></div>
+  <p>Last five minutes of client traffic. Response time includes uploads and downloads. Each interval samples up to 2,048 requests. A failed request here is an interrupted response or a server error.</p>
+  <h3>Storage forecast</h3>
+  <p id="forecast29"></p>
   <h3>Active devices</h3>
   <table id="devices28"><thead><tr><th>Platform</th><th>5 min</th><th>24 h</th><th>30 days</th></tr></thead><tbody id="deviceRows28"></tbody></table>
   <p>Distinct installations seen within each window, based on recorded device sessions.</p>
@@ -57,6 +64,7 @@
   <div id="charts"></div>
   <details><summary>Platform usage &amp; failed requests</summary><div id="history"></div></details>
   <details><summary>Backup verification history</summary><p>Last 30 runs. A verified result reflects checks at backup time.</p><div id="snapshots28" class="events28"></div></details>
+  <details><summary>Automatic restore tests</summary><p>Each backup attempts a full restore into temporary private storage. Drift checks the restored database and recordings, then removes the test copy. A deferred test needs more space.</p><div id="drills29" class="events28"></div></details>
   <details><summary>Administrator activity</summary><p>Most recent 100 actions within 30 days.</p><div id="operator28" class="events28"></div></details>
   <h3>Service controls</h3>
   <label>In-app announcement<input id="announcement" maxlength="300" placeholder="Leave blank to clear"></label>
@@ -64,11 +72,24 @@
   <p>Confirm each change or moderation action with your administrator key.</p>
   <input id="opsKey" type="password" placeholder="Administrator key" aria-label="Administrator key" autocomplete="off" maxlength="512">
   <button id="postNotice">Apply settings</button><p id="opsResult" role="status"></p>
+  <details id="challenge29"><summary>Community challenges</summary>
+   <div id="active29"></div>
+   <p>Start up to five challenges. Each creator may enter one approved post per challenge. Closing a challenge leaves the posts available in discovery.</p>
+   <label>Title<input id="title29" maxlength="60" placeholder="Midnight in motion"></label>
+   <label>Creative brief<input id="prompt29" maxlength="240" placeholder="Build a visual using cool colors and a slow pulse"></label>
+   <label>Entry type <select id="kind29"><option value="template">Visual</option><option value="preset">Preset</option></select></label>
+   <label>Duration <select id="days29"><option value="7">7 days</option><option value="14">14 days</option><option value="30">30 days</option></select></label>
+   <button id="open29">Start challenge</button>
+  </details>
   <h3>Community review</h3>
   <p>Review rights and content before approval. Removing a profile also takes down its posts. Removing a link keeps the original mix private.</p>
   <details><summary>In-app reports</summary><div id="reports28"></div></details>
   <details><summary>Recent moderation history</summary><div id="moderation27"></div></details>
   <p>Review notes appear in the creator’s private submission history.</p>
+  <p>Pause a live post while you investigate. Approval restores access and clears reports. Pausing a profile hides all its posts.</p>
+  <label>Show <select id="reviewFilter29"><option value="">All recent submissions</option><option value="pending">Pending review</option><option value="reported">Reported</option><option value="held">Paused</option><option value="entered">Challenge entries</option><option value="live">Live</option></select></label>
+  <input type="search" id="reviewSearch29" aria-label="Search recent submissions" placeholder="Filter by title, type or post ID">
+  <p id="reviewCount29"></p>
   <div id="reviews"></div>
  </details>
  <div class="tools"><input id="search" type="search" placeholder="Find a username or Discord ID" aria-label="Find a username or Discord ID">

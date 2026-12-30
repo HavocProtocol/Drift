@@ -9,7 +9,8 @@ const controls={
 };
 function cleanLook(raw={}){
   const color=(v,d)=>/^#[0-9a-f]{6}$/i.test(v)?v:d;
-  const o={fur28:color(raw.fur28,'#fff3ed'),hood28:color(raw.hood28,'#c8adff'),phones28:color(raw.phones28,'#a181ff'),
+  const o={dance29:['shuffle','hop','wave','rock'].includes(raw.dance29)?raw.dance29:'classic',
+    fur28:color(raw.fur28,'#fff3ed'),hood28:color(raw.hood28,'#c8adff'),phones28:color(raw.phones28,'#a181ff'),
     accent:color(raw.accent,'#bea6ff'),particle:color(raw.particle,'#ffe8d5'),
     style:['classic','bars','wave','circle'].includes(raw.style)?raw.style:'classic',
     character:raw.character==='owl'?'owl':'cat',placed:raw.placed===true,
@@ -39,6 +40,7 @@ function designScene(){
     '<label class="row">Spectrum<select id="spectrumStyle"><option value="classic">Classic</option><option value="circle">Orbit</option><option value="bars">Bars</option><option value="wave">Wave</option></select></label>'+
     '<div id="customBars">'+sliders('scale x y')+'</div>'+
     '<label class="row">Dancer<select id="character"><option value="cat">Headphone cat</option><option value="owl">Night owl</option></select></label>'+
+    select25('pose29','Cat dance',video29.dances,look.dance29)+
     '<details><summary>Headphone cat colors</summary><div class="creatorGrid">'+
       [['fur28','Fur'],['hood28','Hoodie'],['phones28','Headphones']].map(([key,name])=>'<label class="row">'+name+'<input id="'+key+'" type="color" value="'+look[key]+'"></label>').join('')+'</div></details>'+
     sliders('shake28')+toggle('placeDancer','Custom dancer position',look.placed)+sliders('size dx dy')+
@@ -57,7 +59,7 @@ function designScene(){
     if(k==='style'){
       spectrum=true;put('spectrum',true);$('customBars').hidden=v==='classic';
     }
-    if(['fur28','hood28','phones28'].includes(k)){$('character').value='cat';look.character='cat';dancer=true;put('cat',true)}
+    if(['dance29','fur28','hood28','phones28'].includes(k)){$('character').value='cat';look.character='cat';dancer=true;put('cat',true)}
     if(k==='character'||k==='size'||k==='dx'||k==='dy'){dancer=true;put('cat',true)}
     if(k==='density'||k==='particle'){particles=true;put('particles',true)}
     applyLook({...look,[k]:v,placed:$('placeDancer').checked});
@@ -66,7 +68,7 @@ function designScene(){
     const el=$('look_'+k);rail(el);
     el.oninput=()=>{rail(el);el.nextElementSibling.textContent=el.value;change(k,+el.value)};
   }
-  for(const [id,k] of Object.entries({fur28:'fur28',hood28:'hood28',phones28:'phones28',accent:'accent',particle:'particle',character:'character',spectrumStyle:'style',overlayText:'caption',useTags:'metadata',placeDancer:'placed'})){
+  for(const [id,k] of Object.entries({pose29:'dance29',fur28:'fur28',hood28:'hood28',phones28:'phones28',accent:'accent',particle:'particle',character:'character',spectrumStyle:'style',overlayText:'caption',useTags:'metadata',placeDancer:'placed'})){
     $(id).oninput=e=>change(k,e.target.type==='checkbox'?e.target.checked:e.target.value);
   }
   const file=()=>({type:'DriftVisual',version:1,name:$('lookName').value.trim()||'My scene',look,scene:visual<7?visual:null,dancer,spectrum,particles,reactive});

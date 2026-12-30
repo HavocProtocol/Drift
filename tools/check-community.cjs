@@ -125,6 +125,9 @@ module.exports=async(browser,url)=>{
     await phone.close();
     const viewer=await client('Android','viewer');
     await viewer.click('#return26');await viewer.click('#public26');
+    await viewer.click('#browse28forYou');await viewer.click('#collect290');
+    await viewer.fill('#listName29','Favorites');await viewer.click('#createList29');
+    await viewer.waitForSelector('#use290');await viewer.click('#back29');
     await viewer.selectOption('#filter26','preset');
     await viewer.click('#like0');await viewer.waitForFunction(()=>$('like0')?.textContent.includes('2'));
     await viewer.click('#browse28trending');await viewer.waitForSelector('#browse28trending[aria-pressed=true]');

@@ -20,7 +20,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.8.0.0")]
+[assembly:AssemblyVersion("2.9.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -194,6 +194,20 @@ partial class Studio:Form {
         web.NewWindowRequested+=(s,e)=>e.Handled=true;
         web.PermissionRequested+=(s,e)=>e.State=CoreWebView2PermissionState.Deny;
         web.WebMessageReceived+=OnMessage;
+#if !TEST
+        DateTime lastFailure=DateTime.MinValue;
+        web.ProcessFailed+=(s,e)=>{
+            if(closing||e.ProcessFailedKind!=CoreWebView2ProcessFailedKind.RenderProcessExited)return;
+            Abort();
+            if(mediaBuffer!=null){mediaBuffer.Dispose();mediaBuffer=null;mediaScratch=null;}
+            if((DateTime.UtcNow-lastFailure).TotalSeconds<60&&MessageBox.Show(this,
+                "Drift stopped twice. Try reopening the last saved session?","Drift",MessageBoxButtons.YesNo)!=DialogResult.Yes){
+                Close();return;
+            }
+            lastFailure=DateTime.UtcNow;
+            web.Reload();
+        };
+#endif
 #if TEST
         web.NavigationCompleted+=async (s,e)=>{try{await SelfTest();}catch(Exception ex){App.Error(ex);Abort();Close();}};
 #endif
@@ -699,7 +713,8 @@ partial class Studio:Form {
         CheckRenderOwner();
         if(pcm==null||aborted||m.format!=kind)throw new Exception("The export is no longer active.");
         double seconds=pcm.Length/176400.0;pcm.Dispose();pcm=null;
-        if(seconds<=0||seconds>2410)throw new Exception("The render length is invalid.");m.seconds=seconds;
+        double maxDuration=toLibrary||batching||kind=="mp4"||kind=="webm"?2410:7200;
+        if(seconds<=0||seconds>maxDuration)throw new Exception("The render length is invalid.");m.seconds=seconds;
         string args="-f s16le -ar 44100 -ac 2 -i "+Quote(pcmPath)+" ";
         switch(kind){
             case "mp3": args+="-c:a libmp3lame -b:a "+AudioRate(m,320);break;
@@ -948,6 +963,23 @@ partial class Studio:Form {
         await WaitForCheck("window.clipTest!==null","Bounded import");
         if(await web.ExecuteScriptAsync("window.clipTest")!="true")throw new Exception("Excerpt changed source samples.");
         File.AppendAllText("native.log","Bounded 1.5 second source import passed\n");
+        paths.Add(Path.GetFullPath("long.wav"));
+        await web.ExecuteScriptAsync(@"window.longResult29=null;(async()=>{
+          const t={key:1,name:'Long'},raw=await decodeTrack(t),ref=raw.getChannelData(0);
+          const info=await recording29.scan(t,()=>{},()=>{});
+          if(info.frames!==raw.length||info.lengths.length!==2)throw Error('duration');
+          let frames=0;
+          const parts=recording29.trim([[0,info.frames]],SR,2*SR,true);
+          await recording29.process(t,info,parts,0,()=>{},(part,at)=>{
+            if(!part.getChannelData(0).every((x,i)=>x===ref[i+at+(i+at>=SR?SR:0)]))throw Error('samples');
+            frames+=part.length;
+          });
+          window.longResult29=frames===ref.length-SR;
+        })().catch(()=>window.longResult29=false)");
+        await WaitForCheck("window.longResult29!==null","Full recording edit",90000);
+        paths.RemoveAt(1);
+        if(await web.ExecuteScriptAsync("window.longResult29")!="true")throw new Exception("Recording edit changed source samples.");
+        File.AppendAllText("native.log","Recording scan, cut and exact boundary passed\n");
         await web.ExecuteScriptAsync(@"window.stemResult28=null;(async()=>{
           const b=deck.buf,a=clip25(0,b,0),m=mixer26();
           a.to=.5;

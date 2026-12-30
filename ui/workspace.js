@@ -144,19 +144,13 @@ function saveDocument(kind,id,value,rev=0){
   storeWorkspace(u);
   u.dirty=true;queueHome();
 }
-function compareEdits(mine,server){
-  const lines=[];
-  function visit(a,b,key){
-    if(JSON.stringify(a)===JSON.stringify(b))return;
-    if([a,b].every(v=>v==null||typeof v==='object'&&!Array.isArray(v))&&(a||b)){
-      for(const k of new Set([...Object.keys(a||{}),...Object.keys(b||{})]))visit(a?.[k],b?.[k],key?key+' · '+k:k);
-      return;
-    }
-    const label=v=>v==null?'—':typeof v==='object'?JSON.stringify(v):String(v)||'Empty';
-    lines.push('<p style="overflow-wrap:anywhere"><strong>'+h(key)+'</strong><br>My edit · '+h(label(a))+'<br>Drift Home · '+h(label(b))+'</p>');
+function chooseDocumentFields(mine,server,fields){
+  const result={...server};
+  for(const key of fields){
+    if(Object.hasOwn(mine,key))result[key]=mine[key];
+    else delete result[key];
   }
-  visit(mine,server,'');
-  return lines.join('')||'<p>These edits match.</p>';
+  return result;
 }
 async function keepBoth(u,d){
   if(u!==account||u.conflict!==d||!u.pending.includes(d)||d.kind==='profile')throw Error('Open the current edit to compare again.');
@@ -174,19 +168,37 @@ async function keepBoth(u,d){
 }
 function reviewChanges(){
   const u=account,d=u.conflict;if(!d)return profile();
-  const live=u.docs.find(x=>x.id===d.id&&x.kind===d.kind);
+  const latest=()=>u.docs.find(x=>x.id===d.id&&x.kind===d.kind),live=latest();
+  const names={p:'Effects',name:'Name',edit:'Audio edits',look:'Look',tags:'Playlists',bio:'About me'};
+  const fields=live?[...new Set([...Object.keys(d.value),...Object.keys(live.value)])].filter(k=>
+    JSON.stringify(d.value[k])!==JSON.stringify(live.value[k])):[];
   popup('Review changes','<p>Compare “'+h(d.value.name||d.kind)+'” with '+(live?'Drift Home revision '+h(live.rev):'the missing server copy')+'.</p>'+
-    compareEdits(d.value,live?.value)+'<p id="compareError" role="status"></p>'+
+    history29.compare(live?.value||{},d.value,'Drift Home','My edit')+'<p id="compareError" role="status"></p>'+
     (d.kind!=='profile'?'<button class="primary full" id="keepBoth">Keep both</button>':'')+
+    (fields.length>1?'<div class="home26"><details><summary>Combine changes</summary><p>Use my edit for checked fields. Keep the Home version for the rest.</p>'+
+      '<div class="choices29">'+fields.map((key,i)=>'<label><input type="checkbox" value="'+i+'">'+h(names[key]||key)+'</label>').join('')+'</div>'+
+      '<button class="secondary full" id="combine29" disabled>Save combined version</button></details></div>':'')+
     '<button id="retryMine" class="secondary full">Keep my edit</button><button class="subbtn full" id="discardMine">Discard my edit</button>');
   const finish=()=>{dialog.close();if(viewName==='shelf')showShelf(true)};
+  function current(){
+    if(account===u&&u.conflict===d&&u.pending.includes(d)&&latest()?.rev===live?.rev)return true;
+    $('compareError').textContent='The versions changed. Reopen this review first.';
+    return false;
+  }
   if($('keepBoth'))$('keepBoth').onclick=async e=>{
+    if(!current())return;
     e.currentTarget.disabled=true;
     try{await keepBoth(u,d);finish()}
     catch(err){if($('compareError')){$('compareError').textContent=err.message;$('keepBoth').disabled=false}}
   };
-  $('retryMine').onclick=()=>{if(account!==u||!u.pending.includes(d))return;saveDocument(d.kind,d.id,d.value,live?.rev||0);finish()};
-  $('discardMine').onclick=()=>{if(account!==u)return;u.pending=u.pending.filter(x=>x!==d);u.conflict=null;storeWorkspace(u);finish();queueHome()};
+  const accept=value=>{if(!current())return;saveDocument(d.kind,d.id,value,live?.rev||0);finish()};
+  if($('combine29')){
+    const selected=()=>[...inner.querySelectorAll('.choices29 input:checked')].map(el=>fields[+el.value]);
+    inner.querySelector('.choices29').onchange=()=>{$('combine29').disabled=!selected().length};
+    $('combine29').onclick=()=>accept(chooseDocumentFields(d.value,live.value,selected()));
+  }
+  $('retryMine').onclick=()=>accept(d.value);
+  $('discardMine').onclick=()=>{if(!current())return;u.pending=u.pending.filter(x=>x!==d);u.conflict=null;storeWorkspace(u);finish();queueHome()};
 }
 window.driftWifiPaused=()=>!!account?.transfers?.paused;
 async function transferControl(u,data='read',file='',enabled=false){

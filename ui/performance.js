@@ -1,5 +1,34 @@
 'use strict';
 const wavePeaks=new WeakMap();
+// Only aggregate counters are kept, locally. A slow UI frame is not an audio underrun.
+const health29={last:0,gaps:0,stalls:0,ready:0,released:0,ok:0,bad:0,pressureUntil:0,previous:null};
+function pressure29(){
+  health29.pressureUntil=performance.now()+45000;
+  if(previewMode==='auto'&&!compactMemory){compactMemory=true;resize()}
+  if(!locked&&!loading&&!arrangementBusy){
+    cancelNext();
+    releaseAudio29();
+  }
+}
+function releaseAudio29(){
+  if(!compactMemory||!deck.hasStretchAudio||!plain(deck.p)||!deck.stretch||!deck.buf||locked||loading||arrangementBusy)return;
+  // dropBuffers and the next addBuffers share one FIFO. Mark it empty before
+  // yielding, so changing pitch during reclamation always queues a fresh copy.
+  deck.hasStretchAudio=false;
+  deck.stretch.dropBuffers().catch(()=>{});
+  health29.released+=deck.buf.length*8;
+}
+function savedHealth29(phase){
+  try{localStorage.setItem('drift.health29',JSON.stringify({phase,gaps:health29.gaps,stalls:health29.stalls}))}catch{}
+}
+function ready29(){
+  health29.ready=Math.round(performance.now());
+  savedHealth29('open');
+}
+function saveBackground29(){
+  saveListening();
+  savedHealth29('background');
+}
 const renderStats={scale:1,frames:0,since:0,fps:0,worker:false,budget:256,encoder:'Waiting for video',cache:0,space:0,available:0};
 async function resourceSample(){
   if(!native)return;
@@ -8,7 +37,7 @@ async function resourceSample(){
   const r=renderStats;
   Object.assign(r,s);r.budget=clamp(Math.floor(r.available*.28),80,mobile?320:768);
   if(previewMode==='auto'){
-    const low=(navigator.deviceMemory||4)<=4||s.available<(compactMemory?1200:850);
+    const low=(navigator.deviceMemory||4)<=4||performance.now()<health29.pressureUntil||s.available<(compactMemory?1200:850);
     if(low!==compactMemory){compactMemory=low;resize()}
   }
   if($('stats26'))showStats();
@@ -16,6 +45,9 @@ async function resourceSample(){
 }
 function frameStats(t){
   const s=renderStats;
+  const h=health29;
+  if(h.last&&deck.playing&&!document.hidden&&!reduced&&t-h.last>100&&t-h.last<2000)h.gaps++;
+  h.last=t;
   if(!s.since)s.since=t;
   s.frames++;
   const ms=t-s.since;
@@ -24,19 +56,29 @@ function frameStats(t){
   if(ms<2700&&previewMode==='auto'&&!reduced&&!document.hidden&&deck.playing){
     const target=powerSave?30:55;
     const pressure=s.available>0&&s.available<550;
-    const scale=clamp(s.scale+(s.fps<target*.72?-.15:s.fps>=target?.05:0),.55,pressure?.72:1);
-    if(scale!==s.scale){s.scale=scale;resize()}
+    h.ok=s.fps>=target?h.ok+1:0;
+    h.bad=s.fps<target*.8?h.bad+1:0;
+    const next=clamp(s.scale+(h.bad>=2 ? -.15 : h.ok>=4 ? .1 : 0),.6,pressure ? .75 : 1);
+    if(next!==s.scale){
+      h.bad=h.ok=0;
+      const before=Math.min(previewCap(),devicePixelRatio);
+      s.scale=next;
+      if(before!==Math.min(previewCap(),devicePixelRatio))resize();
+    }
   }
 }
 function previewCap(){
   if(previewMode==='low')return 1;
   if(previewMode==='high')return 2;
-  return Math.max(.7,(compactMemory?1.2:2)*renderStats.scale);
+  return Math.max(.7,(compactMemory?1:2)*renderStats.scale);
 }
 function showStats(){
   const s=renderStats,mb=n=>Math.round(n)+' MiB';
   $('stats26').textContent=s.fps+' fps · '+Math.round(100*Math.min(devicePixelRatio,previewCap())/devicePixelRatio)+'% preview · '+s.encoder+
     '\nAudio budget '+mb(s.budget)+' · available memory '+mb(s.available)+'\nTemporary audio '+mb(s.cache)+' · export checkpoints '+mb(s.saved||0)+' · disk free '+mb(s.space);
+  const h=health29;
+  $('stats26').textContent+='\nStudio ready '+h.ready+' ms · visual gaps over 100 ms '+h.gaps+' · audio clock stalls '+h.stalls+
+    '\nAudio buffers released '+mb(h.released/1048576)+(h.previous?'\nPrevious session · '+h.previous:'');
 }
 function bindStats(){
   showStats();resourceSample();
@@ -141,6 +183,31 @@ async function backgroundMap(buf){
   finally{worker?.terminate();if(url)URL.revokeObjectURL(url)}
 }
 document.addEventListener('DOMContentLoaded',()=>{
+  const previous=get('health29',null);
+  const phases={opening:'interrupted while opening',open:'closed without a final checkpoint',background:'last saved in background',closed:'closed normally'};
+  if(previous&&Object.hasOwn(phases,previous.phase))health29.previous=phases[previous.phase]+' · '+(+previous.gaps||0)+' visual gaps · '+(+previous.stalls||0)+' stalls';
+  savedHealth29('opening');
+  let audioTime=-1,plainSince=0,attempted=false;
+  setInterval(()=>{
+    if(!locked&&!loading&&!arrangementBusy&&plain(deck.p)){
+      if(!plainSince)plainSince=performance.now();
+      if(performance.now()-plainSince>12000)releaseAudio29();
+    }else plainSince=0;
+    if(!deck.playing||locked||loading||document.hidden||deck.ctx.state!=='running'){
+      audioTime=-1;attempted=false;return;
+    }
+    const now=deck.ctx.currentTime;
+    if(now===audioTime&&!attempted){
+      attempted=true;health29.stalls++;savedHealth29('open');
+      // Never fight OS audio focus or start playback after a user pause.
+      if(deck.playing&&deck.ctx.state==='running')deck.ctx.resume().catch(()=>{});
+    }else if(now!==audioTime)attempted=false;
+    audioTime=now;
+  },1500);
+  document.addEventListener('visibilitychange',()=>{
+    health29.last=0;savedHealth29(document.hidden?'background':'open');
+  });
+  window.addEventListener('pagehide',()=>savedHealth29('closed'));
   resourceSample();
   setInterval(()=>{if(!document.hidden&&!locked)resourceSample()},15000);
 },{once:true});

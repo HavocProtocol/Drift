@@ -95,6 +95,7 @@ const community26=(()=>{
   function accept(u,data){
     u.hubVersion=data.hubVersion||0;u.prefsRev=data.prefsRev||0;
     u.communityVersion=data.communityVersion||0;
+    if(u.communityVersion>=4)unread(u,data.unread||0,true);
     if(data.announcement&&get('lastNotice','')!==data.announcement){
       put('lastNotice',data.announcement);toast(data.announcement,11000);
     }
@@ -249,6 +250,7 @@ const community26=(()=>{
        'Only you and the creator can see your feedback and their reply. Listen using the shared link and enter the time here.')+'</p>'+
       (canWrite?entry:project?'<p>Wait for the current revision to sync before commenting.</p>':'')+
       (!project&&!result.host&&u.communityVersion>=3?'<div class="editPair">'+btn('reportMix28','Report mix','subbtn')+btn('blockMix28','Block creator','subbtn')+'</div>':'')+
+      (!project&&u.communityVersion>=4?btn('saveMix29','Add to private playlist'):'')+
       '<div class="editPair">'+btn('refresh27','Refresh')+btn('back27',project?'Project':'Community')+'</div>'+
       '<div class="notes27">'+notes.map((n,i)=>'<article><small>'+h(n.mine?'You':n.owner?'Owner':project?'Editor':'Listener')+
         ' · '+h(n.kind)+(n.rev?' · Revision '+n.rev:'')+' · '+h(new Date(n.at).toLocaleString())+'</small>'+
@@ -261,6 +263,7 @@ const community26=(()=>{
         (result.host||n.mine?'<button id="erase27'+i+'">Delete</button>':'')+'</article>').join('')+
         (notes.length?'':'<p>No feedback yet.</p>')+'</div></div>');
     wire('refresh27',refresh);
+    wire('saveMix29',async()=>shelfPicker(u,(await api(u,'feed')).shelves,{kind:'mix',id,name:result.name},refresh));
     wire('reportMix28',()=>reportContent(u,{id},'mix',refresh));
     wire('blockMix28',()=>blockUser(u,{id},'this creator',refresh));
     wire('back27',()=>project?projects26.details(d):feed(u));
@@ -308,7 +311,7 @@ const community26=(()=>{
   }
   function blockUser(u,ref,name,back){
     popup('Block '+name+'?','<p>You will no longer see each other’s posts or be able to interact while signed in. Public links stay visible when signed out.</p>'+
-      '<p>This ends all shared projects between you and clears your conversations and reactions to each other. Unblocking will not restore them. Local files stay on your devices.</p>'+
+      '<p>This ends all shared projects between you and clears your conversations, reactions and saved links to each other. Unblocking will not restore them. Local files stay on your devices.</p>'+
       btn('confirmBlock28','Block this account','secondary')+btn('cancel28','Cancel','subbtn'));
     wire('cancel28',back);
     wire('confirmBlock28',async()=>{
@@ -325,10 +328,191 @@ const community26=(()=>{
       (blocks.map((x,i)=>'<article><strong>'+h(x.label)+'</strong><small>'+h(new Date(x.at).toLocaleString())+'</small><button id="unblock28'+i+'">Unblock</button></article>').join('')||
         '<p>No blocked accounts.</p>')+'</div></details>';
   }
+  function unread(u,count,announce=false){
+    if(announce&&count>(u.unread||0))toast(count+' unread in Community',4200);
+    u.unread=count;
+    if($('public26'))$('public26').textContent='Community'+(count?' · '+count+' new':'');
+  }
+  function usePost(u,p){
+    if(p.kind==='preset')setParams(presetFile(JSON.stringify({type:'DriftPreset',version:1,name:p.name,p:p.p})).p);
+    else if(p.kind==='template')apply(u,{sceneLook:cleanLook(p.look),art:p.art,particles:p.particles,cat:p.cat,spectrum:p.spectrum,react:p.react});
+    dialog.close();navigate('studio');toast('Applied '+p.name);
+  }
+  function inboxPanel(u,data){
+    const labels={approved:'Approved · see submission history',held:'Publication paused · see submission history',
+      removed:'Removed · see submission history',new:'New work from a creator you follow',project:'New feedback on a shared project',
+      feedback:'New mix feedback',reply:'New creator reply'};
+    const rows=data.inbox;
+    popup('Notifications','<div class="home26"><p>Most recent 60 updates within 30 days.</p>'+
+      (rows.some(x=>!x.seen)?btn('read29','Mark all as read','primary'):'')+
+      '<div class="notes27">'+(rows.map((x,i)=>'<article class="'+(x.seen?'':'unread29')+'"><small>'+(x.seen?'':'New · ')+
+        h(new Date(x.at).toLocaleString())+'</small><strong>'+h(labels[x.event]||'Community update')+'</strong>'+
+        (x.id?'<button id="notice29'+i+'">'+h(x.name)+'</button>':'')+'</article>').join('')||'<p>No updates yet.</p>')+'</div>'+
+      btn('back29','Back to Community','subbtn')+'</div>');
+    wire('read29',async()=>{
+      await api(u,'readInbox',{through:rows[0].seq});
+      rows.forEach(x=>x.seen=true);unread(u,0);inboxPanel(u,data);
+    });
+    wire('back29',()=>feed(u));
+    rows.forEach((x,i)=>wire('notice29'+i,()=>x.kind==='mix'?feedback(u,'mix',x.id):feed(u,'all',x.name,x.creator)));
+  }
+  function shelfPicker(u,lists,post=null,back=()=>feed(u)){
+    const kind=post?.kind==='mix'?'playlist':'collection';
+    const available=lists.filter(x=>!post||x.kind===kind);
+    const noun=post?kind:'collection or playlist';
+    popup(post?'Add to '+kind:'Saved in Community','<div class="home26"><p>'+
+      (post?'Choose a private '+kind+' for “'+h(post.name)+'”.':'Collections hold creators, presets and visuals. Playlists hold unlisted mix links. Only you can see these lists.')+'</p>'+
+      '<div class="notes27">'+available.map((x,i)=>btn('list29'+i,(x.kind==='playlist'?'♫ ':'')+x.name)).join('')+'</div>'+
+      '<details '+(available.length?'':'open')+'><summary>New '+noun+'</summary>'+
+      (!post?'<label class="field">Type<select id="listKind29"><option value="collection">Collection</option><option value="playlist">Playlist</option></select></label>':'')+
+      field('listName29','Name')+btn('createList29',post?'Create & add':'Create','primary')+'</details>'+
+      btn('back29','Back','subbtn')+'</div>');
+    const open=async id=>{
+      if(post)await api(u,'addPost',{id,post:post.id});
+      await shelfPanel(u,id);
+    };
+    wire('back29',back);
+    available.forEach((list,i)=>wire('list29'+i,()=>open(list.id)));
+    wire('createList29',async()=>{
+      const name=$('listName29').value.trim();if(!name)throw Error('Enter a name.');
+      if(lists.length>=30)throw Error('You already have 30 lists. Remove one to make space.');
+      const list=await api(u,'createShelf',{kind:post?kind:$('listKind29').value,name});
+      await open(list.id);
+    });
+  }
+  async function shelfPanel(u,id){
+    const list=await api(u,'shelf',{id}),rows=list.posts,playlist=list.kind==='playlist',refresh=()=>shelfPanel(u,id);
+    popup(list.name,'<div class="home26"><small>Private '+list.kind+' · '+rows.length+' visible</small>'+
+      (playlist?(rows.length?btn('play29','Play in order','primary'):'')+
+        '<details '+(rows.length?'':'open')+'><summary>Add a mix link</summary>'+field('url29','Link from this Drift Home server',240)+btn('add29','Add to playlist')+'</details>'+
+        '<small>Playback loads one file at a time. Limit '+(mobile?32:64)+' MiB per mix. Larger mixes open via their original links.</small>':
+        '<small>Choose Add to collection on any creator, preset or visual in discovery.</small>')+
+      '<div class="notes27">'+(rows.map((p,i)=>'<article><small>'+h(p.author)+' · '+h(p.kind)+'</small><strong>'+h(p.name)+'</strong>'+
+        '<button id="use29'+i+'">'+(playlist?'Play from here':p.kind==='profile'?'View creator':'Apply')+'</button>'+
+        (playlist?'<button id="link29'+i+'">Mix link</button><button id="feedback29'+i+'">Feedback</button>':'')+
+        (i?'<button id="up29'+i+'">Move up</button>':'')+(i<rows.length-1?'<button id="down29'+i+'">Move down</button>':'')+
+        '<button id="drop29'+i+'">Remove</button></article>').join('')||'<p>No available posts yet.</p>')+'</div>'+
+      '<details><summary>Manage list</summary>'+field('rename29','Name',42,list.name)+btn('renameList29','Rename')+btn('deleteList29','Delete list','subbtn')+'</details>'+
+      btn('back29','Back to Community','subbtn')+'</div>');
+    wire('back29',()=>feed(u));
+    wire('add29',async()=>{await api(u,'addPost',{id,post:mixLink($('url29').value)});await refresh()});
+    wire('play29',()=>playList(u,list,0));
+    wire('renameList29',async()=>{
+      const name=$('rename29').value.trim();if(!name)throw Error('Enter a name.');
+      await api(u,'renameShelf',{id,name});await refresh();
+    });
+    wire('deleteList29',()=>{
+      popup('Delete list?','<p>Remove “'+h(list.name)+'” from your account? Original posts and files stay available.</p>'+btn('confirm29','Delete')+btn('cancel29','Cancel','subbtn'));
+      wire('confirm29',async()=>{await api(u,'dropShelf',{id});await feed(u)});wire('cancel29',refresh);
+    });
+    rows.forEach((p,i)=>{
+      wire('use29'+i,()=>playlist?playList(u,list,i):p.kind==='profile'?feed(u,'all','',p.id):usePost(u,p));
+      wire('link29'+i,()=>share(p.id));
+      wire('feedback29'+i,()=>feedback(u,'mix',p.id));
+      for(const [name,step] of [['up',-1],['down',1],['drop',0]])wire(name+'29'+i,async()=>{
+        await api(u,step?'movePost':'dropPost',{id,post:p.id,step});await refresh();
+      });
+    });
+  }
+  function playList(u,list,start){
+    deck.pause();transport();refreshPlay();
+    popup(list.name,'<div class="home26"><small id="track29"></small><strong id="titleMix29"></strong>'+
+      '<audio id="player29" controls preload="none"></audio><p role="status" id="status29"></p>'+
+      '<div class="editPair">'+btn('previous29','Previous')+btn('next29','Next')+'</div>'+
+      btn('retry29','Reload mix','subbtn')+btn('stop29','Back to playlist','subbtn')+'</div>');
+    const player=$('player29'),status=$('status29'),rows=list.posts;
+    let generation=0,index=start,url='';
+    function release(){
+      generation++;
+      player.pause();player.removeAttribute('src');player.load();
+      if(url){URL.revokeObjectURL(url);url=''}
+    }
+    onPanelClose(player,release);
+    if(mobile)watchLibraryPlayer(player,{name:rows[start].name,seconds:0});
+    async function play(i){
+      if(!rows[i]||!player.isConnected||!dialog.open)return;
+      release();index=i;
+      const stamp=generation,current=()=>generation===stamp&&dialog.open&&player.isConnected&&account===u&&!u.leaving;
+      const post=rows[i],parts=[];
+      $('track29').textContent=(i+1)+' / '+rows.length+' · '+post.author;
+      $('titleMix29').textContent=post.name;
+      if(libraryPlayer?.el===player)libraryPlayer.name=post.name;
+      $('previous29').disabled=i===0;$('next29').disabled=i===rows.length-1;
+      $('retry29').hidden=true;
+      let size=0,offset=0,type;
+      status.textContent='Loading mix…';
+      try{
+        do{
+          // Wait for other transfers to relinquish the existing native bridge.
+          while(current()&&(u.busy||syncing))await new Promise(resolve=>setTimeout(resolve,250));
+          if(!current())return;
+          const r=await api(u,'playPart',{id:list.id,post:post.id,offset});
+          if(!current())return;
+          if(!Number.isSafeInteger(r.size)||r.size<1||size&&size!==r.size||!['mp3','mp4'].includes(r.format))throw Error('Invalid mix.');
+          if(r.size>(mobile?32:64)*1048576)throw Error('This mix is too large for in-app playback. Use its original link.');
+          type=r.format==='mp4'?'video/mp4':'audio/mpeg';size=r.size;
+          const binary=atob(r.data),chunk=new Uint8Array(binary.length);
+          if(!binary.length||offset+binary.length>size)throw Error('Incomplete mix.');
+          for(let j=0;j<binary.length;j++)chunk[j]=binary.charCodeAt(j);
+          offset+=chunk.length;parts.push(chunk);
+          status.textContent='Loading mix · '+Math.floor(100*offset/size)+'%';
+        }while(offset<size);
+        url=URL.createObjectURL(new Blob(parts,{type}));parts.length=0;
+        player.src=url;status.textContent='';
+        try{await player.play()}catch{if(current())status.textContent='Press play to begin.'}
+      }catch(e){
+        if(current()){status.textContent=e.message||'Unable to play this mix.';$('retry29').hidden=false}
+      }
+    }
+    player.onended=()=>{if(rows[index+1])play(index+1);else status.textContent='End of playlist'};
+    player.onerror=()=>{
+      if(url&&player.isConnected&&dialog.open){status.textContent='Playback unavailable on this device.';$('retry29').hidden=false}
+    };
+    $('next29').onclick=()=>play(index+1);$('previous29').onclick=()=>play(index-1);
+    $('retry29').onclick=()=>play(index);
+    wire('stop29',async()=>{
+      release();
+      while(u.busy||syncing){if(!dialog.open||!player.isConnected)return;await new Promise(resolve=>setTimeout(resolve,150))}
+      if(dialog.open&&player.isConnected){dialog.close();await shelfPanel(u,list.id)}
+    });
+    play(start);
+  }
+  function challengePanel(u,data){
+    const events=data.challenges;
+    popup('Challenges','<div class="home26"><p>Choose one of your approved posts to enter. Anyone in Community can see entries until the challenge closes.</p>'+
+      (events.map((c,i)=>'<article><small>'+h(c.kind)+' · Ends '+h(new Date(c.until).toLocaleString())+'</small><strong>'+h(c.title)+'</strong>'+
+        '<p>'+h(c.prompt)+'</p><button id="event29'+i+'">View challenge</button></article>').join('')||'<p>No active challenges yet.</p>')+
+      btn('back29','Back to Community','subbtn')+'</div>');
+    events.forEach((c,i)=>wire('event29'+i,()=>challengeEntries(u,data,c)));
+    wire('back29',()=>feed(u));
+  }
+  async function challengeEntries(u,data,c){
+    const id=c.id,{posts,entered}=await api(u,'entries',{id});
+    const approved=data.mine.some(p=>p.kind==='profile'&&p.status==='live');
+    const options=data.mine.filter(p=>approved&&p.kind===c.kind&&p.status==='live');
+    const refresh=()=>challengeEntries(u,data,c);
+    popup(c.title,'<div class="home26"><p>'+h(c.prompt)+'</p><small>Ends '+h(new Date(c.until).toLocaleString())+'</small>'+
+      (options.length?'<label class="field">Your public entry<select id="entry29">'+options.map(p=>'<option value="'+h(p.id)+'"'+
+        (p.id===entered?' selected':'')+'>'+h(p.name)+'</option>').join('')+'</select></label>'+
+        btn('enter29',entered?'Replace entry':'Enter challenge','primary'):'<p>Publish a '+(c.kind==='template'?'visual':'preset')+' and wait for profile and post approval to enter.</p>')+
+      (entered?btn('withdraw29','Withdraw entry','subbtn'):'')+
+      '<div class="notes27">'+(posts.map((p,i)=>'<article><small>'+h(p.author)+(p.id===entered?' · Your entry':'')+'</small><strong>'+h(p.name)+'</strong>'+
+        '<button id="apply29'+i+'">Apply</button><button id="creator29'+i+'">View creator</button><button id="report29'+i+'">Report</button></article>').join('')||'<p>No visible entries yet.</p>')+'</div>'+
+      btn('back29','All challenges','subbtn')+'</div>');
+    wire('enter29',async()=>{await api(u,'enter',{id,post:$('entry29').value});await refresh()});
+    wire('withdraw29',async()=>{await api(u,'withdraw',{id});await refresh()});
+    posts.forEach((p,i)=>{
+      wire('apply29'+i,()=>usePost(u,p));wire('creator29'+i,()=>feed(u,'all','',p.creator));
+      wire('report29'+i,()=>reportContent(u,{id:p.id},'entry',refresh));
+    });
+    wire('back29',()=>challengePanel(u,data));
+  }
   async function feed(u,filter='all',search='',creator=''){
     const modern=u.communityVersion>=2,updated=u.communityVersion>=3;
-    const sortBy=f=>updated&&!creator?(f==='trending'?'trending':f==='profile'?'creators':''):'';
+    const nextVersion=u.communityVersion>=4;
+    const sortBy=f=>updated&&!creator?(nextVersion&&f==='forYou'?'forYou':f==='trending'?'trending':f==='profile'?'creators':''):'';
     const sort=sortBy(filter),data=await api(u,'feed',sort?{sort}:{});
+    if(nextVersion)unread(u,data.inbox.filter(x=>!x.seen).length);
     const invite=document.querySelector('meta[name="discord-invite"]')?.content||'';
     const configured=/^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/.test(invite);
     if(creator){
@@ -338,12 +522,15 @@ const community26=(()=>{
     const profile=data.mine.find(x=>x.kind==='profile');
     popup(creator?'Creator profile':'Community','<div class="home26">'+
       (creator?btn('discover27','Back to discovery','subbtn'):'<p>Discover free presets and visuals. Only reviewed posts appear here.</p>')+
-      (updated&&!creator?'<div id="discover28">'+[['all','Latest'],['trending','Trending'],['profile','Creators']].map(([key,text])=>
+      (nextVersion&&!creator?'<div class="links29">'+btn('shelves29','Saved')+btn('inbox29','Inbox'+(u.unread?' · '+u.unread:''))+btn('challenges29','Challenges')+'</div>':'')+
+      (updated&&!creator?'<div id="discover28" class="'+(nextVersion?'tabs29':'')+'">'+[['all','Latest'],...(nextVersion?[['forYou','For you']]:[]),['trending','Trending'],['profile','Creators']].map(([key,text])=>
         '<button id="browse28'+key+'" aria-pressed="'+(sortBy(key)===sort)+'">'+text+'</button>').join('')+'</div>':'')+
-      (sort==='trending'?'<small>Most new likes from other accounts in the past seven days.</small>':
+      (sort==='forYou'?'<small>Based on creators you follow, likes and favorites. Recent likes help surface new work.</small>':
+       sort==='trending'?'<small>Most new likes from other accounts in the past seven days.</small>':
         sort==='creators'?'<small>Creators by followers. Search by name, genre or bio.</small>':'')+
       '<div class="editPair"><input type="search" id="find26" aria-label="Search community" placeholder="Search…">'+
       '<select id="filter26" aria-label="Show"><option value="all">Discover</option>'+(updated&&!creator?'<option value="trending">Trending</option>':'')+
+        (nextVersion&&!creator?'<option value="forYou">For you</option>':'')+
         '<option value="preset">Presets</option><option value="template">Visuals</option><option value="profile">Creators</option><option value="following">Following</option><option value="favorite">Favorites</option></select></div>'+
       '<div id="results26"></div><details><summary>My posts &amp; links · '+data.mine.length+'</summary><div id="my26"></div></details>'+
       (updated?safetyPanel(data):'')+
@@ -352,8 +539,11 @@ const community26=(()=>{
       (profile?'<div class="editPair">'+btn('sharePreset','Share preset')+btn('shareTemplate','Share visual')+'</div>'+btn('shareMix','Create mix link','primary'):btn('create26','Create a public profile','primary'))+
       '<details><summary>Join a shared project</summary><p>Accept only a trusted creator’s invitation. Both editors can change the latest revision, including any bundled files. The owner controls access. Local copies may remain.</p>'+
       field('invite26','Private invitation code',32)+btn('join26','Accept & sync project')+'</details>'+
-      (configured?btn('discordInvite27','Join the official Drift Discord'):'<small>The official Discord invite is unavailable.</small>')+'</div>');
-    wire('discordInvite27',()=>request('discordInvite',{data:invite}));
+      (configured?btn('discordInvite27','Join the official Drift Discord'):'<button class="subbtn full" disabled>Official Discord invite unavailable</button>')+'</div>');
+    if(configured)wire('discordInvite27',()=>request('discordInvite',{data:invite}));
+    wire('shelves29',()=>shelfPicker(u,data.shelves));
+    wire('inbox29',()=>inboxPanel(u,data));
+    wire('challenges29',()=>challengePanel(u,data));
     wire('discover27',()=>feed(u));
     wire('mixFeedback27',()=>feedback(u,'mix',mixLink($('mixLink27').value)));
     if(updated)(data.blocks||[]).forEach((x,i)=>wire('unblock28'+i,async()=>{
@@ -362,13 +552,15 @@ const community26=(()=>{
     const has=(kind,id)=>data.reactions.some(x=>x.kind===kind&&x.id===id);
     function render(){
       const el=$('results26');
-      const rows=data.posts.filter(p=>(filter==='all'||filter==='trending'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
+      const rows=data.posts.filter(p=>(filter==='all'||filter==='forYou'||filter==='trending'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
         (p.name+' '+p.author+' '+(p.genre||'')+' '+(p.bio||'')).toLowerCase().includes(search.toLowerCase()));
       el.innerHTML=rows.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.author)+'</small><strong>'+h(p.name)+'</strong>'+
         (filter==='trending'?'<small>'+p.recentLikes+' new likes in 7 days</small>':'')+
+        (filter==='forYou'?'<small class="why29">'+(p.followed?'Following':p.familiar?'You liked or saved work by this creator':p.preferred?'More of a type you like':p.recentLikes?'Popular this week':'Discover something new')+'</small>':'')+
         (p.bio?'<p>'+h(p.bio)+'</p>':'')+(p.kind==='profile'&&modern?'<small>'+(p.genre?h(p.genre)+' · ':'')+p.followers+' followers</small>':'')+'<div>'+
         (modern&&!creator?'<button id="creator27'+i+'">View creator</button>':'')+
         (p.kind!=='profile'?'<button id="use'+i+'">Apply</button>':'')+
+        (nextVersion?'<button id="collect29'+i+'">Add to collection</button>':'')+
         '<button aria-label="Like" aria-pressed="'+has('like',p.id)+'" id="like'+i+'">'+(has('like',p.id)?'♥':'♡')+' '+p.likes+'</button><button id="favorite'+i+'">'+(has('favorite',p.id)?'Saved':'Favorite')+'</button>'+
         '<button id="follow'+i+'">'+(has('follow',p.creator)?'Following':'Follow')+'</button><button id="share'+i+'">Share</button><button id="flag'+i+'">Report</button>'+
         (updated&&p.creator!==profile?.id?'<button id="block28'+i+'">Block</button>':'')+'</div></article>').join('')||
@@ -382,11 +574,8 @@ const community26=(()=>{
         const back=()=>feed(u,filter,search,creator);
         wire('flag'+i,()=>reportContent(u,{id:p.id},'post',back));
         wire('block28'+i,()=>blockUser(u,{id:p.id},p.author,back));
-        wire('use'+i,()=>{
-          if(p.kind==='preset')setParams(presetFile(JSON.stringify({type:'DriftPreset',version:1,name:p.name,p:p.p})).p);
-          else if(p.kind==='template')apply(u,{sceneLook:cleanLook(p.look),art:p.art,particles:p.particles,cat:p.cat,spectrum:p.spectrum,react:p.react});
-          dialog.close();navigate('studio');toast('Applied '+p.name);
-        });
+        wire('collect29'+i,()=>shelfPicker(u,data.shelves,p,back));
+        wire('use'+i,()=>usePost(u,p));
       });
     }
     $('filter26').value=filter;$('find26').value=search;
@@ -394,7 +583,7 @@ const community26=(()=>{
       if(sortBy(next)!==sort)return feed(u,next,search,creator);
       $('filter26').value=filter=next;render();
     }
-    for(const key of ['all','trending','profile'])wire('browse28'+key,()=>select(key));
+    for(const key of ['all','forYou','trending','profile'])wire('browse28'+key,()=>select(key));
     $('filter26').onchange=e=>select(e.target.value).catch(err=>{e.target.value=filter;toast(err.message)});
     $('find26').oninput=e=>{search=e.target.value;render()};render();
     $('my26').innerHTML=data.mine.map((p,i)=>'<article><small>'+h(p.kind)+' · '+
@@ -434,6 +623,7 @@ const community26=(()=>{
     });
   }
   function bind(u){
+    if(u.communityVersion>=4)unread(u,u.unread||0);
     wire('tools26',()=>tools(u));wire('public26',()=>feed(u));
   }
   return {guarded,accept,reconcile,prefsChanged,bind,collaboration,bindCollab,decorate};

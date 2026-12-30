@@ -4,6 +4,22 @@ Drift is a remix studio for Windows and Android. Start with the included track, 
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.8.0.
 
+## 2.9.0 development preview
+
+All preview features are free. Use a separate Windows preview profile or Android QA install to try the changes. The public downloads above stay on 2.8.0 until release.
+
+- **Studio** puts Edit, Mixer and Video together. On phones Save sits beside them. Scroll down to adjust the effects while using the compact playback bar. Tap the track title to return to the waveform. Settings has section shortcuts.
+- **Editing** lets you drag the edge of a selection or snap to a nearby zero crossing. Focus the waveform and use Left or Right to adjust the start by 1 ms. Shift adjusts the end, Ctrl sets a 10 ms step and Alt sets a 100 ms step.
+- **Queue → Edit a full recording** reads one local file in 30-second windows, up to two hours. Select source ranges to keep or remove, undo cuts, audition up to 15 seconds, fade both ends and export an audio copy. Keep Drift open and allow space for temporary files. Closing discards these decisions. Studio effects and project history are separate from this editor.
+- **Mixer → Effects** adds monophonic pitch correction, adjustable sidechain compression, automatic ducking, tempo tremolo and bit-depth reduction. Try the experimental stereo spectral focus or its complementary backing track. Centered instruments can remain with vocals. The effect runs locally without a trained model.
+- **Video** adds independent visualizer and cat layers, draggable keyframes, scene transitions, lyric effects and more font controls. Projects can embed one supported local font up to 2 MiB. Only share fonts and media you have permission to redistribute.
+- **Projects** can resume a named autosave, compare checkpoints, restore selected settings, resolve conflicts and manage invitations. Autosaving needs playback restoration enabled. Reusable templates stay on this device and omit source recordings, lyrics and personal files.
+- **Community** adds For you, private lists, in-app notifications and challenges with the updated Home server. In-app playlist playback loads one item at a time, up to 32 MiB on Android or 64 MiB on Windows. The Discord community link remains inactive until configured.
+- **Performance** shows local startup, frame gap and audio clock counters. The hosts prepare scene artwork during packaging and can reopen after a renderer failure. Automatic quality adapts the live preview. Export dimensions and audio sample rate are unchanged.
+- **[Drift Home](server/README.md)** adds dashboard performance history, disk projections, moderation holds, isolated restore drills and optional HTTPS health alerts. External delivery is off by default.
+
+For the isolated UI checks, run `node tools/check-ui.cjs --29` after installing the optional browser dependencies. The workflow also exercises earlier project files, sync and exports.
+
 ## What's new in 2.8.0
 
 All features are free on Windows and Android. Use guest mode to edit and export on your device. Signing in with Discord connects your saved library to [Drift Home](server/README.md). You choose which projects to sync and whether to include their source media.

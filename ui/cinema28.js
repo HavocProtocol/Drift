@@ -1,15 +1,15 @@
 'use strict';
 const cinema28=(()=>{
-  function spectrum(c,w,h,t,b,style,amp){
+  function spectrum(c,w,h,t,b,style,amp,color,second,alpha,stroke){
     const u=Math.min(w,h),pi=Math.PI;
     const ink=c.createLinearGradient(-w*.36,0,w*.36,0);
-    ink.addColorStop(0,look.accent);ink.addColorStop(.52,'#ffcfed');ink.addColorStop(1,look.particle);
+    ink.addColorStop(0,color);ink.addColorStop(.52,'#ffcfed');ink.addColorStop(1,second);
     c.strokeStyle=ink;c.fillStyle=ink;
     if(style==='halo'){
       const radius=u*(.204+.035*b.kick);
       c.rotate(t*.21);
       for(let j=0;j<3;j++){
-        c.beginPath();c.lineWidth=u*(.002+j*.0015);c.globalAlpha=.42+j*.23;
+        c.beginPath();c.lineWidth=stroke*u*(.002+j*.0015);c.globalAlpha=alpha*(.42+j*.23);
         for(let i=0;i<=144;i++){
           const x=i*pi/72;
           const r=radius+j*u*.024+u*(.036*Math.sin(5*x+j*.65+t*1.7)+.052*amp(Math.abs(63-i*126/144)));
@@ -22,17 +22,17 @@ const cinema28=(()=>{
     if(style==='helix'){
       for(let i=0;i<82;i++){
         const f=i/81,a=Math.sin(f*4*pi+t*2),r=u*(.084+amp(63*f)*.15+b.kick*.055),x=(f-.5)*w*.78;
-        c.globalAlpha=.24;c.lineWidth=u*.002;c.beginPath();c.moveTo(x,a*r);c.lineTo(x,-a*r);c.stroke();
+        c.globalAlpha=.24*alpha;c.lineWidth=stroke*u*.002;c.beginPath();c.moveTo(x,a*r);c.lineTo(x,-a*r);c.stroke();
         for(const dir of [-1,1]){
           const z=Math.cos(f*4*pi+t*2)*dir;
-          c.globalAlpha=.73+.26*z;c.beginPath();c.arc(x,dir*r*a,u*(.006+.003*z),0,pi*2);c.fill();
+          c.globalAlpha=alpha*(.73+.26*z);c.beginPath();c.arc(x,dir*r*a,u*(.006+.003*z),0,pi*2);c.fill();
         }
       }
       return;
     }
     for(let j=0;j<15;j++){
-      c.globalAlpha=.12+.75*(1-Math.abs(j-7)/8)**2;
-      c.beginPath();c.lineWidth=u*.0024;
+      c.globalAlpha=alpha*(.12+.75*(1-Math.abs(j-7)/8)**2);
+      c.beginPath();c.lineWidth=stroke*u*.0024;
       for(let i=0;i<=120;i++){
         const f=i/120,x=(f-.5)*w*.94;
         const y=Math.sin(pi*f)*(.13*Math.sin(t*2.1+f*9+j*.17)+.09*Math.cos(t*1.4+f*13)+.045*b.kick);

@@ -98,8 +98,8 @@ function editAudio(){
   const number=(id,name,v)=>'<label class="field">'+name+'<input id="'+id+'" type="number" step="0.001" min="0" max="'+(Math.round(len*1000)/1000)+'" inputmode="decimal" value="'+(Math.round(v*1000)/1000)+'"></label>';
   popup('Edit audio',editTabs()+'<button class="secondary full" id="layers">Multitrack &amp; automation</button><div class="clipHeader"><strong id="clipDuration"></strong><span>Source seconds</span></div>'+
     '<div class="clipTools"><button id="clipUndo" class="subbtn">Undo</button><button class="subbtn" id="clipRedo">Redo</button><button id="zoomOut" aria-label="Zoom out">−</button><input aria-label="Waveform zoom" type="range" min="1" max="16" value="1" id="clipZoom"><button id="zoomIn" aria-label="Zoom in">+</button></div>'+
-    '<div id="clipScroll"><canvas id="clipWave" width="800" height="148" aria-label="Original waveform. Drag to select a range."></canvas></div>'+
-    '<div class="clipTools"><small id="tempo"></small><label><input id="snapBeat" type="checkbox"> Snap to beat</label></div>'+
+    '<div id="clipScroll"><canvas id="clipWave" width="800" height="148" tabindex="0" aria-label="Drag to select or adjust either edge. Left and right move From by a millisecond, Shift moves To. Hold Ctrl for ten milliseconds, Alt for a hundred."></canvas></div>'+
+    '<div class="clipTools"><small id="tempo"></small><label><input id="snapBeat" type="checkbox"> Beat</label><label title="Snap to a nearby zero crossing to avoid clicks"><input id="zero29" type="checkbox"> Zero crossing</label></div>'+
     '<div class="editPair"><button class="secondary" id="listenClip" aria-pressed="false">Preview selection</button><button class="secondary" id="autoTrim">Trim silence</button></div>'+
     '<div class="clipTools"><label><input type="checkbox" id="reverseClip"> Reverse</label><label><input type="checkbox" id="normalizeClip"> Normalize peak</label></div>'+
     '<div class="editPair">'+number('clipStart','From',initial.start)+number('clipEnd','To',initial.end)+'</div>'+
@@ -160,7 +160,10 @@ function editAudio(){
     $('editIssue').textContent='';
     try{checkEdit(e,len);$('applyClip').disabled=false}catch(err){$('editIssue').textContent=err.message;$('applyClip').disabled=true}
   }
-  function range(a,b){$('clipStart').value=Math.round(a*1000)/1000;$('clipEnd').value=Math.round(b*1000)/1000;draw()}
+  function range(a,b){
+    const decimals=$('zero29').checked?6:3;
+    $('clipStart').value=+a.toFixed(decimals);$('clipEnd').value=+b.toFixed(decimals);draw();
+  }
   let last=read();
   function stashClip(e=read()){
     stop();undo.push(e);if(undo.length>60)undo.shift();redo.length=0;
@@ -183,13 +186,44 @@ function editAudio(){
   $('clipZoom').oninput=e=>zoom(+e.target.value);
   $('zoomIn').onclick=()=>zoom(+$('clipZoom').value*2);
   $('zoomOut').onclick=()=>zoom(+$('clipZoom').value/2);
-  let anchor;
+  let anchor,downX;
+  $('zero29').onchange=()=>{if($('zero29').checked)$('snapBeat').checked=false};
+  $('snapBeat').onchange=()=>{if($('snapBeat').checked)$('zero29').checked=false};
+  function zero(t){
+    const i=Math.round(t*src.sampleRate);
+    for(let d=0;d<=src.sampleRate*.008;d++){
+      for(const j of [i-d,i+d]){
+        if(j>0&&j<data.length&&data[j]*data[j-1]<=0)return j/src.sampleRate;
+      }
+    }
+    return t;
+  }
   const point=e=>{const rect=wave.getBoundingClientRect();const t=len*clamp((e.clientX-rect.left)/rect.width,0,1);
+    if($('zero29').checked)return zero(t);
     if(!$('snapBeat').checked||!hits.length)return t;
     return hits.reduce((a,b)=>Math.abs(b-t*60)<Math.abs(a-t*60)?b:a)/60;
   };
-  wave.onpointerdown=e=>{stashClip();wave.setPointerCapture(e.pointerId);anchor=point(e)};
-  wave.onpointermove=e=>{if(anchor!=null)range(Math.min(anchor,point(e)),Math.max(anchor,point(e)))};
+  wave.onpointerdown=e=>{
+    if(!e.isPrimary)return;
+    wave.setPointerCapture(e.pointerId);downX=e.clientX;
+    const {start,end}=read(),r=wave.getBoundingClientRect(),t=(downX-r.left)*len/r.width;
+    const left=Math.abs(t-start),right=Math.abs(t-end);
+    anchor=Math.min(left,right)*r.width/len<=15?(left<=right?end:start):point(e);
+  };
+  wave.onpointermove=e=>{
+    if(!e.isPrimary||anchor==null)return;
+    if(downX!=null){if(Math.abs(e.clientX-downX)<2)return;stashClip();downX=null}
+    const t=point(e);range(Math.min(anchor,t),Math.max(anchor,t));
+  };
+  wave.onkeydown=e=>{
+    if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+    e.preventDefault();e.stopPropagation();
+    const d=(e.key==='ArrowRight'?1:-1)*(e.altKey ? .1 : e.ctrlKey ? .01 : .001);
+    const {start,end}=read();
+    stashClip();range(e.shiftKey?start:clamp(start+d,0,end),e.shiftKey?clamp(end+d,start,len):end);
+    const t=e.shiftKey?read().end:read().start,box=$('clipScroll'),x=t/len*box.scrollWidth;
+    if(x<box.scrollLeft||x>box.scrollLeft+box.clientWidth)box.scrollLeft=x-box.clientWidth/2;
+  };
   wave.onlostpointercapture=()=>anchor=null;
   $('fullRange').onclick=()=>{stashClip();range(0,len)};
   $('cutRange').onclick=()=>{
@@ -408,7 +442,7 @@ async function renderTrack(buf,p,kind,height,vertical,check,progress,outputSize,
   await sendPCM(mixed,async data=>{if(runningJob)await runningJob.step(check);check();return sendMedia('pcm',data)},
     x=>progress('Writing audio',video?20+6*x:63+28*x));
   check();
-  const seconds=mixed.duration,map=video?analyze(mixed,v25.style==='scope'):null;
+  const seconds=mixed.duration,map=video?analyze(mixed,v25.style==='scope'||v25.layers.some(l=>l.kind==='spectrum'&&l.style==='scope'&&!l.hide)):null;
   mixed=null;
   if(map)await renderVideo(map,seconds,height,check,x=>progress('Animating visuals',26+65*x),vertical,outputSize,track,opt);
   return seconds;

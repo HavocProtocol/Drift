@@ -2,6 +2,79 @@
 // A successful TCP connection alone does not distinguish the three services.
 import {get} from 'node:https';
 
+// Fit the measured free space over actual elapsed days. Logical library sizes
+// alone cannot account for shared files, backup rotation or other phone apps.
+export function forecast(samples,free,reserve){
+  const days=(samples.at(-1)?.at-samples[0]?.at)/86400000;
+  const pending={samples:samples.length,days:Math.floor(days||0),rate:null,remaining:null};
+  if(samples.length<4||days<3)return pending;
+  const mean=key=>samples.reduce((sum,s)=>sum+s[key],0)/samples.length;
+  const time=mean('at'),space=mean('free');
+  let covariance=0,variance=0;
+  for(const s of samples){
+    const x=(s.at-time)/86400000;
+    covariance+=x*(s.free-space);variance+=x*x;
+  }
+  const rate=Math.round(-covariance/variance);
+  return {...pending,rate,remaining:free<=reserve?0:rate>0?Math.floor((free-reserve)/rate):null};
+}
+
+export function performanceStats(){
+  const history=[];
+  let cpu=process.cpuUsage(),start=performance.now(),latencies=[],requests=0,failed=0,active=0;
+  function observe(res){
+    const begin=performance.now();
+    active++;
+    res.once('close',()=>{
+      active--;requests++;
+      if(!res.writableFinished||res.statusCode>=500)failed++;
+      if(latencies.length<2048)latencies.push(performance.now()-begin);
+    });
+  }
+  function sample(){
+    const end=performance.now(),duration=end-start,elapsed=process.cpuUsage(cpu);
+    latencies.sort((a,b)=>a-b);
+    const p95=latencies.length?Math.round(latencies[Math.ceil(latencies.length*.95)-1]):null;
+    history.push({at:Date.now(),cpu:Math.round((elapsed.user+elapsed.system)/(10*Math.max(1,duration))),
+      rss:process.memoryUsage().rss,requests,failed,active,p95,seconds:Math.max(1,Math.round(duration/1000))});
+    if(history.length>60)history.shift();
+    cpu=process.cpuUsage();start=end;requests=failed=0;latencies=[];
+  }
+  const timer=setInterval(sample,5000).unref();
+  return {observe,history,sample,stop(){clearInterval(timer)}};
+}
+
+// An optional operator-supplied destination. Never accept a URL from an HTTP
+// request or include it, response bodies, account details or exceptions in logs.
+export function serverAlerts(endpoint,send=fetch,now=Date.now){
+  let url;
+  if(endpoint){
+    try{
+      url=new URL(endpoint);
+      if(url.protocol!=='https:'||url.username||url.password||url.hash)throw Error();
+    }catch{throw Error('DRIFT_ALERT_URL requires a private HTTPS webhook URL.')}
+  }
+  const sent=new Map(),pending=new Set(),retry=new Map();
+  let lastSuccess=0,lastFailure=0;
+  async function update(name,state){
+    if(!url||!['sync','site','dashboard','backup','storage','recovery'].includes(name)||
+        !['ok','unreachable','failed','overdue','deferred','low','reserved'].includes(state))return;
+    if(pending.has(name)||sent.get(name)===state||retry.get(name)>now())return;
+    if(!sent.has(name)&&state==='ok'){sent.set(name,state);return}
+    pending.add(name);
+    try{
+      const response=await send(url,{method:'POST',redirect:'error',signal:AbortSignal.timeout(7000),
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({service:'Drift Home',name,state,at:now()})});
+      await response.body?.cancel();
+      if(!response.ok)throw Error();
+      sent.set(name,state);retry.delete(name);lastSuccess=now();
+    }catch{
+      lastFailure=now();retry.set(name,lastFailure+300000);
+    }finally{pending.delete(name)}
+  }
+  return {update,status:()=>({enabled:!!url,lastSuccess,lastFailure})};
+}
+
 export function phoneProbe(origin){
   const host=new URL(origin);
   if(host.port!=='8443'||!host.hostname.endsWith('.ts.net'))return null;
@@ -11,7 +84,7 @@ export function phoneProbe(origin){
   return name=>new Promise(resolve=>{
     const [port,path,marker]=endpoints[name];
     const req=get({hostname:host.hostname,port,path,method:'GET',agent:false,
-      headers:{'User-Agent':'Drift-Home-Monitor/2.8'},signal:AbortSignal.timeout(8000)},res=>{
+      headers:{'User-Agent':'Drift-Home-Monitor/2.9'},signal:AbortSignal.timeout(8000)},res=>{
       const valid=res.statusCode===200&&res.headers['x-drift-service']===marker;
       res.destroy();resolve(valid);
     });

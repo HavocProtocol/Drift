@@ -31,6 +31,10 @@ const server = http.createServer((req, res) => {
       await require('./check-community.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
       return;
     }
+    if(process.argv.includes('--29')){
+      await require('./check-29.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
+      return;
+    }
     if(process.argv.includes('--28')){
       await require('./check-28.cjs')(browser,'http://127.0.0.1:'+server.address().port+'/index.html');
       return;

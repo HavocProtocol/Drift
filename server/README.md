@@ -2,6 +2,35 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
+## Drift Home 2.9 preview
+
+The free Windows and Android clients use the existing authenticated workspace connection. An older server keeps its existing community controls. Home 2.9 adds SQLite tables on startup. Before an authorized upgrade, verify a backup and test a restore in a separate private directory. Use disposable data for `node --test server/home29.test.mjs` and `node tools/check-ui.cjs --community`. Keep the application listener and the private dashboard on separate routes.
+
+### Community
+
+- **For you** prioritizes followed creators, other creators whose work you like or save as a favorite, and similar post types. Recent likes and publication time help order the results. Search stays available. Personalization uses explicit reactions and approved content. Mix links and private listening history stay out of discovery.
+- **Saved** holds up to 30 private collections and playlists per account, with 100 references each. Save profiles, presets and visuals from discovery. For a playlist, paste an approved unlisted mix link from the same Home server or choose **Add to private playlist** in Mix feedback. Reorder, rename and remove items without changing the original posts. Unpublishing removes references. Blocking clears saved links between those accounts. Pausing publication hides them until approval.
+- **Play in order** loads one mix at a time over the signed-in connection and automatically advances. Each 192 KiB part requires current access. A downloaded mix can finish playing after removal. Playback uses temporary memory and requires an open player. Allow time and network data for each file to load. In-app playback is limited to 32 MiB per mix on Android and 64 MiB on Windows. Use the original link for larger mixes. Keep the client’s network preferences in mind.
+- **Inbox** shows up to 60 recent updates within 30 days. New work by followed creators, submission decisions, shared project comments, mix feedback and creator replies can generate updates. Open Community or let account sync refresh the unread count. Marking updates read applies to the account. Private messages stay in the original conversation.
+- **Challenges** accept one approved preset or visual per creator. Under **Health, activity & community → Community challenges**, an administrator can open up to five at a time, running for 7, 14 or 30 days. Creators can replace or withdraw their own entries. Closing a challenge leaves the original posts available. The server clears expired challenge records after 30 days.
+- The separate Discord invitation remains disabled until the owner supplies an official public invite in the existing `discord-invite` meta tag and rebuilds both clients. Discord sign-in is independent.
+
+### Private dashboard
+
+**Live performance** shows up to five minutes of five-second samples. CPU measures process time relative to one core. Memory is resident process memory. Request counts cover the client listener. Response times include transfers. The 95th percentile uses up to the first 2,048 completed or interrupted requests in each interval. History clears on restart. The graph refreshes with the operations panel visible.
+
+**Storage forecast** uses the trend in actual free disk bytes across up to 30 daily UTC samples, including changes from other applications on the device. Estimates begin after four samples spanning at least three days. The projection estimates days until the configured reserve at that growth rate. It does not change quotas. Backups, deletions and temporary files can move the estimate.
+
+**Automatic restore tests** run with each backup. After the existing checks pass, the service tries a full restore into a new private directory inside backup staging. It opens the restored SQLite database, checks foreign keys and integrity, then rereads every restored recording and compares its size and SHA-256 against the restored index. It removes the temporary copy afterwards. A deferred test means the space estimate would cross the reserve. The verified snapshot remains available for manual testing. Free space for a full copy before the next run. Failed tests preserve previous snapshots and trigger backup retries. Review the latest 30 results privately. A local restore test cannot protect against loss of the phone.
+
+**Community review** filters the latest 100 prioritized submissions by title, type, ID, report status or challenge. Use **Pause publication** to hide an approved post temporarily while keeping its reports open. Pausing a profile hides the creator’s approved content as well. Approval restores visibility and clears reports. Takedown removes the post. Confirm each operation with the administrator key.
+
+### Alerts when the dashboard is closed
+
+Delivery is off by default. If you already operate a trusted HTTPS webhook, set `DRIFT_ALERT_URL` only in the private service environment and restart the service during an authorized maintenance window. Leave it unset to disable delivery. Keep the complete URL private. The dashboard reports configuration and delivery times without displaying the URL. Existing browser alerts work independently while the dashboard is open.
+
+The running server sends a JSON POST on an outage or warning and on recovery. The payload includes only `service` (Drift Home), `name` (site, sync, dashboard, storage, backup or recovery), `state` (unreachable, low, reserved, failed, overdue, deferred or ok) and `at` (Unix milliseconds). Return a successful HTTP status within seven seconds. Redirects are disabled. A failed delivery is retried after five minutes if the problem persists. Route alerts require configured probes. The server checks local storage and backup state every minute. An offline or powered-down phone cannot send alerts. No endpoint or third-party account is provisioned by Drift.
+
 ## Upgrading to Drift Home 2.8.0
 
 Use an isolated data directory and the packaged Home service for staging. Run `node --test server/test.mjs server/sync28.test.mjs server/community28.test.mjs` from the project root. Before a live upgrade, verify a backup and restore it into a separate directory. Keep the previous service and its data snapshot together. Startup adds tables and upgrades pending project uploads. Existing 2.7 clients can continue connecting. Keep the dashboard on private HTTPS and expose only the client listener and website publicly. There are no paid gates.

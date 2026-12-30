@@ -1,0 +1,159 @@
+/* Shared studio controls. Keep the native drag region and mini player untouched. */
+button:focus-visible,input:focus-visible,select:focus-visible,summary:focus-visible,[tabindex]:focus-visible{outline:2px solid #ddcaff;outline-offset:2px}
+#studioTools{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;margin-top:14px}
+#studioTools button{display:flex;align-items:center;justify-content:center;gap:6px;color:#ede8fa;background:#27242f;border:1px solid #ffffff10;border-radius:10px;min-width:0;height:38px;font-size:13px;padding:0;font-weight:600}
+#studioTools button svg{width:17px;height:17px;color:var(--accent)}
+#studioTools button:is(:hover,:focus-visible,.edited){background:#413457;border-color:#bea6ff4a}
+#studioTools button:active{background:#544171}
+:is(.mini,.focus) #studioTools,#compact29{display:none}
+#navigation button.here{box-shadow:inset 0 0 0 1px #c4abff17}
+#sliders{min-height:0;overflow-y:auto;scrollbar-width:thin;scrollbar-color:#554964 transparent}
+.control{min-height:56px}
+.control:focus-within .label{color:#e4d5ff}
+.control input[type=range]{min-width:0}
+aside #reset{width:36px;height:36px}
+dialog{overscroll-behavior:contain;scroll-padding-top:62px;scroll-padding-bottom:18px}
+#inner>h2:first-child{position:sticky;top:0;z-index:14;min-height:56px;margin:-12px -3px 12px;padding:5px 3px;background:#1c1b24;border-bottom:1px solid var(--line)}
+#dismiss{min-width:42px;min-height:42px}
+#jump29{display:flex;position:sticky;top:56px;z-index:12;gap:3px;background:#1c1b24;margin:0 -3px;padding:4px 0 10px;overflow:auto;scrollbar-width:none}
+#jump29 button{flex:1;font-weight:600;font-size:13px;color:#bbb7ca;padding:0 9px;height:38px;border-radius:10px;white-space:nowrap}
+#jump29 button[aria-pressed=true]{background:#372e47;color:#dfcfff}
+#preferences29>h3{color:var(--accent);font-size:14px;margin:15px 0 6px}
+#preferences29 .row{min-height:48px}
+#preferences29 .row:has(.switch){cursor:pointer}
+#inner:has(#preferences29)>h2{margin-bottom:0}
+#inner .hint{line-height:1.55}
+#inner .clipHeader{margin-top:13px}
+#inner #render{margin-bottom:12px}
+#inner .audioTabs{margin:10px 0 0}
+#inner #clipZoom{flex:1}
+#inner :is(#zoomOut,#zoomIn){min-width:36px;background:#302b3e;border-radius:10px;font-size:18px}
+#inner .clipTools:has(#clipZoom){flex-wrap:nowrap}
+#mixerJump29{position:sticky;top:56px;z-index:11;display:flex;gap:4px;background:#1c1b24;padding:5px 0}
+#mixerJump29 button{flex:1;min-width:0;height:40px;border-radius:10px;border:1px solid #ffffff12;font-size:13px;background:#282634;color:#ece9f4}
+#mixerJump29 button:is(:hover,[aria-pressed=true]){background:#44335e;color:white}
+#inner:has(#layers25)>h2{margin-bottom:0}
+#inner #layers25>.tools:last-child{position:sticky;bottom:0;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));z-index:8;gap:6px;padding:8px 0;background:#1c1b24;border-top:1px solid var(--line)}
+#inner #layers25>.tools:last-child button{height:auto;min-height:44px;padding:7px 4px;white-space:normal;line-height:1.25}
+#inner #apply25{background:var(--accent);color:#16111f;font-weight:700}
+#dialog:has(#layers25){scroll-padding:114px 0 80px}
+#inner #layers25 details>summary{padding:14px 6px}
+#inner #layers25>p:first-of-type{margin:9px 0}
+#long29{width:100%;height:102px;display:block;touch-action:none;cursor:crosshair;border-radius:10px;background:#14131b}
+#inner .clipTools #scroll29{width:0;flex:1}
+#clipWave:focus-visible{outline-offset:-3px}
+#inner button.full+button.full{margin-top:10px}
+#inner :is(#clipZoom,#scroll29){min-width:0}
+#inner .grid.opt:has([data-kind]){display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+#inner .grid.opt:has([data-kind]):not(:has(:nth-child(3))){grid-template-columns:1fr 1fr}
+#inner .grid.opt [data-kind]{padding-inline:3px;width:100%;min-width:0}
+#dialog:has(#preferences29){width:550px}
+@media(min-width:821px){
+  body:not(.mini) header .iconbtn{min-width:34px}
+  header .primary,header .secondary{border-radius:11px}
+  #navigation button{min-height:40px}
+  #navigation button.here{background:#bea6ff1f}
+  aside .sectiontitle h2{font-size:19px}
+  #sliders{margin-top:12px}
+  #sliders .control{padding-inline:2px}
+  .keys .iconbtn{min-width:32px;min-height:38px}
+  .label button{min-height:28px}
+}
+@media(min-width:821px) and (max-width:1100px){
+  #studioTools button{font-size:12px;gap:4px}
+  body:not(.mini) header{gap:2px;padding-inline:12px}
+  #navigation{margin-left:9px}
+  header .primary,header .secondary{padding-inline:10px}
+  header .sep.win{margin-inline:4px}
+}
+@media(max-width:820px){
+  #dialog.creatorWide[open]{width:100vw!important;max-width:100vw!important}
+  #inner #layers25 .tools button{font-size:12px}
+  #inner #layers25 .creatorGrid{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #inner #layers25 .creatorGrid:has(#source25)>label{grid-column:1/-1}
+  #mixerJump29 button{font-size:12px;padding-inline:3px}
+  #inner .clipTools :is(#in29,#out29){min-width:42px;font-size:19px}
+  #inner #long29{margin-top:12px}
+  body:not(.mini){--head:60px;--play:54px;--dock:calc(68px + env(safe-area-inset-bottom));padding:60px 0 calc(var(--dock) + 16px);min-height:100dvh}
+  body:not(.mini) header{padding-inline:14px;gap:3px;background:#100f16}
+  header .brand{gap:6px;font-size:22px}
+  body:not(.mini) #prefs,body:not(.mini) #user{width:42px;height:44px}
+  #prefs svg,#user svg{width:20px;height:20px}
+  header #open,header #export{font-size:13px;height:40px;width:auto;gap:6px;padding:0 12px;border-radius:12px}
+  header #export{margin-left:3px!important}
+  header #open svg,header #export svg{width:16px;height:16px}
+  #navigation{height:var(--dock);padding:5px 8px calc(5px + env(safe-area-inset-bottom));gap:3px;background:#131219}
+  #navigation button{height:56px;padding:4px;color:#b7b2c7;gap:5px;font-size:12px}
+  #navigation button.here{background:#30283f;color:#d3baff;border-radius:14px}
+  #navigation button svg{width:21px;height:21px}
+  body:not(.mini) main{gap:15px;padding:10px 12px}
+  body:not(.mini) .workspace{gap:12px}
+  body:not(.mini) .scene{min-height:clamp(181px,53vw,320px)}
+  body:not(.mini):not(.focus) .overlay .glass{min-height:40px;min-width:40px}
+  body:not(.mini) .info{width:68%}
+  body:not(.mini) .timeline{gap:5px;padding:10px 14px 12px}
+  body:not(.mini) .times{font-size:13px;gap:6px}
+  body:not(.mini) .transport{gap:1px}
+  body:not(.mini) .keys{display:grid;grid-template-columns:repeat(3,1fr) var(--play) repeat(3,1fr);gap:0;align-items:center;justify-items:center}
+  body:not(.mini) .keys .iconbtn{width:100%;min-width:0;height:46px}
+  body:not(.mini) .keys .iconbtn svg{width:21px;height:21px}
+  body:not(.mini) .volume #mute{width:40px;height:36px}
+  body:not(.mini) .volume #vol{width:min(22vw,112px);height:30px}
+  #studioTools{margin:0;grid-template-columns:repeat(4,minmax(0,1fr));gap:7px}
+  #studioTools button{height:58px;border-radius:14px;gap:4px;flex-direction:column;font-size:12px;background:#1b1923}
+  #studioTools button:active{background:#352d47}
+  #studioTools button svg{width:20px;height:20px}
+  .presets .sectiontitle{min-height:36px;margin:0}
+  #mine{min-height:38px;padding:6px}
+  #cards{scroll-snap-type:x proximity;gap:10px;margin-right:-12px;padding:3px 12px 4px 0;overscroll-behavior-inline:contain}
+  #cards .tile{scroll-snap-align:start;flex-basis:clamp(110px,31vw,150px);height:98px;border-radius:13px;font-size:12px}
+  aside{padding:12px 16px 16px}
+  aside #reset{width:44px;height:44px}
+  aside #enable{margin-right:4px}
+  #enable:after,.row>.switch:after{content:"";position:absolute;inset:-10px -3px}
+  #sliders{overflow:visible;margin:6px 0 14px}
+  #sliders .control{min-height:73px;gap:1px}
+  #sliders .control .label{font-size:14px}
+  #sliders .control .label button{min-height:34px}
+  #sliders input[type=range]{height:32px}
+  input[type=range]::-webkit-slider-thumb{width:18px;height:18px}
+  body:not(.mini).hasCompact29{padding-bottom:calc(var(--dock) + 83px)}
+  body:not(.mini,.browsing,.focus) #compact29:not([hidden]){display:flex;align-items:center;gap:8px;position:fixed;z-index:9;bottom:var(--dock);left:0;right:0;height:64px;background:#221e2e;box-shadow:0 -8px 24px #09081152;padding:7px 12px}
+  body:not(.reduce) #compact29{animation:up .22s ease-out}
+  #return29{display:flex;align-items:center;min-width:0;flex:1;gap:10px;padding:0;justify-content:start;text-align:left}
+  #return29 span{flex:0 0 42px;height:42px;border-radius:9px;background:center/cover}
+  #return29 strong{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:14px}
+  #list29,#toggle29{width:44px;height:44px}
+  #list29 svg,#toggle29 svg{height:20px;width:20px}
+  #toast{bottom:calc(var(--dock) + 12px)}
+  .hasCompact29 #toast{bottom:calc(var(--dock) + 76px)}
+  #dialog[open]{margin:auto auto 0;max-height:94dvh;width:100vw;max-width:100vw;border-radius:24px 24px 0 0;border-bottom:0}
+  #inner{padding:15px 18px calc(22px + env(safe-area-inset-bottom))}
+  #inner>h2:first-child{margin-top:-10px;font-size:20px}
+  #inner .hint{font-size:13px}
+  #inner :is(.secondary,.primary,.subbtn){min-height:43px}
+  #inner details>summary{padding-block:12px}
+  #inner input[type=checkbox]{min-width:18px;min-height:18px;accent-color:var(--accent)}
+  #inner .row>select,#inner .field input,#inner .field select{min-height:42px}
+  #jump29 button{font-size:12px;padding-inline:6px;height:42px}
+  #inner .clipTools button{min-height:40px}
+  #inner .grid.opt:has([data-kind]):has(:nth-child(5)):not(:has(:nth-child(6))){grid-template-columns:repeat(5,minmax(0,1fr));gap:4px}
+  #inner .grid.opt [data-kind]{font-size:13px}
+  #inner .clipTools{gap:6px;flex-wrap:wrap}
+  #inner .clipTools label{display:inline-flex;align-items:center;gap:4px;min-height:40px}
+  #inner .editPair>button{padding-inline:8px}
+  .pageHead .secondary,.pageHead .primary,.filters button{min-height:41px}
+  body.focus:not(.mini) .scene{min-height:max(165px,calc(100dvh - 342px))}
+}
+@media(max-width:370px){
+  body:not(.mini) header{padding-inline:10px}
+  header #open svg,header #export svg{display:none}
+  header #open,header #export{padding-inline:10px}
+  #inner{padding-inline:13px}
+  #jump29 button{font-size:11.5px;padding-inline:5px}
+}
+@media(max-width:336px){
+  body:not(.mini) header .brand{font-size:0;gap:0}
+  body:not(.mini) .timeline{padding-inline:8px}
+}
+@media(prefers-reduced-motion:reduce){#compact29{animation:none!important}}

@@ -38,7 +38,8 @@ public class Main extends Activity {
     private JSONObject deferredZip,exportPermission;
     private volatile long encoderSession;
     private final Object exportGate=new Object();
-    private boolean exportPaused;
+    private boolean exportPaused,rendererGone;
+    private static long lastRendererFailure;
     public void onCreate(Bundle state){
         super.onCreate(state);tmp=new File(getCacheDir(),"mix");tmp.mkdirs();
         File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();
@@ -62,6 +63,23 @@ public class Main extends Activity {
         cfg.setAllowFileAccess(false);cfg.setMediaPlaybackRequiresUserGesture(false);
         cfg.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
         web.setWebViewClient(new WebViewClient(){
+            @Override public boolean onRenderProcessGone(WebView view,RenderProcessGoneDetail detail){
+                rendererGone=true;
+                root.removeView(view);
+                stopExportEncoder();ExportService.end(Main.this);
+                PlaybackService.detach(Main.this);
+                long now=SystemClock.elapsedRealtime();
+                boolean retry=lastRendererFailure==0||now-lastRendererFailure>60000;
+                lastRendererFailure=now;
+                if(!isFinishing()&&!isDestroyed()){
+                    if(retry)recreate();
+                    else new AlertDialog.Builder(Main.this).setTitle("Drift stopped twice")
+                        .setMessage("Close other apps to free memory. Reopening uses the last saved session.")
+                        .setPositiveButton("Reopen",(d,w)->recreate())
+                        .setNegativeButton("Close",(d,w)->finish()).setCancelable(false).show();
+                }
+                return true;
+            }
             @Override public void onPageCommitVisible(WebView view,String url){
                 logo.animate().alpha(0f).setDuration(180).withEndAction(()->root.removeView(logo)).start();
             }
@@ -127,7 +145,16 @@ public class Main extends Activity {
             deferredLogin=null;
         }
     }
-    @Override protected void onPause(){resumed=false;super.onPause();}
+    @Override protected void onPause(){
+        resumed=false;
+        if(!rendererGone&&web!=null)web.evaluateJavascript("window.saveBackground29?.()",null);
+        super.onPause();
+    }
+    @Override public void onTrimMemory(int level){
+        super.onTrimMemory(level);
+        if(!rendererGone&&web!=null&&level>=10&&level!=20)
+            web.evaluateJavascript("window.pressure29?.()",null);
+    }
     @Override protected void onDestroy(){
         account.home.stopWatching();
         stopExportEncoder();ExportService.end(this);
@@ -684,6 +711,7 @@ public class Main extends Activity {
                             File cached=checkpoint(m.getString("file")),sha=new File(cached+".sha.part");
                             boolean valid=cached.isFile()&&sha.length()==32&&Arrays.equals(Files.readAllBytes(sha.toPath()),fileDigest(cached));
                             if(valid)appendOutput(cached,m.getString("name"),m.getString("format"));v=valid;break;}
+                        case "releaseRecording":releaseWindow28();break;
                         case "cleanCache":releaseWindow28();clearDecoded();break;
                         case "clearExports":if(batchFile==null&&render==null)storedBytes(true);break;
                         case "forgetExport":{

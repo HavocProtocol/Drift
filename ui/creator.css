@@ -28,3 +28,31 @@
 .creatorWide details{margin:12px 0}.creatorWide summary{cursor:pointer;color:var(--accent);padding:6px 0}
 #issue25{color:#ffb6c7;font-size:13px}
 @media(max-width:480px){.creatorGrid{grid-template-columns:repeat(2,minmax(0,1fr))}.creatorWide .tools button{padding-inline:8px;font-size:12px}.creatorWide{max-height:93dvh}}
+#composer .creatorGrid .field,#composer .editPair .field{margin:0}
+#composer .editPair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+#composer .creatorGrid :is(input,select),#composer .editPair select{max-width:100%}
+#composer .creatorGrid input[type=color]{padding:5px;height:38px}
+#layerControls:not(:empty){padding:8px 12px;border-radius:14px;background:#181722;border:1px solid #393447}
+#layerControls .tools label{display:flex;gap:6px;align-items:center;min-height:34px;font-size:13px}
+#composer .tools label input[type=checkbox]{margin:0}
+#composer .tools button{min-width:0}
+#composer button:disabled{cursor:default;opacity:.48}
+#composer details[open]>summary{margin-bottom:6px}
+@media(max-width:620px){
+  #composer>.tools,#layerControls .tools{display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+  #layerControls .tools label{min-height:39px}
+  #composer .creatorGrid{gap:10px}
+  #composer .creatorGrid button,#layerControls .tools button{margin:0}
+  #composer #creatorCanvas{max-height:33dvh}
+  #composer input[type=range]{height:32px}
+}
+#composer .subbtn{margin-right:0}
+#composer #issue25:empty{display:none}
+#composer .pin29{display:inline-flex;align-items:center;gap:5px;min-height:32px;font-size:12px;color:#c9c4d9}
+#composer #movieHead,#composer #zoom26{--to:0%}
+@media(min-height:560px){
+  #preview29.pinned29{position:sticky;top:56px;z-index:8;background:#1c1b24;padding:4px 0;box-shadow:0 10px 12px -9px #130f21}
+  #preview29.pinned29 #creatorCanvas{margin:0 auto;max-height:24dvh}
+  #dialog:has(.pinned29){scroll-padding-top:calc(24dvh + 108px)}
+}
+#composer .field[hidden]{display:none}

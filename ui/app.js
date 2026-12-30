@@ -125,13 +125,14 @@ let locked = false;
 function popup(title, code) {
   dialog.classList.remove("creatorWide");
   inner.innerHTML =
-    "<h2>" +
+    '<h2 id="popupTitle">' +
     h(title) +
     '<button id="dismiss" class="iconbtn" aria-label="Close">' +
     icon("x") +
     "</button></h2>" +
     code;
   $("dismiss").onclick = () => dialog.close();
+  dialog.setAttribute('aria-labelledby','popupTitle');
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
 }
@@ -490,6 +491,10 @@ function changeArt(n) {
 async function loadArt() {
   $("visuals").disabled = true;
   if (!visual) changeArt(0);
+  if (location.origin === 'https://drift.local') {
+    for(let n=1;n<=6;n++)art.push('scene'+n+'.png');
+    return showCards29();
+  }
   const atlas = new Image();
   atlas.src = "scenes.png";
   await atlas.decode();
@@ -515,6 +520,9 @@ async function loadArt() {
   }
   c.width=1;
   atlas.removeAttribute("src");
+  showCards29();
+}
+function showCards29(){
   $("cards").innerHTML = presets.slice(0,6).map(({ name }, i) => tile(name, i, art[i + 1])).join("");
   [...$("cards").children].forEach((b, i) => (b.onclick = () => setParams(presets[i].p)));
   update();
@@ -610,7 +618,9 @@ $("prefs").onclick = () => {
   ];
   popup(
     "Settings",
-    opts
+    '<div id="preferences29"><nav aria-label="Settings sections" id="jump29">'+
+      ['General','Performance','Controls','About'].map((s,i)=>'<button data-go="'+i+'">'+s+'</button>').join('')+
+      '</nav><h3>General</h3>'+opts
       .map(
         ([k, title, on]) =>
           '<div class="row"><strong>' +
@@ -644,9 +654,10 @@ $("prefs").onclick = () => {
         .map(([l, r]) => '<div class="row"><strong>' + l + "</strong><kbd>" + r + "</kbd></div>")
         .join("") +
       '<p style="margin-top:13px">Double-click a slider to reset it, or click a value to type. Preview volume doesn’t change the exported mix.</p>')+
-      (native ? '<button class="subbtn full" id="checkUpdate">Check for updates</button>' : '')+
-      '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button>',
+      '<h3>About</h3>'+(native ? '<button class="subbtn full" id="checkUpdate">Check for updates</button>' : '')+
+      '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button></div>',
   );
+  shell29.settings();
   bindPerformance();
   connection27.paint();media27.advice();
   for (const [k] of opts)
@@ -670,7 +681,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.8.0",
+      "Drift 2.9.0",
       '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -772,6 +783,7 @@ function position() {
 function transport() {
   if(visual===7)syncMovie();
   document.body.classList.toggle("playing", deck.playing);
+  window.shell29?.refresh();
   $("play").innerHTML = icon(deck.playing ? "pause" : "play");
   controlHint($("play"),deck.playing?"Pause":"Play"," (Space)");
   updateQueueUI();saveListening();
@@ -927,7 +939,9 @@ async function loadTrack(idx, autoplay = false, restoring = false) {
   let track = queue[idx];
   let notice = setTimeout(() => toast("Opening " + track.name + "…", 45000), 350);
   try {
+    if(typeof projects26!=='undefined')await projects26.beforeTrackChange?.();
     const buf = await decodeTrack(track,!restoring&&!autoplay);
+    if(typeof projects26!=='undefined')projects26.detach?.();
     arrangements.delete(queue[index]);
     await deck.load(buf);beatMap=await backgroundMap(buf);
     editSource=audioEdit=null;$('editAudio').classList.remove('edited');

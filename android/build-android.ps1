@@ -67,6 +67,7 @@ try {
  $zip=[System.IO.Compression.ZipFile]::Open("$temp\base.apk",[System.IO.Compression.ZipArchiveMode]::Update)
  try {
   $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,"$temp\assets\update-public.txt","assets/update-public.txt")
+  & .\package-scenes.ps1 $zip 'assets/ui/' "$temp\assets\ui\scenes.png"
   foreach($asset in (Get-ChildItem "$temp\assets\ui" -File)){
     $null=[IO.Compression.ZipFileExtensions]::CreateEntryFromFile($zip,$asset.FullName,"assets/ui/"+$asset.Name)
   }

@@ -3,7 +3,7 @@ function zoom26(scroll,track,zoom,range,full){
   let start=0,factor=1;
   function resize(n,anchor=scroll.clientWidth/2){
     const at=(scroll.scrollLeft+anchor)/track.offsetWidth;
-    zoom.value=clamp(n,1,32);track.style.width=100*zoom.value+'%';
+    zoom.value=clamp(n,1,32);rail(zoom);track.style.width=100*zoom.value+'%';
     scroll.scrollLeft=at*track.offsetWidth-anchor;
   }
   zoom.oninput=()=>resize(+zoom.value);
@@ -25,7 +25,7 @@ function zoom26(scroll,track,zoom,range,full){
     }
   };
 }
-function pointEditor26(el,object,fields,position,read,commit){
+function pointEditor26(el,object,fields,position,read,commit,changeTrack){
   el.innerHTML='<div class="creatorGrid">'+select25('keyProp26','Automate',Object.fromEntries(Object.entries(fields).map(([k,s])=>[k,s[0]])),Object.keys(fields)[0])+
     select25('curve26','Curve to next point',curves26,'linear')+
     field25('keyValue26','Value',0,-100,100)+'</div><canvas id="curvePlot26" width="1024" height="180" aria-label="Drag automation points"></canvas>'+
@@ -71,7 +71,11 @@ function pointEditor26(el,object,fields,position,read,commit){
     };
     plot.onpointerup=plot.onpointercancel=()=>{plot.onpointermove=null;commit()};
   };
-  $('keyProp26').onchange=choose;
+  if(changeTrack){
+    const first=Object.keys(fields).find(k=>object.keys?.[k]?.length);
+    if(first)$('keyProp26').value=first;
+  }
+  $('keyProp26').onchange=()=>{choose();changeTrack?.()};
   $('curve26').onchange=()=>{if(selected>=0){points()[selected].curve=$('curve26').value;paint();commit()}};
   $('place26').onclick=()=>{putPoint(position(),+input.value);commit()};
   function clear(all){
@@ -80,5 +84,54 @@ function pointEditor26(el,object,fields,position,read,commit){
     choose();commit();
   }
   $('resetKeys26').onclick=()=>clear(true);$('clear26').onclick=()=>clear(false);
+  paint.select=i=>{selected=i;update();paint()};
   choose();return paint;
+}
+// The same points appear on the value graph and the selected layer's lane.
+// Keep t fractional and sorted, including on touch cancel and keyboard nudges.
+function keyframes29(row,l,key,length,editor,snap,preview,seek,commit,playhead){
+  const pts=l.keys?.[key],duration=l.end-l.start;
+  if(!pts?.length||duration<=0)return;
+  row.classList.add('keys29');
+  const at=p=>l.start+p.t*duration;
+  pts.forEach((p,i)=>{
+    if(at(p)>length)return;
+    const btn=document.createElement('button');
+    btn.className='point29';btn.disabled=!!l.lock;btn.dataset.key=key;row.append(btn);
+    function locate(){
+      const t=at(p);
+      btn.style.left='clamp(12px,'+100*t/length+'%,100% - 12px)';
+      btn.title=movieKeys26[key][0]+' · '+num25(p.v)+' at '+num25(t)+' s';
+      btn.setAttribute('aria-label',btn.title);
+    }
+    function select(){
+      for(const el of row.children)el.classList.toggle('active',el===btn);
+      editor?.select(i);
+    }
+    function move(time){
+      const lo=i?pts[i-1].t+.0001:0,hi=i+1<pts.length?pts[i+1].t-.0001:1;
+      p.t=clamp((clamp(time,0,length)-l.start)/duration,Math.min(lo,p.t),Math.max(hi,p.t));
+      locate();preview(at(p));
+    }
+    locate();
+    btn.onpointerdown=e=>{
+      if(!e.isPrimary||e.button!==0||l.lock)return;
+      const t=p.t,start=at(p),anchor=playhead(),x=e.clientX,width=row.getBoundingClientRect().width;
+      btn.setPointerCapture(e.pointerId);select();
+      btn.onpointermove=ev=>{
+        if(!btn.hasPointerCapture(ev.pointerId))return;
+        move(snap(start+(ev.clientX-x)*length/width,l,anchor));
+      };
+      btn.onpointercancel=()=>{btn.onpointermove=null;p.t=t;locate();seek(start)};
+      btn.onpointerup=()=>{btn.onpointermove=null;seek(at(p));if(p.t!==t)commit()};
+    };
+    btn.onclick=e=>{if(!e.detail){select();seek(at(p))}};
+    btn.onkeydown=e=>{
+      if(!['ArrowLeft','ArrowRight'].includes(e.key))return;
+      e.preventDefault();e.stopPropagation();select();
+      move(at(p)+(e.key==='ArrowLeft'?-1:1)*(e.shiftKey?.1:1/30));
+      seek(at(p));commit();
+      document.querySelectorAll('#film26 .point29')[i]?.focus({preventScroll:true});
+    };
+  });
 }

@@ -77,7 +77,7 @@ module.exports=async(browser,url)=>{
     }
     return [parsed[0].start,parsed[0].end,v25.lyrics[0].end,new Set(results).size];
   });
-  assert.deepEqual(checks,[1.25,2.5,1,12]);
+  assert.deepEqual(checks,[1.25,2.5,1,15]);
   await p.setViewportSize({width:390,height:844});
   await p.screenshot({path:'creator25.png'});
   assert.ok(await p.evaluate(()=>dialog.scrollWidth<=dialog.clientWidth+1));

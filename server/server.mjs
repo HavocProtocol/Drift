@@ -1,6 +1,6 @@
 // Drift Home. Keep this service behind an HTTPS reverse proxy on the phone.
 import {features} from './features.mjs';
-import {phoneProbe,serviceMonitor} from './health.mjs';
+import {phoneProbe,serviceMonitor,serverAlerts,forecast,performanceStats} from './health.mjs';
 import http from 'node:http';
 import {workspace} from './workspace.mjs';
 import {memberships} from './membership.mjs';
@@ -78,7 +78,8 @@ export function createReadinessServer(directory){
 }
 
 export function createService({directory,adminKey,adminKeySha256,applicationId,origin,quota=2048*MiB,maximum=512*MiB,
-  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false,automaticBackups=false,routeProbe=null}){
+  reserve=512*MiB,authorize=verifyDiscord,now=Date.now,enableClientApi=false,automaticBackups=false,routeProbe=null,alertUrl,sendAlert}){
+  const alerts=serverAlerts(alertUrl,sendAlert,now);
   if(!idPattern.test(applicationId))throw Error('Set the Drift public application ID.');
   if(adminKeySha256!==undefined){
     if(adminKey!==undefined||typeof adminKeySha256!=='string'||!/^[a-f0-9]{64}$/.test(adminKeySha256))
@@ -149,7 +150,10 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     res.once('close',finish);
     watchers.add(wake);
   }
-  const monitor=serviceMonitor({now,probe:routeProbe,alert:(name,state)=>console.warn('Drift HTTPS check',name,state)});
+  const perf=performanceStats();
+  const monitor=serviceMonitor({now,probe:routeProbe,alert:(name,state)=>{
+    console.warn('Drift HTTPS check',name,state);alerts.update(name,state);
+  }});
   const backups=recovery({db,directory,content,now,reserve,changed:storageChanged,maintenance(){
     membership.clean();work.expire();hub.sample();
     db.prepare('DELETE FROM devices WHERE seen<?').run(now()-90*86400000);
@@ -160,6 +164,25 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
     revoke:owner=>{for(const [key,s] of sessions)if(s.owner===owner)sessions.delete(key)}});
   let reserved=0;
   hub=features({db,work,now,changed:storageChanged,content,budget});
+  db.exec('CREATE TABLE IF NOT EXISTS disk_history(day INTEGER PRIMARY KEY,at INTEGER,free INTEGER)');
+  function inspectStorage(){
+    try{
+      const stat=fs.statfsSync(directory),free=stat.bavail*stat.bsize;
+      const backup=backups.status(),report=monitor.report(backup,free,reserve);
+      for(const [name,route] of Object.entries(report.routes))alerts.update(name,route.state);
+      if(backup.active)return;
+      alerts.update('storage',report.storage);
+      if(report.backup==='verified')alerts.update('backup','ok');
+      else if(['overdue','failed'].includes(report.backup))alerts.update('backup',report.backup);
+      const drill=backup.drills[0];
+      if(drill)alerts.update('recovery',drill.state==='passed'?'ok':drill.state);
+      const today=Math.floor(now()/86400000);
+      query('INSERT OR IGNORE INTO disk_history VALUES(?,?,?)').run(today,now(),free);
+      query('DELETE FROM disk_history WHERE day<?').run(today-29);
+    }catch{alerts.update('storage','failed')}
+  }
+  inspectStorage();
+  const serviceTimer=setInterval(inspectStorage,60000).unref();
   function budget(kind,limit){
     const t=now();
     let b=budgets.get(kind);
@@ -272,6 +295,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   const listener=clientOnly=>http.createServer({maxHeaderSize:16384,requestTimeout:900000,headersTimeout:15000},async(req,res)=>{
     try{
       const method=req.method,uri=req.url;
+      if(clientOnly)perf.observe(res);
       res.setHeader('Cache-Control','no-store');
       res.setHeader('X-Content-Type-Options','nosniff');
       res.setHeader('Content-Security-Policy',"default-src 'none'; script-src 'self'; style-src 'self'; media-src blob:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; frame-ancestors 'none'");
@@ -332,6 +356,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           if(!timingSafeEqual(hash(req.headers['x-drift-confirm']||''),adminHash))fail(403,'Confirm the admin key.');
         };
         if(method==='GET'&&uri==='/admin/premium')return json(res,membership.view());
+        if(method==='GET'&&uri==='/admin/performance')return json(res,{history:perf.history});
         const listen=/^\/admin\/review\/([0-9a-f]{32})$/.exec(uri);
         if(listen&&method==='GET')return await hub.media(req,res,listen[1],true);
         if(premiumPost){
@@ -347,6 +372,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           if(uri==='/admin/operations'){
             confirm();const result=hub.manage(cmd);
             hub.adminEvent(({settings:'Updated announcement or maintenance',approve:'Approved post or cleared flags',
+              hold:'Paused publication',challenge:'Opened community challenge',endChallenge:'Closed community challenge',
               remove:'Removed submission',deleteNote:'Removed reported feedback',dismissNote:'Dismissed feedback report'})[cmd.op]);
             return json(res,result);
           }
@@ -367,6 +393,8 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           const stat=fs.statfsSync(directory);
           const backup=backups.status(),service=monitor.report(backup,stat.bavail*stat.bsize,reserve);
           const operations=hub.operations();
+          operations.forecast=forecast(query('SELECT at,free FROM disk_history ORDER BY at').all(),stat.bavail*stat.bsize,reserve);
+          operations.alerts=alerts.status();operations.performance=perf.history;
           operations.devices=query('SELECT platform,COUNT(DISTINCT CASE WHEN seen>=? THEN id END) recent,'+
             'COUNT(DISTINCT CASE WHEN seen>=? THEN id END) daily,COUNT(DISTINCT id) monthly '+
             'FROM devices WHERE seen>=? GROUP BY platform ORDER BY platform').all(now()-300000,now()-86400000,now()-30*86400000);
@@ -408,7 +436,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           check(cmd&&typeof cmd==='object','Invalid action.');
           if(hub.held(owner,current.device))return json(res,{remoteLogout:true});
           if(hub.challenge(current,cmd))return json(res,{challenge:true});
-          if(cmd.op==='hub')return json(res,hub.action(current,cmd));
+          if(cmd.op==='hub')return json(res,await hub.action(current,cmd));
           if(cmd?.op==='part'){
             const stat=fs.statfsSync(directory);
             if(stat.bavail*stat.bsize<reserve+reserved+2*MiB)fail(507,'Insufficient free storage.');
@@ -459,7 +487,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
   server.backups=backups;
   if(automaticBackups)backups.start();
   server.monitor=monitor;
-  const finish=()=>{monitor.stop();backups.stop();sessions.clear();db.close()};
+  const finish=()=>{clearInterval(serviceTimer);perf.stop();monitor.stop();backups.stop();sessions.clear();db.close()};
   server.on('close',()=>{
     if(server.clientApi?.listening)server.clientApi.close(finish);
     else finish();
@@ -526,6 +554,7 @@ if(process.argv[1]&&path.resolve(process.argv[1])===fileURLToPath(import.meta.ur
     throw Error('DRIFT_CLIENT_PORT must be a distinct unprivileged port.');
   const instance=staging?createReadinessServer(e.DRIFT_DATA_DIR||''):createService({directory:e.DRIFT_DATA_DIR||'',adminKey:e.DRIFT_ADMIN_KEY,adminKeySha256:e.DRIFT_ADMIN_KEY_SHA256,
     origin:e.DRIFT_ORIGIN,applicationId:cfg.applicationId,enableClientApi:clientPort!==null,automaticBackups:true,
+    alertUrl:e.DRIFT_ALERT_URL,
     routeProbe:clientPort!==null&&e.DRIFT_ROUTE_CHECKS!=='off'?phoneProbe(e.DRIFT_ORIGIN):null,
     quota:Number(e.DRIFT_ACCOUNT_MIB||2048)*MiB,maximum:Number(e.DRIFT_FILE_MIB||512)*MiB,
     reserve:Number(e.DRIFT_RESERVE_MIB||512)*MiB});

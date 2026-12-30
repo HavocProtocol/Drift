@@ -246,6 +246,13 @@ function servicePanel(data){
   const hours=Math.floor(s.uptime/3600), minutes=Math.floor(s.uptime/60)%60;
   $('uptime27').textContent='Running '+hours+'h '+minutes+'m · Started '+new Date(s.started).toLocaleString();
   const alerts=[];
+  const drill=data.backup?.drills?.[0];
+  if(drill&&drill.state!=='passed')alerts.push(drill.state==='failed'?'Restore test failed. Verify the backup independently.':'Restore test deferred for low storage.');
+  const delivery=data.operations?.alerts;
+  $('delivery29').textContent=delivery?.enabled?'Server alerts enabled, including when this tab is closed.'+
+    (delivery.lastSuccess?' Last delivered '+fmt.format(delivery.lastSuccess)+'.':'')+
+    (delivery.lastFailure>delivery.lastSuccess?' Delivery failed at '+fmt.format(delivery.lastFailure)+'. Check the private webhook.':''):
+    'Server alerts are off. To receive alerts with this dashboard closed, set DRIFT_ALERT_URL in the private server environment.';
   if(s.backup==='overdue')alerts.push('No recent verified backup. Check the backup folder and available storage.');
   if(s.backup==='failed')alerts.push('Backup verification failed. Check storage before relying on recovery.');
   if(s.storage!=='ok')alerts.push(s.storage==='reserved'?'Storage reserve reached. Uploads may stop.':'Storage is low. Plan more space soon.');
@@ -558,12 +565,62 @@ $('prevUsers').onclick=()=>{userIndex--;renderUsers()};
 $('nextUsers').onclick=()=>{userIndex++;renderUsers()};
 $('userSearch').oninput=$('userPlan').onchange=()=>{userIndex=0;renderUsers()};
 $('clearFilters').onclick=()=>{selectedOwner=selectedId='';pageIndex=historyIndex=0;loadPremium()};
-let reviewList='',editingOps=false;
+let reviewList='',editingOps=false,polling=false;
+function livePerformance(history){
+  const last=history.at(-1);
+  if(!last){$('sample29').textContent='Waiting for the first five-second sample…';return}
+  $('sample29').textContent='Updated '+new Date(last.at).toLocaleTimeString()+' · '+last.active+' in progress · '+
+    history.reduce((total,p)=>total+p.failed,0)+' failed in this window';
+  const metrics=[['cpu','CPU · one core',n=>n+'%'],['rss','Process memory',bytes],['requests','Completed',String],['p95','95th percentile',n=>n==null?'—':n+' ms']];
+  $('live29').replaceChildren(...metrics.map(([key,title,format])=>{
+    const box=make('div','','series28'),plot=make('figure','');
+    const peak=Math.max(1,...history.map(s=>s[key]||0));
+    for(const s of history){
+      const bar=make('i','');
+      bar.style.height=Math.max(2,s[key]/peak*100)+'%';
+      bar.title=new Date(s.at).toLocaleTimeString()+' · '+format(s[key]);
+      plot.append(bar);
+    }
+    box.append(make('small',title),make('strong',format(last[key])+(key==='requests'?' in '+last.seconds+' s':'')),plot);
+    return box;
+  }));
+}
+async function updatePerformance(){
+  if(polling||!session||document.hidden||$('board').hidden||!$('ops').open)return;
+  polling=true;
+  const current=session;
+  try{
+    const data=await api('performance','GET',current,AbortSignal.timeout?.(10000));
+    if(session===current)livePerformance(data.history);
+  }catch{
+    if(session===current)$('sample29').textContent='Live samples paused. Reconnecting…';
+  }finally{polling=false}
+}
+setInterval(updatePerformance,5000);
+$('ops').ontoggle=updatePerformance;
+function filterReviews(){
+  const query=$('reviewSearch29').value.toLowerCase().trim(),filter=$('reviewFilter29').value;
+  const rows=$('reviews').querySelectorAll('article');
+  let count=0;
+  for(const row of rows){
+    row.hidden=!row.dataset.query.includes(query)||!!filter&&!row.dataset.flags.split(' ').includes(filter);
+    if(!row.hidden)count++;
+  }
+  $('reviewCount29').textContent=count+' of '+rows.length+' recent submissions · up to 100 shown';
+}
+$('reviewSearch29').oninput=$('reviewFilter29').onchange=filterReviews;
+$('open29').onclick=()=>{
+  const title=$('title29').value.trim(),prompt=$('prompt29').value.trim();
+  if(!title||!prompt){$(title?'prompt29':'title29').focus();return}
+  operate({op:'challenge',title,prompt,kind:$('kind29').value,days:+$('days29').value});
+};
 function resetOperations(){
   editingOps=false;reviewList='';$('ops').hidden=true;
   $('period28').onchange=null;
   for(const k of ['healthLine','charts','history','moderation27','reviews','opsResult','deviceRows28','operator28','snapshots28','reports28'])$(k).replaceChildren();
   $('opsKey').value=$('announcement').value='';$('maintenance').checked=false;
+  for(const id of ['title29','prompt29','reviewFilter29','reviewSearch29'])$(id).value='';
+  for(const id of ['delivery29','drills29','sample29','forecast29','live29','active29','reviewCount29'])$(id).replaceChildren();
 }
 for(const k of ['announcement','maintenance'])$(k).oninput=()=>editingOps=true;
 $('postNotice').onclick=()=>operate({op:'settings',message:$('announcement').value.trim(),maintenance:$('maintenance').checked});
@@ -576,12 +633,28 @@ async function operate(cmd){
     const response=await task;if(key!==session)return;
     if(!response.ok)throw Error('Check your key and refresh the dashboard.');
     if(cmd.op==='settings')editingOps=false;
+    if(cmd.op==='challenge')$('title29').value=$('prompt29').value='';
     $('opsResult').textContent='Saved';await refresh();
   }catch(e){if(session===key)$('opsResult').textContent=e.message}
 }
 function renderOperations(data){
   const o=data.operations,date=n=>new Date(n).toISOString().slice(0,10);
   $('ops').hidden=false;
+  livePerformance(o.performance||[]);
+  const forecast=o.forecast;
+  $('forecast29').textContent=forecast?.rate==null?'Waiting for at least four daily samples spanning three days.':
+    'Based on '+forecast.samples+' samples across '+forecast.days+' days of actual free space. '+
+    (forecast.rate>0?'Estimated use of '+bytes(forecast.rate)+' per day. About '+forecast.remaining+' days before the storage reserve is reached.':
+      'Free space is steady or increasing.')+' Usage can change with backups and other apps on the server.';
+  $('forecast29').classList.toggle('low',forecast?.remaining!=null&&forecast.remaining<14);
+  const drills=data.backup.drills||[];
+  $('drills29').replaceChildren(...drills.map(d=>make('p',fmt.format(d.at)+' · '+cap(d.state),d.state==='passed'?'':'low')));
+  if(!drills.length)$('drills29').textContent='Waiting for the next backup.';
+  $('active29').replaceChildren(...(o.challenges||[]).map(c=>{
+    const row=make('p',c.title+' · '+c.kind+' · Ends '+fmt.format(c.until)+' · '+c.prompt),end=make('button','Close challenge');
+    end.onclick=()=>operate({op:'endChallenge',id:c.id});
+    row.append(end);return row;
+  }));
   if(!editingOps){$('announcement').value=o.message||'';$('maintenance').checked=!!o.maintenance}
   const growth=o.growth,delta=growth.at(-1)?.bytes-growth.at(-8)?.bytes;
   const available=data.free-data.reserve;
@@ -618,7 +691,10 @@ function renderOperations(data){
   if(!o.posts.length)$('reviews').append(make('p','No submissions yet.'));
   for(const p of o.posts){
     const row=make('article','');
+    row.dataset.query=[p.name,p.kind,p.id,p.entered].join(' ').toLowerCase();
+    row.dataset.flags=p.status+(p.reports?' reported':'')+(p.entered?' entered':'');
     row.append(make('strong',p.name),make('p',p.kind+' · '+p.id.slice(0,8)+' · '+p.status+' · '+fmt.format(p.created)+(p.reports?' · '+p.reports:'')));
+    if(p.entered)row.append(make('p','Challenge · '+p.entered));
     if(p.kind!=='mix')row.append(make('small',p.value),make('br',''));
     else{
       const listen=make('button','Review mix');
@@ -638,11 +714,13 @@ function renderOperations(data){
     reason.placeholder='Optional note to creator';reason.autocomplete='off';reason.maxLength=160;
     reason.setAttribute('aria-label','Optional review note for '+p.name);
     row.append(reason,make('br',''));
-    for(const op of ['approve','remove']){
+    for(const op of ['approve','hold','remove']){
+      if(op==='hold'&&p.status!=='live')continue;
       if(op==='approve'&&p.status==='live'&&!p.reports)continue;
-      const b=make('button',op==='remove'?'Take down':p.reports?'Approve & clear reports':'Approve');
+      const b=make('button',op==='remove'?'Take down':op==='hold'?'Pause publication':p.reports?'Approve & clear reports':'Approve');
       b.onclick=()=>operate({op,id:p.id,reason:reason.value.trim()});row.append(b);
     }
     $('reviews').append(row);
   }
+  filterReviews();
 }

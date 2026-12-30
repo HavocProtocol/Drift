@@ -16,6 +16,7 @@ try {
   if(Test-Path -LiteralPath $pack){Remove-Item -LiteralPath $pack}
   $zip=[System.IO.Compression.ZipFile]::Open($pack,[System.IO.Compression.ZipArchiveMode]::Create)
   try {
+    & .\android\package-scenes.ps1 $zip 'ui/' 'ui\scenes.png'
     foreach ($file in (Get-ChildItem -Path "lib\*.dll","ui\*","Notices.txt" -File)) {
       $entry=$file.Name
       if ($file.Directory.Name -eq "ui") { $entry="ui/"+$entry }

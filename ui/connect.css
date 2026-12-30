@@ -46,3 +46,16 @@
 #discover28 button[aria-pressed=true]{background:#423554;color:#eee3ff}
 #safety28 h3{font-size:14px;margin:12px 0 4px}
 #safety28 p{font-size:13px;margin:8px 0 14px}
+#discover28.tabs29{grid-template-columns:repeat(4,minmax(0,1fr))}
+#discover28.tabs29 button{font-size:clamp(11px,3vw,13px);padding:3px 1px;overflow-wrap:normal}
+.links29{display:grid;grid-template-columns:1fr 1fr 1.25fr;gap:6px}
+.links29 .full{padding:6px 2px;min-height:40px;height:auto;font-size:12px;margin:0;white-space:normal}
+.home26 .unread29{border-color:#b496ef88;background:#a188dd12}
+.home26 .why29{color:#bbdfd0}
+.home26 .notes27>.full{white-space:normal;overflow-wrap:anywhere;height:auto;min-height:42px}
+#player29{width:100%;min-width:0}
+#status29:empty{display:none}
+@media(max-width:380px){
+  #discover28.tabs29{grid-template-columns:repeat(2,minmax(0,1fr))}
+  #discover28.tabs29 button{font-size:13px}
+}

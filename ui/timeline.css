@@ -30,3 +30,19 @@
 #folders26{max-width:38%;background:#282534;color:#ddd4ee;padding:9px;border-radius:9px;border:1px solid var(--line)}
 @media(max-width:980px){#navigation{gap:0}#navigation button{padding-inline:5px}}
 @media(max-width:390px){.pageHead:has(#save26) button{padding-inline:6px}.pageHead:has(#save26) h1{font-size:20px}}
+#movie26 .zoomBar26{margin-block:10px 3px}
+.keyBar29{display:flex;align-items:center;justify-content:space-between;margin:4px 0 8px}
+.keyBar29 output{color:#f6c6ee;font-size:13px;font-variant-numeric:tabular-nums}
+#film26 .keys29{height:34px;background:linear-gradient(transparent 49%,#a190ca73 49% 53%,transparent 53%),#292137}
+#film26 .point29{position:absolute;top:0;height:100%;width:26px;transform:translateX(-50%);display:grid;place-items:center;touch-action:none;cursor:ew-resize;background:none;border:0;padding:0}
+.point29::before{content:"";width:12px;height:12px;border-radius:3px;background:#e8d7ff;box-shadow:0 0 0 2px #2a1939;transform:rotate(45deg)}
+.point29:is(.active,:focus-visible)::before{background:#ffacd6;box-shadow:0 0 0 2px #5e2953,0 0 0 4px #ffacd66e}
+#film26 .drop29 .shot26{box-shadow:inset 0 0 0 3px #ffb6db;background:#733c76}
+#film26 .shot26{display:flex;align-items:center;cursor:grab}
+#film26 .shot26:active{cursor:grabbing}
+@media(max-width:620px){
+  #film26 .strip26{height:42px}
+  #film26 .point29{width:32px}
+  #film26 .shot26 i{width:15px}
+  #film26 .shot26 span{padding-inline:5px}
+}

@@ -19,12 +19,17 @@
     <link rel="stylesheet" href="editor.css" /><link rel="stylesheet" href="creator.css" /><link rel="stylesheet" href="timeline.css" /><link rel="stylesheet" href="connect.css" />
     <link rel="stylesheet" href="export27.css" />
     <link rel="stylesheet" href="studio28.css"/>
+    <link rel="stylesheet" href="shell29.css"/>
+    <link rel="stylesheet" href="history29.css"/>
+    <script defer src="audio29.js"></script>
+    <script defer src="recording29.js"></script>
     <script defer src="media27.js"></script>
     <script defer src="audio28.js"></script>
     <script defer src="studio28.js"></script>
     <script defer src="cinema28.js"></script>
-    <script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="performance.js"></script><script defer src="runtime.js"></script><script defer src="export27.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="editor.js"></script><script defer src="automation.js"></script><script defer src="timeline.js"></script><script defer src="layers.js"></script><script defer src="player.js"></script><script defer src="visual.js"></script><script defer src="cinema.js"></script><script defer src="composer.js"></script><script defer src="projects.js"></script><script defer src="connect.js"></script><script defer src="studio.js"></script>
+    <script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="performance.js"></script><script defer src="runtime.js"></script><script defer src="export27.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="editor.js"></script><script defer src="automation.js"></script><script defer src="timeline.js"></script><script defer src="layers.js"></script><script defer src="player.js"></script><script defer src="visual.js"></script><script defer src="cinema.js"></script><script defer src="video29.js"></script><script defer src="composer.js"></script><script defer src="history29.js"></script><script defer src="projects.js"></script><script defer src="connect.js"></script><script defer src="studio.js"></script>
     <script defer src="connection27.js"></script>
+    <script defer src="shell29.js"></script>
   </head>
   <body>
     <div id="splash" aria-hidden="true">
@@ -161,7 +166,6 @@
         <div class="sectiontitle">
           <h2><i data-icon="sliders-horizontal"></i>Effects</h2>
           <div class="grow"></div>
-          <button id="editAudio" class="editAudio" title="Trim, cut, fades and equalizer">Edit audio</button>
           <button class="iconbtn" id="reset" title="Reset all effects" data-icon="rotate-ccw"></button
           ><span class="sep"></span
           ><button
@@ -173,10 +177,20 @@
             aria-label="Effects"
           ></button>
         </div>
+        <div id="studioTools" role="group" aria-label="Editing tools">
+          <button id="editAudio" class="editAudio" data-icon="audio-waveform" title="Edit audio">Edit</button>
+          <button id="mixer29" data-icon="sliders-horizontal" title="Multitrack mixer and automation">Mixer</button>
+          <button id="movie29" data-icon="film" title="Video creator">Video</button>
+        </div>
         <div id="sliders"></div>
         <button id="save" class="secondary" data-icon="bookmark-plus">Save preset</button>
       </aside>
     </main>
+    <div id="compact29" hidden>
+      <button id="return29" aria-label="Back to the player"><span></span><strong></strong></button>
+      <button id="toggle29" class="play" aria-label="Play"></button>
+      <button id="list29" data-icon="list-music" aria-label="Track queue"></button>
+    </div>
     <section id="page" hidden></section><dialog id="dialog"><div id="inner"></div></dialog>
     <div id="toast" role="status"></div>
     <div id="drop"><i data-icon="music-2"></i>Drop tracks to open</div>

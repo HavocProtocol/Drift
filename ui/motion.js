@@ -141,7 +141,7 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
     }
     c.restore();
   }
-  if(opt.dancer)dance(c,w,h,stillMode?0:t,stillMode?still:beat,record,style);
+  if(opt.dancer)dance(c,w,h,stillMode?0:t,stillMode?still:beat,record,style,opt.mini);
   if(record&&opt.spectrum&&(!style||style.style==='classic'))drawBars(c,w,h,t,beat);
   if(style&&(style.style!=='classic'||style.caption||style.metadata))
     drawDesign(c,w,h,t,beat,opt.spectrum?style:{...style,style:'classic'},opt.track);
@@ -154,30 +154,41 @@ const catHood=new Path2D('M-5 -28 L-6 -21 M4 -28 L3 -21');
 const catSmile=new Path2D('M-4 3 q2 4 4 0 q2 4 4 0');
 const catNote=new Path2D('M0 0 v-9 l5 1');
 // A little headphone cat, animated with independent paw, ear, tail, step and head joints.
-function dance(c,w,h,t,B,record,style){
-  const k=B.kick,dir=B.step%2?1:-1,lift=dir*k,s=.6*Math.sin(t*4.6)+lift*.68;
+function dance(c,w,h,t,B,record,style,miniPlayer=false){
   const compact=!record&&h<165&&w<510;
-  const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780)),ink='#241c40',fur=style?.fur28||'#fff3ed',pink='#fa9aba',violet=style?.hood28||'#c8adff';
-  c.save();c.translate(w*(style?.placed?style.dx/100:record||compact?.50:w<510?.702:.575),h*(style?.placed?style.dy/100:record?.93:.91));
+  const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780));
+  // In the desktop mini player the transport occupies the left half.
+  const x=record ? .50 : miniPlayer ? .60 : compact ? .50 : w<510 ? .702 : .575;
+  c.save();c.translate(w*(style?.placed?style.dx/100:x),h*(style?.placed?style.dy/100:record ? .93 : .91));
   const scale=u*(style?.size??100)/100;
   c.scale(scale,scale);
   if(style?.character==='owl'){nightOwl(c,t,B);c.restore();return}
-  c.lineCap=c.lineJoin='round';
+  catPose29(c,t,B,style);c.restore();
+}
+function catPose29(c,t,B,style){
+  const ink='#241c40',fur=style?.fur28||'#fff3ed',pink='#fa9aba',violet=style?.hood28||'#c8adff';
+  const k=B.kick,dir=B.step%2?1:-1,lift=dir*k,s=.6*Math.sin(t*4.6)+lift*.68;
+  const mode=style?.dance29,shuffle=mode==='shuffle',hop=mode==='hop',wave=mode==='wave',rock=mode==='rock';
+  const step=Math.sin(t*5.3),jump=hop?Math.abs(Math.sin(t*4))*11+k*9:0;
+  c.save();c.lineCap=c.lineJoin='round';
   function fill(color,stroke=ink,sw=2.8){c.fillStyle=color;c.fill();if(stroke){c.lineWidth=sw;c.strokeStyle=stroke;c.stroke()}}
   function oval(x,y,rx,ry,col,border=ink,rot=0){c.beginPath();c.ellipse(x,y,rx,ry,rot,0,7);fill(col,border)}
   function shape(d,col,stroke=ink,width=2.8){const path=typeof d==="string"?new Path2D(d):d;if(col){c.fillStyle=col;c.fill(path)}if(stroke){c.lineWidth=width;c.strokeStyle=stroke;c.stroke(path)}}
   oval(0,0,30-4*k,5,'#140c3055',null);
-  c.translate(0,-6*k);c.rotate(s*.067);
+  c.translate(shuffle?11*step+lift*5:0,-6*k-jump);
+  c.rotate(s*.067+(shuffle?step*.12:wave?-.14:0));
   const tail='M15 -12 Q44 '+(-6+6*s)+' 37 '+(-31+9*s);
   shape(tail,null,ink,11);shape(tail,null,fur,6);
-  for(let d of [-1,1])oval(d*10,-4-Math.max(0,d*lift)*7,8,5,fur,ink,-.15*d);
+  for(let d of [-1,1])oval(d*(10+jump*.25),-4-Math.max(0,d*(shuffle?step:lift))*7,8,5,fur,ink,-.15*d);
   oval(0,-24,17,19,violet);
   for(let d of [-1,1]){
-    c.save();c.translate(13*d,-29);c.rotate(-d*(.8+Math.max(0,d*s)*1.25));
+    c.save();c.translate(13*d,-29);const angle=wave&&d===1?2.1+.38*Math.sin(t*9):hop?.8+.075*jump:shuffle?1.2+.5*d*step:.8+Math.max(0,d*s)*1.25;
+    c.rotate(-d*angle);
     oval(0,8,5.8,11,fur);c.restore();
   }
   shape(catHood,null,'#7852ad',2.2);
-  c.translate(s*3,-48-4*k+Math.sin(4*t));c.rotate(s*.13);
+  c.translate(s*3,-48-4*k+Math.sin(4*t)+(rock?4*Math.sin(t*10)+7*k:0));
+  c.rotate(s*.13+(rock?.3*Math.cos(t*9)+.23*lift:0));
   shape(catHeadband,null,ink,8);shape(catHeadband,null,violet,4);
   shape(catFace,fur);
   for(let d of [-1,1]){
@@ -211,6 +222,23 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
     await request('resetFrames');check();
     return encodeVisuals(map,seconds,height,check,progress,vertical,outputSize,track,{...opt,fallback:true});
   }
+}
+// Keep the selected profile as the upper bound. Several slow encoder or
+// bridge waits shrink the number of frames held in flight. Increase it one
+// step at a time after two seconds of frames without pressure. Never skip a
+// timestamp, change a keyframe boundary or bypass the cancel/pause checks.
+function encoderLimit29(max,fps){
+  let depth=max,slow=0,clear=0;
+  return elapsed=>{
+    if(elapsed>=Math.max(80,2000/fps)){
+      slow++;clear=0;
+      if(slow>=3){depth=Math.max(1,depth-1);slow=0}
+    }else{
+      if(++clear>=fps/2)slow=0;
+      if(clear>=2*fps){depth=Math.min(max,depth+1);clear=0}
+    }
+    return depth;
+  };
 }
 async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSize,track,opt){
   const canvas=document.createElement('canvas'),[W,H]=outputSize||[vertical?height:height*16/9,vertical?height*16/9:height];
@@ -306,7 +334,8 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
     // Everything uses absolute frame indices, including the beat map, lyrics,
     // GIF loop, movie seek and composited scene timestamps after a restart.
     const started=performance.now();
-    let lastStats=0;
+    const adapt=encoderLimit29(pipeline.depth,fps);
+    let depth=pipeline.depth,lastStats=0;
     for(let i=start;i<total;i++){
       check();if(error)throw error;
       if(runningJob)await runningJob.step(check);
@@ -333,9 +362,10 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
         try{enc.encode(item,{keyFrame:i%(2*fps)===0})}
         catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
         finally{item.close()}
+        const waitStarted=performance.now();
         if(queueSize>=pipeline.writes)await pending;
         const queuedAt=performance.now();
-        while(enc.encodeQueueSize>pipeline.depth){
+        while(enc.encodeQueueSize>depth){
           check();if(error)throw error;
           if(performance.now()-queuedAt>30000)throw Object.assign(Error('Encoder stopped responding.'),{driftEncoder:true});
           if(!('ondequeue' in enc)){await new Promise(r=>setTimeout(r,4));continue}
@@ -345,6 +375,7 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
             enc.addEventListener('dequeue',wake,{once:true});
           });
         }
+        if(pipeline.depth>1)depth=adapt(performance.now()-waitStarted);
       }else{
         const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
         if(!jpeg)throw Error('Video frame too large for this device. Choose a lower resolution.');
@@ -381,4 +412,3 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
     await pending;
   }
 }
-

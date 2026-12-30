@@ -131,6 +131,7 @@ async function resumeListening(){
     if(mobile)await restoreTrack();else await loadTrack(0);
   }finally{
     restoringList=false;
+    ready29();
     setRepeat(repeatMode);
     saveListening();
   }
@@ -232,6 +233,7 @@ function automaticAdvance(){
     const {track,player,map}=prepared;
     prepared=priming=null;
     deck.pause();deck.stretch?.port.close();
+    if(typeof projects26!=='undefined')projects26.depart?.();
     arrangements.delete(queue[index]);Object.assign(deck,player);
     if(!stream28.install(track))index=queue.indexOf(track);
     beatMap=map;
@@ -259,6 +261,8 @@ function queueTools(){
   if(native){
     $('more').insertAdjacentHTML('afterend','<button class="subbtn full" id="openSection27">Open a section of a long recording</button>');
     $('openSection27').onclick=media27.openSection;
+    $('openSection27').insertAdjacentHTML('afterend','<button class="secondary full" id="recording29">Edit a full recording</button>');
+    $('recording29').onclick=recording29.open;
   }
   const controls='<div class="editPair"><button class="secondary" id="shuffleTracks" aria-pressed="'+randomOrder+'">Shuffle '+(randomOrder?'on':'off')+'</button><button class="secondary" id="playOptions">Playback settings</button></div>';
   inner.querySelector('h2').insertAdjacentHTML('afterend',controls);

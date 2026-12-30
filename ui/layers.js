@@ -39,6 +39,16 @@ function renderClip25(ctx,a,buf,destination,active,buffers,bpm){
     node=node.connect(new WaveShaperNode(ctx,{curve}));
   }
   sweep(src.playbackRate,a.rate,a.endRate);
+  if(a.trem29>0){
+    const depth=clamp(a.trem29,0,100)/200,bus=gain(ctx,1-depth);
+    mod(bus.gain,clamp(a.pulse29||2,1,8)*(bpm>=30?bpm:120)/60,depth);
+    node=node.connect(bus);
+  }
+  if(a.bits29>=4&&a.bits29<16){
+    const bins=2**(Math.round(a.bits29)-1);
+    const curve=Float32Array.from({length:65537},(_,i)=>Math.round((i/32768-1)*bins)/bins);
+    node=node.connect(new WaveShaperNode(ctx,{curve}));
+  }
   if(a.vinyl){mod(src.detune,.57,a.vinyl*.17);mod(src.detune,6.3,a.vinyl*.053);filter('lowpass',19000-a.vinyl*112,.6)}
   if(a.vibrato)mod(src.detune,5.7,a.vibrato*1.1);
   if(a.db||a.keys?.db)automate26(filter('peaking',a.hz,a.q).gain,a,'db');
@@ -145,6 +155,7 @@ async function bounce25(clips,buffers,mixer=mixer26(),stem=null){
       if(!buffers[a.source]||a.from<0||a.to>buffers[a.source].duration+media27.offset(buffers[a.source])/SR+.001||a.to-a.from<.04||a.start<0||
          a.fadeIn+a.fadeOut>span25(a)+.0001)throw Error('Check the source range and fade lengths.');
       const raw=audio28.clip(a,buffers[a.source],mixer.bpm);
+      if(a.isolate28===3||a.isolate28===4)await audio29.separate(raw.buf,a.isolate28===4);
       const prepared=await stretch26(raw.clip,raw.buf);
       if((prepared.clip!==a||prepared.buf!==buffers[a.source])&&(stretched+=span25(a))>(compactMemory?360:1200))throw Error('Use fewer processed clips.');
       renderClip25(ctx,prepared.clip,prepared.buf,buses[a.lane],active,buffers,mixer.bpm);
@@ -217,7 +228,10 @@ function layers25(){
   let current=null;
   const originalEdit=previous?previous.edit:audioEdit;
   const originalSource=previous?previous.source:editSource;
-  popup('Multitrack', '<div id="layers25"><p>Drag a clip to move it. Select a clip to adjust its sound. Times are in seconds.</p>'+
+  popup('Multitrack', '<div id="layers25"><nav id="mixerJump29" aria-label="Mixer sections">'+
+    '<button data-go="scroll26">Timeline</button><button data-go="panel25">Clip</button>'+
+    '<button data-go="chain28">Effects</button><button data-go="mixer26">Master</button></nav>'+
+    '<p>Drag to move a clip. Tap to edit its sound. Times are in seconds.</p>'+
     '<div class="zoomBar26"><button class="subbtn" id="wide26">Full screen</button><label>Zoom<input type="range" min="1" max="32" step=".1" value="1" id="zoom26"></label></div>'+
     '<div class="scroll26" id="scroll26"><div id="arrange"></div></div><div class="clipTools"><button id="undo25" class="subbtn" disabled>Undo</button><button id="redo25" class="subbtn" disabled>Redo</button><small id="clock25"></small><label><input type="checkbox" id="snap25"> Snap to beats</label></div>'+
     '<div id="meters26" aria-label="Layer input peak meters"></div>'+
@@ -233,6 +247,13 @@ function layers25(){
     buttons25({preview25:'Preview mix',reset25:'Restore track',apply25:'Apply mix'})+'</div>');
   dialog.classList.add('creatorWide');
   const panel=$('layers25'),el=$('arrange');
+  for(const b of $('mixerJump29').children)b.onclick=()=>{
+    const dest=$(b.dataset.go);if(!dest)return;
+    const section=dest.closest('details');if(section)section.open=true;
+    for(const tab of $('mixerJump29').children)tab.setAttribute('aria-pressed',String(tab===b));
+    const top=(section||dest).getBoundingClientRect().top-$('mixerJump29').getBoundingClientRect().bottom-12;
+    dialog.scrollBy({top,behavior:reduced?'instant':'smooth'});
+  };
   let mixer=mixer26(previous?.mixer),paste=[],group=new Set(),paintPoints=null;
   const laneCount=()=>compactMemory?Math.max(4,...clips.map(c=>c.lane+1)):8;
   const lockedClip=c=>mixer.lanes[c.lane].lock;

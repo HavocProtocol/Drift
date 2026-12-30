@@ -158,7 +158,16 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
   function project(owner,cmd){
     check(cmd&&typeof cmd==='object');
     const {op,id,token,rev,size,part}=cmd;
-    if(op==='list')return {items:sql('SELECT id,rev,token,size FROM studios WHERE owner=?').all(owner)};
+    if(op==='list'){
+      const result={items:sql('SELECT id,rev,token,size FROM studios WHERE owner=?').all(owner)};
+      // Optional on upgraded clients. Only return expiry times to the owner.
+      // The invitation and the editor's identity never enter the project list.
+      if(cmd.inviteStatus===true&&sql("SELECT 1 FROM sqlite_master WHERE type='table' AND name='partners'").get()){
+        const waiting=sql('SELECT id,expires FROM partners WHERE owner=? AND guest IS NULL AND expires>?').all(owner,now());
+        result.invites=Object.fromEntries(waiting.map(p=>[p.id,p.expires]));
+      }
+      return result;
+    }
     check(typeof id==='string'&&uuid.test(id)&&typeof token==='string'&&uuid.test(token));
     const live=sql('SELECT rev,token,size FROM studios WHERE owner=? AND id=?').get(owner,id);
     const conflict=()=>fail(409,'Project changed. Refresh or save a separate copy.');

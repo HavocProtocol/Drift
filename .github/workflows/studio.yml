@@ -61,7 +61,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
           $failures = @()
-          foreach ($suite in '--28','--27','--next','--community','--26','--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace','--discord') {
+          foreach ($suite in '--29','--28','--27','--next','--community','--26','--25','--24 player','--24 audio','--24 visual','--24 resume','--features','--android','--updates','--workspace','--discord') {
             Write-Host "Running $suite"
             $options = $suite.Split(' ')
             node tools/check-ui.cjs @options
@@ -71,7 +71,7 @@ jobs:
       - name: Drift Home and private deployment package
         if: ${{ !cancelled() }}
         run: |
-          node --test server/test.mjs server/health27.test.mjs server/collab27.test.mjs server/transfers27.test.mjs server/sync28.test.mjs server/community28.test.mjs tools/check-collab27.cjs tools/check-transfers27.cjs tools/check-sync28.cjs
+          node --test server/test.mjs server/health27.test.mjs server/collab27.test.mjs server/transfers27.test.mjs server/sync28.test.mjs server/community28.test.mjs tools/check-collab27.cjs tools/check-transfers27.cjs tools/check-sync28.cjs server/home29.test.mjs server/projects29.test.mjs tools/check-projects29.cjs
           if ($LASTEXITCODE) { throw 'Server tests failed' }
           node tools/check-export28.cjs --browser
           if ($LASTEXITCODE) { throw 'Notification and export policy tests failed' }

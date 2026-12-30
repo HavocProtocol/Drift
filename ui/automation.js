@@ -74,20 +74,25 @@ function mixer26(input={}){
     })};
 }
 async function stretch26(a,buf){
-  if(!(a.pitch||a.speed&&a.speed!==1||a.keys?.pitch?.length||a.keys?.speed?.length))return {clip:a,buf};
+  if(!(a.tune29||a.pitch||a.speed&&a.speed!==1||a.keys?.pitch?.length||a.keys?.speed?.length))return {clip:a,buf};
   const duration=span25(a),ctx=new OfflineAudioContext(2,Math.ceil(SR*duration),SR);
   const start=Math.floor(a.from*SR)-media27.offset(buf),frames=Math.min(buf.length-start,Math.ceil((a.to-a.from)*SR));
   const node=await makeStretch(ctx,null);
   try{
     const data=Array.from({length:2},(_,i)=>buf.getChannelData(Math.min(i,buf.numberOfChannels-1)).slice(start,start+frames));
-    await node.addBuffers(data,data.map(x=>x.buffer));
-    const n=a.keys?.speed||a.keys?.pitch||a.rate!==a.endRate?clamp(Math.ceil(duration*48),128,16384):1;
-    const map=[];let input=0;
+    const n=a.tune29||a.keys?.speed||a.keys?.pitch||a.rate!==a.endRate?clamp(Math.ceil(duration*48),128,16384):1;
+    const map=[];let input=0,offset=0;
     for(let i=0;i<n;i++){
       const t=(i+.5)/n,tape=a.rate+(a.endRate-a.rate)*t,rate=tape*soundValue26(a,'speed',t);
-      map.push({output:i*duration/n,input,rate,semitones:soundValue26(a,'pitch',t)+12*Math.log2(tape)});
+      if(a.tune29){
+        const hz=audio29.detect(data[0],data[1],SR*(input+rate*duration/n/2));
+        offset=hz ? .32*offset+.68*audio29.correction(hz,a.scale29,a.root29,a.tune29) : 0;
+        if(i%256===255)await new Promise(resolve=>setTimeout(resolve,0));
+      }
+      map.push({output:i*duration/n,input,rate,semitones:soundValue26(a,'pitch',t)+12*Math.log2(tape)+offset});
       input+=rate*duration/n;
     }
+    await node.addBuffers(data,data.map(x=>x.buffer));
     await node.driftMap(map);node.connect(ctx.destination);
     const result=await ctx.startRendering();
     return {buf:result,clip:{...a,from:0,to:duration,rate:1,endRate:1,speed:1,keys:{...a.keys,speed:undefined}}};
@@ -141,8 +146,9 @@ function key26(buf){
 function dynamics26(ctx,a,src,buf,active,buffers){
   let node=src;
   const d=span25(a),n=Math.max(2,Math.ceil(d*100));
-  const envelope=(clip,source,high=false)=>{
+  const envelope=(clip,source,high=false,stereo=false)=>{
     const samples=source.getChannelData(0),env=new Float32Array(n),duration=span25(clip);
+    const other=stereo&&source.numberOfChannels>1?source.getChannelData(1):null;
     let peak=0;
     for(let i=0;i<n;i++){
       const pos=a.start+d*i/n-clip.start;
@@ -150,7 +156,8 @@ function dynamics26(ctx,a,src,buf,active,buffers){
         const start=Math.floor((clip.from+pos*(clip.to-clip.from)/duration)*SR)-media27.offset(source);
         let sum=0;
         for(let j=start;j<start+441;j+=3){
-          const v=(samples[j]||0)-(high?samples[j-1]||0:0);sum+=v*v;
+          const v=(samples[j]||0)-(high?samples[j-1]||0:0);
+          sum+=other?Math.max(v*v,(other[j]||0)**2):v*v;
         }
         peak=Math.max(peak*.88,Math.sqrt(sum/147));
       }else peak*=.88;
@@ -166,6 +173,17 @@ function dynamics26(ctx,a,src,buf,active,buffers){
     const high=new BiquadFilterNode(ctx,{type:'peaking',frequency:7200,Q:.9});
     high.gain.setValueCurveAtTime(envelope(a,buf,true).map(x=>-a.deess*.12*clamp(x*12,0,1)),a.start,d);
     node=node.connect(high);
+  }
+  if(a.depth29>0){
+    const env=new Float32Array(n);
+    for(const b of active){
+      if(b.lane===a.lane||a.key29&&b.lane!==a.key29-1)continue;
+      const values=envelope(b,buffers[b.source],false,true);
+      for(let i=0;i<n;i++)env[i]=Math.max(env[i],values[i]*Math.max(b.level,b.endLevel)/100);
+    }
+    const compressor=gain(ctx);
+    compressor.gain.setValueCurveAtTime(audio29.dynamics(a,env),a.start,d);
+    node=node.connect(compressor);
   }
   if(a.duck&&a.side){
     const env=new Float32Array(n);

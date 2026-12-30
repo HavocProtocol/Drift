@@ -96,10 +96,11 @@ const audio28=(()=>{
       '<details id="edit28"><summary>Reverse, stutter &amp; separation</summary><div class="creatorGrid">'+
       '<label class="row">Reverse clip<input id="reverse28" type="checkbox" '+(clip.reverse28?'checked':'')+'></label>'+
       select25('stutter28','Stutter per beat',{0:'Off',2:'Twice',4:'4 repeats',8:'8 repeats',16:'16 repeats'},clip.stutter28||0)+
-      select25('isolate28','Stereo separation · experimental',{0:'Full stereo',1:'Center · vocal focus',2:'Sides · reduce center'},clip.isolate28||0)+
+      select25('isolate28','Stereo separation · experimental',{0:'Full stereo',1:'Center · vocal focus',2:'Sides · reduce center',3:'Spectral · voice focus',4:'Spectral · backing'},clip.isolate28||0)+
       select25('pan28','Pan automation',{off:'Choose movement',sweep:'Left to right',back:'Right to left',round:'Round trip',reset:'Center'},'off')+
       '</div><p class="hint">Center also includes centered drums and bass. Sides can silence mono audio. Stutter uses the mixer tempo or 120 BPM. Pan movements replace the existing pan points.</p></details>';
     root.inert=lane.lock;
+    audio29.controls(root,clip,modify);
     for(const k of ['reverse28','stutter28','isolate28'])$(k).onchange=e=>{clip[k]=k==='reverse28'?e.target.checked:+e.target.value;modify()};
     $('pan28').onchange=e=>{
       const mode=e.target.value;if(mode==='off')return;

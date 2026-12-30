@@ -1,5 +1,5 @@
 "use strict";
-function motionOptions(){return {dancer,react:reactive,particles,spectrum,reduced,look,track:queue[index]}}
+function motionOptions(){return {dancer,react:reactive,particles,spectrum,reduced,look,track:queue[index],mini}}
 let account=null,hub=null,viewName="studio",mini=false,filter="All",query="",library=[],syncing=false;
 const page=$("page");
 const tags=["Chill","Fast","Retro","Retro","Bass","Space","Retro","Chill","Fast","Space","Retro","Fast","Bass","Space","Bass","Chill","Retro","Chill","Space","Retro","Chill","Bass","Fast","Space","Chill","Space","Chill","Retro"];
@@ -14,7 +14,12 @@ $("mini").onclick=()=>post("mini");$("restore").onclick=()=>post("restore");
 if(native&&!mobile)request("tray",{enabled:get("tray",false)});
 function navigate(name){
   viewName=name;page.hidden=name==="studio";document.body.classList.toggle("browsing",!page.hidden);
-  for(const n of ['studio','sounds','projects','shelf'])$(n+"Tab").classList.toggle('here',n===name);
+  for(const n of ['studio','sounds','projects','shelf']){
+    const tab=$(n+'Tab');
+    tab.classList.toggle('here',n===name);
+    if(n===name)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
+  }
+  window.shell29?.refresh();
   if(name==='sounds')showSounds();
   if(name==='projects')projects26.list();
   if(name==='shelf')showShelf();

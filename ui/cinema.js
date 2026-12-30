@@ -79,7 +79,9 @@ function captions26(kind){
 }
 function movieTools26(){
   return '<div id="movie26"><div class="zoomBar26"><button class="subbtn" id="wide26">Full screen</button><label>Zoom<input type="range" min="1" max="32" step=".1" value="1" id="zoom26"></label></div>'+
+    '<div class="keyBar29"><button class="subbtn" id="editMotion29">Edit keyframes</button><output id="frameTime29"></output></div>'+
     '<div class="scroll26" id="scroll26"><div id="film26"></div></div>'+
+    '<p class="hint">Set points in Edit keyframes, then drag a diamond to change its time. Use the arrow keys to nudge it.</p>'+
     '<div class="tools"><label><input type="checkbox" id="grid26" checked> Snap</label><label><input type="checkbox" id="safe26"> Safe area</label>'+
     '<button class="subbtn" id="undoMovie26">Undo</button><button class="subbtn" id="redoMovie26">Redo</button></div>'+
     '<div class="editPair">'+select25('style26','Atmosphere',atmospheres26,v25.atmosphere)+
@@ -89,7 +91,7 @@ function movieTools26(){
     buttons25({tap26:'Tap next line',word26:'Tap next word',restart26:'Restart taps'})+
     '<div class="creatorGrid"><label class="field">Selected line<select id="cue26"></select></label>'+
     '<label class="field">Translation<input id="translation26" maxlength="400"></label><label class="field">Line color<input type="color" id="ink26"></label>'+
-    select25('action26','Line motion',{fade:'Fade',rise:'Rise',pop:'Pop',glow:'Glow',type:'Type on',slide:'Slide across',pulse:'Beat pulse',float:'Float'},'fade')+
+    select25('action26','Line motion',video29.lyrics,'fade')+
     field25('in26','Start',0,0,86400)+field25('out26','End',1,0,86400)+'</div>'+
     buttons25({srt26:'Save SRT',lrc26:'Save LRC',deleteCue26:'Remove line'})+'</details></div>';
 }

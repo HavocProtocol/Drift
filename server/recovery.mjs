@@ -65,11 +65,13 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
   // These records describe completed checks at the time they ran. They
   // contain counts only. Never persist an exception, path or media identifier.
   db.exec('CREATE TABLE IF NOT EXISTS backup_events(seq INTEGER PRIMARY KEY,at INTEGER,finished INTEGER,state TEXT,database INTEGER,mixes INTEGER,bytes INTEGER)');
+  db.exec('CREATE TABLE IF NOT EXISTS restore_drills(seq INTEGER PRIMARY KEY,at INTEGER,finished INTEGER,state TEXT)');
+  const drills=()=>db.prepare('SELECT at,finished,state FROM restore_drills ORDER BY seq DESC LIMIT 30').all();
   const recent=()=>db.prepare('SELECT at,finished,state,database,mixes,bytes FROM backup_events ORDER BY seq DESC LIMIT 30').all();
   let active=false,failed=recent()[0]?.state==='failed',timer;
   function status(){
     const names=fs.existsSync(dir)?list(dir):[];
-    return {runs:recent(),history:names.map(n=>Number(n.slice(0,13))),count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
+    return {runs:recent(),drills:drills(),history:names.map(n=>Number(n.slice(0,13))),count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
   }
   async function run(){
     if(active)return;
@@ -110,6 +112,33 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
         }else await open(dest,null,key,label,r);
       }
       fs.renameSync(join(tmp,name),join(dir,name));
+      // Exercise the operator's actual restore path before expiring older
+      // snapshots. A space deferral is distinct from a failed verification.
+      fs.rmSync(copy);fs.rmSync(test);
+      let state='failed';
+      try{
+        const stat=fs.statfsSync(dir);
+        if(stat.bavail*stat.bsize<reserve+database+bytes+1048576+mixes*4096)state='deferred';
+        else{
+          const destination=join(fs.mkdtempSync(join(tmp,'drill-')),'restored');
+          await restore(directory,destination,name,reserve);
+          try{
+            const rows=records(join(destination,'drift.sqlite'));
+            if(rows.length!==mixes)throw Error('Missing index records');
+            for(const r of rows){
+              const file=join(destination,'media',r.owner,r.file);
+              const hash=createHash('sha256');
+              for await(const part of fs.createReadStream(file))hash.update(part);
+              if(fs.statSync(file).size!==r.size||hash.digest('hex')!==r.sha256)throw Error('Restored media failed verification');
+            }
+          }finally{fs.rmSync(destination,{recursive:true,force:true})}
+          state='passed';
+        }
+      }finally{
+        if(state==='failed')fs.rmSync(join(dir,name),{force:true});
+        db.prepare('INSERT INTO restore_drills(at,finished,state) VALUES(?,?,?)').run(started,now(),state);
+        db.prepare('DELETE FROM restore_drills WHERE seq<=(SELECT max(seq)-30 FROM restore_drills)').run();
+      }
       const names=list(dir);
       // Check every retained index before collecting unreferenced media.
       for(const id of names.slice(-7)){
@@ -136,7 +165,9 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
   function start(){
     const tick=async()=>{
       try{
-        if(failed||now()-status().latest>=day){
+        // A crash can leave private staging files even if the new snapshot
+        // already has a timestamp. Always clean and retry that interrupted run.
+        if(failed||fs.existsSync(join(dir,'.work'))||now()-status().latest>=day){
           await run();
           console.log('Drift Home automatic backup verified.');
         }
@@ -151,16 +182,18 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
 
 // Restore only to a never-used directory. Do not point the service to the
 // recovered copy until the operator has reviewed deletions since that date.
-export async function restore(directory,destination,id){
+export async function restore(directory,destination,id,reserve=0){
   const dir=join(directory,'backups-v1'),name=id||list(dir).at(-1);
   if(!stamp.test(name))throw Error('Select a valid backup');
   const key=getKey(dir);
   fs.mkdirSync(destination,{mode:0o700});
   try{
     const file=join(destination,'drift.sqlite');
+    protectSpace(destination,reserve,fs.statSync(join(dir,name)).size);
     await open(join(dir,name),file,key,name);
     for(const row of records(file)){
       const folder=join(destination,'media',row.owner),label=row.sha256+'.media';
+      protectSpace(destination,reserve,row.size);
       fs.mkdirSync(folder,{recursive:true,mode:0o700});
       await open(join(dir,label),join(folder,row.file),key,label,row);
     }

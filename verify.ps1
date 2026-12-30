@@ -6,6 +6,8 @@ try {
     $null=New-Item -ItemType Directory -Path $qa
     & ffmpeg.exe -v error -ss 2 -i ui\demo.mp3 -t 5 "$qa\sample.wav"
     if ($LASTEXITCODE) { throw 'Could not create audio fixture' }
+    & ffmpeg.exe -v error -f lavfi -i "sine=frequency=373:sample_rate=44100:duration=31.25" -ac 2 "$qa\long.wav"
+    if ($LASTEXITCODE) { throw 'Could not create recording fixture' }
     & ffmpeg.exe -v error -f lavfi -i "testsrc2=size=320x180:rate=10:duration=1" "$qa\test-visual.gif"
     if ($LASTEXITCODE) { throw 'Could not create video fixture' }
     & ffmpeg.exe -v error -f lavfi -i "testsrc2=size=320x180:rate=30:duration=0.2" -an -c:v libx264 -pix_fmt yuv420p -movflags +faststart "$qa\loop.mp4"
