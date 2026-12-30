@@ -46,7 +46,7 @@ try {
  Copy-Item -Recurse -LiteralPath ..\ui -Destination "$temp\assets\ui"
  Copy-Item -LiteralPath ..\Notices.txt -Destination "$temp\assets\ui\notices.txt"
  Copy-Item -LiteralPath ..\update-public.txt -Destination "$temp\assets"
- $sourceFiles=@('Main.java','LibraryJob.java','Account.java','Home.java','PlaybackService.java','SignInService.java','DiscordCallback.java','RecentTrack.java','Updates.java','UpdateProvider.java','ReleaseInfo.java')
+ $sourceFiles=@('Main.java','LibraryJob.java','Account.java','Home.java','PlaybackService.java','ExportService.java','ExportPolicy.java','SignInService.java','DiscordCallback.java','RecentTrack.java','Updates.java','UpdateProvider.java','ReleaseInfo.java')
  Copy-Item -LiteralPath (@('AndroidManifest.xml')+$sourceFiles) -Destination $temp
  if($Test){
    (Get-Content -Raw "$temp\AndroidManifest.xml").Replace('studio.drift.remix.updates','studio.drift.remix.qa.updates') | Set-Content -Encoding utf8NoBOM "$temp\AndroidManifest.xml"

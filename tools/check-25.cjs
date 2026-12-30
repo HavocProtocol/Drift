@@ -73,11 +73,11 @@ module.exports=async(browser,url)=>{
     const results=[];
     for(const style of Object.keys(style25)){
       $('spectrum25').value=style;$('spectrum25').onchange({target:$('spectrum25')});
-      results.push($('creatorCanvas').toDataURL().length);
+      results.push($('creatorCanvas').toDataURL());
     }
     return [parsed[0].start,parsed[0].end,v25.lyrics[0].end,new Set(results).size];
   });
-  assert.deepEqual(checks,[1.25,2.5,1,9]);
+  assert.deepEqual(checks,[1.25,2.5,1,12]);
   await p.setViewportSize({width:390,height:844});
   await p.screenshot({path:'creator25.png'});
   assert.ok(await p.evaluate(()=>dialog.scrollWidth<=dialog.clientWidth+1));

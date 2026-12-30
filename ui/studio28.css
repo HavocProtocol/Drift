@@ -1,0 +1,15 @@
+#rack28 section,.panel28{padding:12px;border-radius:14px;margin:10px 0;background:#181722;border:1px solid #393447}
+#rack28 .tools{align-items:center}#rack28 .tools label{margin-right:auto;display:flex;gap:8px;align-items:center}
+#response28{display:block;width:100%;aspect-ratio:900/266;touch-action:none;cursor:crosshair;background:#12101b;border-radius:10px;margin:10px 0}
+#chain28 summary,#bus28 summary,.panel28 summary{cursor:pointer}
+#chain28 .creatorGrid,#rack28 section{min-width:0}
+#chain28 input,#chain28 select{min-width:0;max-width:100%}
+#artboard28{display:block;max-width:100%;max-height:280px;margin:10px auto;border-radius:12px}
+#studio28 button:focus-visible,#chain28 button:focus-visible{outline:2px solid var(--accent)}
+#studio28 .creatorGrid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:end;gap:12px}
+#studio28 .creatorGrid .field{margin-bottom:0}
+#studio28 .creatorGrid button{margin:0}
+#studio28 .creatorGrid select{width:100%;max-width:100%}
+@media(max-width:750px){#studio28 .creatorGrid{grid-template-columns:repeat(2,minmax(0,1fr))}#studio28 .field:has(#layout28){grid-column:1/-1}}
+@media(max-width:400px){#studio28 .creatorGrid{grid-template-columns:1fr}#studio28 .creatorGrid .field{margin-top:0}}
+@media(max-width:520px){#rack28 section{padding:8px}#chain28 .creatorGrid{grid-template-columns:repeat(2,minmax(0,1fr))}#rack28 .tools{gap:5px}}

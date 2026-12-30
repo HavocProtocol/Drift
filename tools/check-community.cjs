@@ -7,9 +7,10 @@ module.exports=async(browser,url)=>{
   const {createService}=await import('../server/server.mjs');
   const root=fs.mkdtempSync(path.join(os.tmpdir(),'drift-community-')),errors=[];
   const adminKey=randomBytes(32).toString('hex'),applicationId='123456789012345678';
+  let outage=true;
   const app=createService({directory:path.join(root,'data'),applicationId,origin:'https://dashboard.test',enableClientApi:true,adminKey,
-    routeProbe:async name=>name!=='sync',
-    authorize:async()=>({application:{id:applicationId},user:{username:'QA',id:'123456789012345679'},scopes:['identify'],expires:new Date(Date.now()+3600000).toISOString()})});
+    routeProbe:async name=>name!=='sync'||!outage,
+    authorize:async token=>({application:{id:applicationId},user:{username:'QA',id:token==='viewer'?'123456789012345680':'123456789012345679'},scopes:['identify'],expires:new Date(Date.now()+3600000).toISOString()})});
   const address=s=>'http://127.0.0.1:'+s.address().port;
   const pages=[];
   async function page(width){
@@ -24,13 +25,20 @@ module.exports=async(browser,url)=>{
       if(req.headers.origin===address(app))req.headers.origin='https://dashboard.test';
     });
     dashboard.on('response',r=>{if(r.status()>=400)errors.push('Dashboard '+new URL(r.url()).pathname+' '+r.status())});
-    async function client(platform){
+    await dashboard.addInitScript(()=>{
+      window.alertCount=0;
+      window.Notification=class{
+        static async requestPermission(){return 'granted'}
+        constructor(){window.alertCount++}
+      };
+    });
+    async function client(platform,identity='fixture'){
       const p=await page(platform==='Android'?360:1200);
       const base=address(app.clientApi)+'/v1/';
-      const {session}=await fetch(base+'session',{method:'POST',headers:{Authorization:'Bearer fixture'}}).then(r=>r.json());
+      const {session}=await fetch(base+'session',{method:'POST',headers:{Authorization:'Bearer '+identity}}).then(r=>r.json());
       await p.exposeFunction('workspaceCall',async(m)=>{
         const project=m.data.startsWith('#');
-        const headers={Authorization:'Bearer '+session,'X-Drift-Device':platform+'/'+m.file,'X-Drift-Version':'2.6.0'};
+        const headers={Authorization:'Bearer '+session,'X-Drift-Device':platform+'/'+m.file,'X-Drift-Version':'2.8.0'};
         if(project)headers['X-Drift-Project']='1';else headers['X-Drift-Change']=Buffer.from(m.data).toString('base64');
         const r=await fetch(base+'workspace',{method:'POST',headers,body:project?m.data.slice(1):undefined});
         if(!r.ok)errors.push('Workspace request failed '+r.status);
@@ -53,7 +61,7 @@ module.exports=async(browser,url)=>{
       await p.goto(url);await p.waitForFunction(()=>account?.ready&&!account.busy);
       await p.evaluate(()=>profile());await p.click('#tools26');await p.waitForSelector('#syncPrefs');
       assert(await p.evaluate(()=>inner.scrollWidth<=inner.clientWidth+2));
-      await p.screenshot({path:path.join(__dirname,'../bin/account-'+platform+'.png')});
+      if(identity==='fixture')await p.screenshot({path:path.join(__dirname,'../bin/account-'+platform+'.png')});
       return p;
     }
     const win=await client('Windows');
@@ -87,8 +95,20 @@ module.exports=async(browser,url)=>{
     await dashboard.setViewportSize({width:1240,height:820});
     assert.match(await dashboard.locator('#uptime27').textContent(),/Running/);
     await dashboard.click('#ops>summary');assert.equal(await dashboard.locator('#charts article').count(),3);
+    assert.equal(await dashboard.locator('#deviceRows28 td:nth-child(2)').allTextContents().then(r=>r.join(',')),'1,1');
+    for(const period of ['weekly','months','daily']){
+      await dashboard.selectOption('#period28',period);
+      assert.match(await dashboard.locator('#charts strong').first().innerText(),/active users/);
+    }
+    await dashboard.click('#notify28');await dashboard.waitForSelector('#notify28[aria-pressed=true]');
+    outage=false;await app.monitor.check();await dashboard.click('#refresh');
+    await dashboard.waitForFunction(()=>window.alertCount===1);
+    assert.match(await dashboard.locator('#outages28').textContent(),/recovered/);
+    await dashboard.click('#rows .actions button:first-child');await dashboard.waitForSelector('#details .series28');
+    await dashboard.click('#doneManage');
     const pending=dashboard.locator('#reviews button',{hasText:'Approve'});
     assert.equal(await pending.count(),3);
+    await dashboard.locator('#ops').evaluate(el=>el.scrollIntoView({block:'start'}));
     await dashboard.screenshot({path:path.join(__dirname,'../bin/operations.png')});
     for(let i=3;i>0;i--){
       await dashboard.fill('#opsKey',adminKey);await pending.first().click();
@@ -102,10 +122,27 @@ module.exports=async(browser,url)=>{
     await win.evaluate(()=>profile());await win.click('#tools26');await win.waitForSelector('[id^=revoke]');
     await win.click('[id^=revoke]');await win.waitForFunction(()=>!document.querySelector('[id^=revoke]'));
     await phone.evaluate(()=>queueHome());await phone.waitForFunction(()=>!account);
+    await phone.close();
+    const viewer=await client('Android','viewer');
+    await viewer.click('#return26');await viewer.click('#public26');
+    await viewer.selectOption('#filter26','preset');
+    await viewer.click('#like0');await viewer.waitForFunction(()=>$('like0')?.textContent.includes('2'));
+    await viewer.click('#browse28trending');await viewer.waitForSelector('#browse28trending[aria-pressed=true]');
+    assert.match(await viewer.locator('#results26').innerText(),/My preset/);
+    await viewer.click('#flag0');await viewer.fill('#context28','QA report');await viewer.click('#report26');
+    await viewer.waitForFunction(()=>!dialog.open);
+    await dashboard.click('#refresh');await dashboard.waitForFunction(()=>document.getElementById('reports28').textContent.includes('QA report'));
+    await viewer.evaluate(()=>profile());await viewer.click('#public26');await viewer.click('#browse28profile');
+    await viewer.waitForSelector('#browse28profile[aria-pressed=true]');
+    await viewer.click('#block280');await viewer.click('#confirmBlock28');
+    await viewer.waitForSelector('#unblock280',{state:'attached'});
+    assert.equal(await viewer.locator('#results26 article').count(),0);
+    await viewer.click('#safety28 summary');assert(await viewer.evaluate(()=>inner.scrollWidth<=inner.clientWidth+2));
+    await viewer.click('#unblock280');await viewer.waitForSelector('#creator270');
     assert.deepEqual(errors,[]);
-    console.log('Isolated Drift Home, private dashboard, mobile/desktop favorites, moderation, discovery and remote logout passed');
+    console.log('Isolated Drift Home, dashboard trends, simulated alerts, moderation, blocking, discovery and remote logout passed');
   }catch(e){console.log(errors);throw e}finally{
-    for(const p of pages)await p.close();
+    for(const p of pages)if(!p.isClosed())await p.close();
     for(const s of [app.clientApi,app]){const closed=once(s,'close');s.close();s.closeAllConnections();await closed}
     fs.rmSync(root,{recursive:true,force:true,maxRetries:5});
   }

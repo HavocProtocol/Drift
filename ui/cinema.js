@@ -89,7 +89,7 @@ function movieTools26(){
     buttons25({tap26:'Tap next line',word26:'Tap next word',restart26:'Restart taps'})+
     '<div class="creatorGrid"><label class="field">Selected line<select id="cue26"></select></label>'+
     '<label class="field">Translation<input id="translation26" maxlength="400"></label><label class="field">Line color<input type="color" id="ink26"></label>'+
-    select25('action26','Line motion',{fade:'Fade',rise:'Rise',pop:'Pop',glow:'Glow'},'fade')+
+    select25('action26','Line motion',{fade:'Fade',rise:'Rise',pop:'Pop',glow:'Glow',type:'Type on',slide:'Slide across',pulse:'Beat pulse',float:'Float'},'fade')+
     field25('in26','Start',0,0,86400)+field25('out26','End',1,0,86400)+'</div>'+
     buttons25({srt26:'Save SRT',lrc26:'Save LRC',deleteCue26:'Remove line'})+'</details></div>';
 }

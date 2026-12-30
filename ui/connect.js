@@ -248,6 +248,7 @@ const community26=(()=>{
        result.host?'You can reply privately to each listener. Unpublishing the link removes its feedback.':
        'Only you and the creator can see your feedback and their reply. Listen using the shared link and enter the time here.')+'</p>'+
       (canWrite?entry:project?'<p>Wait for the current revision to sync before commenting.</p>':'')+
+      (!project&&!result.host&&u.communityVersion>=3?'<div class="editPair">'+btn('reportMix28','Report mix','subbtn')+btn('blockMix28','Block creator','subbtn')+'</div>':'')+
       '<div class="editPair">'+btn('refresh27','Refresh')+btn('back27',project?'Project':'Community')+'</div>'+
       '<div class="notes27">'+notes.map((n,i)=>'<article><small>'+h(n.mine?'You':n.owner?'Owner':project?'Editor':'Listener')+
         ' · '+h(n.kind)+(n.rev?' · Revision '+n.rev:'')+' · '+h(new Date(n.at).toLocaleString())+'</small>'+
@@ -256,9 +257,12 @@ const community26=(()=>{
         (n.reply?'<small>Creator reply</small><p>'+h(n.reply)+'</p>':'')+
         (result.host||project?'<button id="done27'+i+'">'+(n.done?'Reopen':'Resolve')+'</button>':'')+
         (!project&&result.host&&!n.mine?'<button id="reply27'+i+'">'+(n.reply?'Edit reply':'Reply')+'</button>':'')+
+        (u.communityVersion>=3&&(!n.mine||n.reply)?'<button id="reportNote28'+i+'">Report '+(n.mine?'reply':'message')+'</button><button id="blockNote28'+i+'">Block sender</button>':'')+
         (result.host||n.mine?'<button id="erase27'+i+'">Delete</button>':'')+'</article>').join('')+
         (notes.length?'':'<p>No feedback yet.</p>')+'</div></div>');
     wire('refresh27',refresh);
+    wire('reportMix28',()=>reportContent(u,{id},'mix',refresh));
+    wire('blockMix28',()=>blockUser(u,{id},'this creator',refresh));
     wire('back27',()=>project?projects26.details(d):feed(u));
     wire('mark27',()=>$('seconds27').value=Math.min(projects26.playhead(d)||0,result.maxMs)/1000);
     wire('send27',async()=>{
@@ -269,6 +273,8 @@ const community26=(()=>{
     notes.forEach((n,i)=>{
       const note=n.id;
       wire('seek27'+i,()=>projects26.jump(d,n.ms));
+      wire('reportNote28'+i,()=>reportContent(u,{...item,note,observed:n.mine?n.reply:undefined},n.mine?'reply':'message',refresh));
+      wire('blockNote28'+i,()=>blockUser(u,{...item,note},'this sender',refresh));
       wire('done27'+i,async()=>{await api(u,'resolve',{...item,note,done:!n.done});await refresh()});
       wire('erase27'+i,()=>{
         popup('Delete feedback?','<p>This removes the note and any reply.</p>'+btn('delete27','Delete','secondary')+btn('cancel27','Cancel','subbtn'));
@@ -288,8 +294,41 @@ const community26=(()=>{
         '<strong>'+h(p.name)+' · '+h(p.status)+'</strong>'+(p.reason?'<p>'+h(p.reason)+'</p>':'')+'</article>').join('')||'<p>No submissions yet.</p>')+
       '</div></details>';
   }
+  function reportContent(u,ref,title,back){
+    const modern=u.communityVersion>=3;
+    popup('Report '+title,'<div class="home26">'+
+      (modern?'<p>A moderator can review '+(ref.note?'the selected message':'this submission')+' and anything you enter here. Leave out personal details. Reports stay in your history for up to 30 days. If the message is edited or removed, review stops.</p>':'')+
+      '<label class="field">Reason<select id="reason26"><option>Copyright</option><option>Spam</option><option>Harmful content</option><option>Impersonation</option><option>Other</option></select></label>'+
+      (modern?field('context28','What happened? (optional)',240):'')+btn('report26','Send report','primary')+btn('cancel28','Cancel','subbtn')+'</div>');
+    wire('cancel28',back);
+    wire('report26',async()=>{
+      await api(u,ref.note?'reportNote':'report',{...ref,reason:$('reason26').value,detail:$('context28')?.value.trim()});
+      dialog.close();toast('Sent for review');
+    });
+  }
+  function blockUser(u,ref,name,back){
+    popup('Block '+name+'?','<p>You will no longer see each other’s posts or be able to interact while signed in. Public links stay visible when signed out.</p>'+
+      '<p>This ends all shared projects between you and clears your conversations and reactions to each other. Unblocking will not restore them. Local files stay on your devices.</p>'+
+      btn('confirmBlock28','Block this account','secondary')+btn('cancel28','Cancel','subbtn'));
+    wire('cancel28',back);
+    wire('confirmBlock28',async()=>{
+      await api(u,ref.note?'blockNote':'block',ref);await feed(u);queueHome();toast('Account blocked');
+    });
+  }
+  function safetyPanel(data){
+    const reports=data.reports||[],blocks=data.blocks||[];
+    return '<details id="safety28"><summary>Reports &amp; blocked accounts</summary>'+
+      '<h3>Your reports · 30 days</h3><div class="notes27">'+
+      (reports.map(r=>'<article><small>'+h(new Date(r.at).toLocaleString())+' · '+h(r.subject)+'</small><strong>'+h(r.reason)+' · '+h(r.status)+'</strong>'+
+        (r.detail?'<p>'+h(r.detail)+'</p>':'')+'</article>').join('')||'<p>No recent reports.</p>')+'</div>'+
+      '<h3>Blocked accounts · '+blocks.length+'</h3><div class="notes27">'+
+      (blocks.map((x,i)=>'<article><strong>'+h(x.label)+'</strong><small>'+h(new Date(x.at).toLocaleString())+'</small><button id="unblock28'+i+'">Unblock</button></article>').join('')||
+        '<p>No blocked accounts.</p>')+'</div></details>';
+  }
   async function feed(u,filter='all',search='',creator=''){
-    const data=await api(u,'feed'),modern=u.communityVersion>=2;
+    const modern=u.communityVersion>=2,updated=u.communityVersion>=3;
+    const sortBy=f=>updated&&!creator?(f==='trending'?'trending':f==='profile'?'creators':''):'';
+    const sort=sortBy(filter),data=await api(u,'feed',sort?{sort}:{});
     const invite=document.querySelector('meta[name="discord-invite"]')?.content||'';
     const configured=/^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/.test(invite);
     if(creator){
@@ -299,9 +338,15 @@ const community26=(()=>{
     const profile=data.mine.find(x=>x.kind==='profile');
     popup(creator?'Creator profile':'Community','<div class="home26">'+
       (creator?btn('discover27','Back to discovery','subbtn'):'<p>Discover free presets and visuals. Only reviewed posts appear here.</p>')+
+      (updated&&!creator?'<div id="discover28">'+[['all','Latest'],['trending','Trending'],['profile','Creators']].map(([key,text])=>
+        '<button id="browse28'+key+'" aria-pressed="'+(sortBy(key)===sort)+'">'+text+'</button>').join('')+'</div>':'')+
+      (sort==='trending'?'<small>Most new likes from other accounts in the past seven days.</small>':
+        sort==='creators'?'<small>Creators by followers. Search by name, genre or bio.</small>':'')+
       '<div class="editPair"><input type="search" id="find26" aria-label="Search community" placeholder="Search…">'+
-      '<select id="filter26" aria-label="Show"><option value="all">Discover</option><option value="preset">Presets</option><option value="template">Visuals</option><option value="profile">Creators</option><option value="following">Following</option><option value="favorite">Favorites</option></select></div>'+
+      '<select id="filter26" aria-label="Show"><option value="all">Discover</option>'+(updated&&!creator?'<option value="trending">Trending</option>':'')+
+        '<option value="preset">Presets</option><option value="template">Visuals</option><option value="profile">Creators</option><option value="following">Following</option><option value="favorite">Favorites</option></select></div>'+
       '<div id="results26"></div><details><summary>My posts &amp; links · '+data.mine.length+'</summary><div id="my26"></div></details>'+
+      (updated?safetyPanel(data):'')+
       (modern?submissionHistory(data.history||[])+
         '<details><summary>Mix feedback</summary>'+field('mixLink27','Paste a Drift mix link',240)+btn('mixFeedback27','Open feedback')+'</details>':'')+
       (profile?'<div class="editPair">'+btn('sharePreset','Share preset')+btn('shareTemplate','Share visual')+'</div>'+btn('shareMix','Create mix link','primary'):btn('create26','Create a public profile','primary'))+
@@ -311,27 +356,32 @@ const community26=(()=>{
     wire('discordInvite27',()=>request('discordInvite',{data:invite}));
     wire('discover27',()=>feed(u));
     wire('mixFeedback27',()=>feedback(u,'mix',mixLink($('mixLink27').value)));
+    if(updated)(data.blocks||[]).forEach((x,i)=>wire('unblock28'+i,async()=>{
+      await api(u,'unblock',{id:x.id});await feed(u);$('safety28').open=true;toast('Account unblocked');
+    }));
     const has=(kind,id)=>data.reactions.some(x=>x.kind===kind&&x.id===id);
     function render(){
       const el=$('results26');
-      const rows=data.posts.filter(p=>(filter==='all'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
+      const rows=data.posts.filter(p=>(filter==='all'||filter==='trending'||filter===p.kind||filter==='following'&&has('follow',p.creator)||filter==='favorite'&&has('favorite',p.id))&&
         (p.name+' '+p.author+' '+(p.genre||'')+' '+(p.bio||'')).toLowerCase().includes(search.toLowerCase()));
       el.innerHTML=rows.map((p,i)=>'<article><small>'+h(p.kind)+' · '+h(p.author)+'</small><strong>'+h(p.name)+'</strong>'+
+        (filter==='trending'?'<small>'+p.recentLikes+' new likes in 7 days</small>':'')+
         (p.bio?'<p>'+h(p.bio)+'</p>':'')+(p.kind==='profile'&&modern?'<small>'+(p.genre?h(p.genre)+' · ':'')+p.followers+' followers</small>':'')+'<div>'+
         (modern&&!creator?'<button id="creator27'+i+'">View creator</button>':'')+
         (p.kind!=='profile'?'<button id="use'+i+'">Apply</button>':'')+
         '<button aria-label="Like" aria-pressed="'+has('like',p.id)+'" id="like'+i+'">'+(has('like',p.id)?'♥':'♡')+' '+p.likes+'</button><button id="favorite'+i+'">'+(has('favorite',p.id)?'Saved':'Favorite')+'</button>'+
-        '<button id="follow'+i+'">'+(has('follow',p.creator)?'Following':'Follow')+'</button><button id="share'+i+'">Share</button><button id="flag'+i+'">Report</button></div></article>').join('')||'<p>No matching posts yet.</p>';
+        '<button id="follow'+i+'">'+(has('follow',p.creator)?'Following':'Follow')+'</button><button id="share'+i+'">Share</button><button id="flag'+i+'">Report</button>'+
+        (updated&&p.creator!==profile?.id?'<button id="block28'+i+'">Block</button>':'')+'</div></article>').join('')||
+        '<p>'+(filter==='trending'&&!search?'No new likes in the last 7 days. Browse Latest to discover more.':'No matching posts yet.')+'</p>';
       rows.forEach((p,i)=>{
         wire('creator27'+i,()=>feed(u,'all','',p.creator));
         for(const kind of ['like','favorite','follow'])wire(kind+i,async()=>{
           await api(u,'react',{kind,id:kind==='follow'?p.creator:p.id});await feed(u,filter,search,creator);
         });
         wire('share'+i,()=>share(p.id));
-        wire('flag'+i,()=>{
-          popup('Report post','<label class="field">Reason<select id="reason26"><option>Copyright</option><option>Spam</option><option>Harmful content</option><option>Impersonation</option><option>Other</option></select></label>'+btn('report26','Send report'));
-          wire('report26',async()=>{await api(u,'report',{id:p.id,reason:$('reason26').value});dialog.close();toast('Sent for review')});
-        });
+        const back=()=>feed(u,filter,search,creator);
+        wire('flag'+i,()=>reportContent(u,{id:p.id},'post',back));
+        wire('block28'+i,()=>blockUser(u,{id:p.id},p.author,back));
         wire('use'+i,()=>{
           if(p.kind==='preset')setParams(presetFile(JSON.stringify({type:'DriftPreset',version:1,name:p.name,p:p.p})).p);
           else if(p.kind==='template')apply(u,{sceneLook:cleanLook(p.look),art:p.art,particles:p.particles,cat:p.cat,spectrum:p.spectrum,react:p.react});
@@ -340,7 +390,12 @@ const community26=(()=>{
       });
     }
     $('filter26').value=filter;$('find26').value=search;
-    $('filter26').onchange=e=>{filter=e.target.value;render()};
+    async function select(next){
+      if(sortBy(next)!==sort)return feed(u,next,search,creator);
+      $('filter26').value=filter=next;render();
+    }
+    for(const key of ['all','trending','profile'])wire('browse28'+key,()=>select(key));
+    $('filter26').onchange=e=>select(e.target.value).catch(err=>{e.target.value=filter;toast(err.message)});
     $('find26').oninput=e=>{search=e.target.value;render()};render();
     $('my26').innerHTML=data.mine.map((p,i)=>'<article><small>'+h(p.kind)+' · '+
       h(p.status==='live'&&profile?.status!=='live'?'Waiting for profile approval':p.status)+

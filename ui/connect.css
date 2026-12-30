@@ -41,3 +41,8 @@
 .notes27 strong{font-variant-numeric:tabular-nums}
 .notes27 p{line-height:1.5}
 #repairStatus27:empty{display:none}
+#discover28{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px;background:#12101c;border:1px solid #ffffff14;border-radius:14px;padding:4px}
+#discover28 button{font:600 13px Inter,sans-serif;background:transparent;color:#c8bbdc;min-height:38px;padding:4px;border-radius:10px}
+#discover28 button[aria-pressed=true]{background:#423554;color:#eee3ff}
+#safety28 h3{font-size:14px;margin:12px 0 4px}
+#safety28 p{font-size:13px;margin:8px 0 14px}

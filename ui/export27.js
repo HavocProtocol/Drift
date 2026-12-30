@@ -53,15 +53,27 @@ const exports27=(()=>{
     if(hardwareMode==='software'||!window.VideoEncoder||failed.has(signature(c)))return null;
     if(!probes.has(signature(c))){
       let selected=null;
-      for(const mode of ['prefer-hardware','no-preference']){
-        const config={...c,hardwareAcceleration:mode};
-        try{
-          if((await VideoEncoder.isConfigSupported(config)).supported){selected=config;break}
-        }catch{}
+      const level=c.codec.slice(-2);
+      // A phone may advertise only Main or High at the requested resolution.
+      // Retain Annex B and real-time mode, and validate packet order on output.
+      candidates:for(const mode of ['prefer-hardware','no-preference']){
+        for(const codec of [c.codec,'avc1.4d00'+level,'avc1.6400'+level]){
+          const config={...c,codec,hardwareAcceleration:mode};
+          try{
+            if((await VideoEncoder.isConfigSupported(config)).supported){selected=config;break candidates}
+          }catch{}
+        }
       }
       probes.set(signature(c),selected);
     }
     return probes.get(signature(c));
+  }
+  function pipeline(width,height,profile){
+    const large=width*height>1920*1080;
+    const careful=large&&compactMemory||profile==='efficient'||
+      (profile!=='fast'&&(typeof powerSave!=='undefined'&&powerSave||compactMemory&&width*height>=1920*1080));
+    return {depth:careful?1:large?2:profile==='fast'?5:3,writes:careful?1:2,
+      label:careful?'Efficient':profile==='fast'?'Fast':'Balanced'};
   }
   function captureFields(clip=true){
     const fields={};
@@ -76,6 +88,47 @@ const exports27=(()=>{
       el.value=fields[el.id];el.onchange?.();
     }
     projects26.exportFields(true);updateEstimate();
+  }
+  function mobileOptions(){
+    const area=document.createElement('details');
+    area.className='clipRange export28';$('details').before(area);
+    area.innerHTML='<summary>Android background exports</summary>'+
+      '<label class="row"><strong>Continue with screen off</strong><input id="background28" type="checkbox"></label>'+
+      '<p class="hint">Drift uses an Android service while exporting. Rendering pauses between steps if the battery is low or the phone gets hot. Android can still stop the app.</p>'+
+      '<button id="notifyExport28" class="secondary full">Allow notification controls</button>'+
+      '<p class="hint" id="notifyHint28"></p>';
+    const toggle=$('background28'),button=$('notifyExport28'),hint=$('notifyHint28');
+    toggle.checked=get('exportBackground28',true);
+    toggle.onchange=()=>put('exportBackground28',toggle.checked);
+    async function access(ask){
+      button.disabled=true;
+      const visible=await request('exportAccess',{ask}).catch(()=>false);
+      button.hidden=!!visible;button.disabled=false;
+      hint.textContent=visible?'Pause, resume or cancel from the export notification.':
+        ask?'Enable notifications in Android settings for lock-screen controls. You can still export.':
+        'Allow notifications to use pause, resume and cancel outside Drift.';
+    }
+    button.onclick=()=>access(true);access(false);
+  }
+  function recovery(track,names){
+    const scope=storage('unfinished28'),item=get(scope,null);
+    if(!shouldRemember()||!item||item.name!==track.name||!names.includes(item.kind))return;
+    if(Date.now()-item.at>604800000){put(scope,null);return}
+    const area=document.createElement('div');area.className='recover28';
+    area.innerHTML='<strong>Unfinished '+h(item.kind.toUpperCase())+' export</strong>'+
+      '<p class="hint">Restore the output settings, then choose a destination. Drift verifies the mix and visuals before reusing any frames.</p>'+
+      '<div class="editPair"><button id="resume28" class="secondary">Restore settings</button>'+
+      '<button id="dismiss28" class="subbtn">Dismiss</button></div>';
+    inner.querySelector('h2').after(area);
+    $('dismiss28').onclick=()=>{put(scope,null);area.remove()};
+    $('resume28').onclick=()=>{
+      inner.querySelector('[data-kind="'+item.kind+'"]').click();applyFields(item.fields);area.remove();
+    };
+  }
+  function saveRecovery(track,kind){
+    if(!shouldRemember())return;
+    const scope=storage('unfinished28');
+    try{put(scope,{at:Date.now(),name:track.name,kind,fields:captureFields()});return scope}catch{}
   }
   function profiles(names){
     const area=document.createElement('details'),id=storage('outputProfiles');
@@ -132,15 +185,16 @@ const exports27=(()=>{
         h(new Date(e.at).toLocaleString())+(e.seconds?' · '+time(e.seconds):'')+'</small></div>').join('')+
       '<button class="subbtn full" id="clearHistory27">Clear history</button></details>';
   }
-  function begin(name,kind,count,length,cancel){
+  function begin(name,kind,count,length,cancel,recoveryKey){
+    const service=mobile&&get('exportBackground28',true),token=service?randomId():'';
     popup(count>1?'Exporting '+count+' mixes':'Exporting '+kind,
       '<div class="row">'+icon('loader-circle')+'<strong id="status">Preparing</strong><small id="percent">0%</small></div>'+
       '<div class="bar"><div id="bar"></div></div><p id="exportTitle">'+h(name)+'</p>'+
-      '<p class="hint" id="remaining">Estimating time…</p><p class="hint" id="resumed27"></p>'+
+      '<p class="hint" id="remaining">Estimating time…</p><p class="hint" id="resumed27"></p><p class="hint" id="encode28"></p>'+
       '<div class="editPair"><button id="pauseJob" class="secondary">Pause</button><button id="cancel" class="secondary">Cancel export</button></div>'+
-      '<button id="minimize27" class="subbtn full">Run in background</button>'+
-      '<p class="hint">Keep Drift open. You can browse while editing and playback are paused.'+
-      (mobile?' Android may suspend Drift when you switch apps.':'')+'</p>');
+      '<button id="minimize27" class="subbtn full">'+(mobile?'Minimize progress':'Run in background')+'</button>'+
+      '<p class="hint" id="backgroundHint28">'+(service?'Starting Android background processing…':
+      'Keep Drift open. You can browse while editing and playback are paused.')+'</p>');
     $('dismiss').hidden=true;$('dismiss').style.display='none';
     inner.querySelector('.row svg').classList.add('busy');
     const job=jobControl(length),at=Date.now(),scope=historyKey();
@@ -177,23 +231,82 @@ const exports27=(()=>{
     };
     job.stop=outcome=>{
       const hidden=!pill.hidden;
+      if(service){
+        native.postMessage({op:'exportStop',id:0,token});
+        delete window.driftExport28;
+      }
+      if(recoveryKey&&outcome==='Saved')try{put(recoveryKey,null)}catch{}
+      if(job.interrupted)outcome='Interrupted';
       background(false);pill.remove();record(outcome);
       runningJob=null;return hidden;
     };
     job.output=(i,title)=>{
       job.current=i;$('exportTitle').textContent=(count>1?(i+1)+' of '+count+' · ':'')+title;
-      $('resumed27').textContent='';
+      $('resumed27').textContent='';$('encode28').textContent='';
     };
     job.current=0;
     job.recovered=sec=>{$('resumed27').textContent='Reused '+time(sec)+' of verified video.'};
+    let last=0,prior='',shown='Preparing',percent=0,restricted=false;
+    job.rendering=(profile,frames,elapsed,bytes)=>{
+      const speed=elapsed>500?' · '+(1000*frames/elapsed).toFixed(1)+' fps':'';
+      $('encode28').textContent=renderStats.encoder+' · '+profile+speed+' · '+(bytes/1048576).toFixed(1)+' MiB staged';
+    };
     job.progress=(n,label)=>{
+      shown=label;percent=n;
       job.status(n);
       const text=(count>1?(job.current+1)+' / '+count+' · ':'')+Math.floor(n)+'% · '+label+' · '+$('remaining').textContent;
       if(pill.textContent!==text)pill.textContent=text;
+      if(service){
+        const pausable=restricted||!$('pauseJob').disabled,cancellable=!$('cancel').hidden&&!$('cancel').disabled;
+        const phase=/Saving/.test(label)?4:/Encoding/.test(label)?3:/visual|video/.test(label)?2:/effects|audio/.test(label)?1:0;
+        const state=[pausable,cancellable,phase].join();
+        if(state!==prior||performance.now()-last>=1000){
+          native.postMessage({op:'exportProgress',id:0,token,percent:Math.floor(n),phase,pausable,cancellable});
+          last=performance.now();prior=state;
+        }
+      }
     };
     job.encoded=n=>(job.current*100+n)/count;
     job.check=()=>{if(historyKey()!==scope)throw Error('Export stopped because the active account changed.')};
+    if(service){
+      const hint=$('backgroundHint28'),button=$('pauseJob');
+      function unavailable(){
+        hint.textContent='Background processing is unavailable. Keep Drift open while the export runs.';
+        if(restricted){button.disabled=false;job.resume();restricted=false}
+      }
+      job.changed=userPause=>{
+        native.postMessage({op:'exportProgress',id:0,token,userPause});
+        job.progress(percent,shown);
+      };
+      window.driftExport28=(id,action,reason)=>{
+        if(id!==token||runningJob!==job)return;
+        if(action==='started'){
+          hint.textContent=reason==='visible'?'Background processing is active. Use the notification for controls.':
+            'Background processing is active. Notifications are off, so use Drift for controls.';
+        }else if(action==='unavailable')unavailable();
+        else if(action==='encoded'){
+          report('Encoding '+format.toUpperCase(),job.encoded(+reason));
+        }else if(action==='saving'){
+          $('cancel').disabled=true;report('Saving output',99);
+        }else if(action==='cancel'||action==='interrupt'){
+          job.interrupted=action==='interrupt'?reason:'';
+          $('cancel').onclick();
+          if(reason)toast(reason,7500);
+        }else if(action==='pause'||action==='resume'){
+          if(action==='pause'){
+            restricted=reason!=='Paused';
+            button.disabled=restricted;
+            job.pause(reason);
+          }else{
+            if(restricted)button.disabled=false;
+            restricted=false;job.resume();
+          }
+          job.progress(percent,shown);
+        }
+      };
+      request('exportStart',{token}).then(ok=>{if(!ok&&runningJob===job)unavailable()},unavailable);
+    }
     job.progress(0,'Preparing');return job;
   }
-  return {storage,identity,encoder,rejectEncoder,key,captureFields,applyFields,profiles,batchTools,history,begin};
+  return {storage,identity,encoder,rejectEncoder,key,pipeline,captureFields,applyFields,profiles,batchTools,history,begin,mobileOptions,recovery,saveRecovery};
 })();

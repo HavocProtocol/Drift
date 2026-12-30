@@ -1,8 +1,11 @@
 'use strict';
 // Curves store fractional timeline positions. Trimming or moving a clip keeps
 // its automation with it. The offline renderer and both editors share easing.
-const curves26={linear:'Linear',in:'Ease in',out:'Ease out',smooth:'Smooth',bounce:'Bounce',spring:'Spring'};
+const curves26={linear:'Linear',in:'Ease in',out:'Ease out',smooth:'Smooth',bounce:'Bounce',spring:'Spring',sine:'Sine',expo:'Exponential',step:'Hold'};
 function ease26(x,curve){
+  if(curve==='sine')return (1-Math.cos(x*Math.PI))/2;
+  if(curve==='expo')return x===0?0:2**(10*(x-1));
+  if(curve==='step')return x<1?0:1;
   if(curve==='in')return x*x;
   if(curve==='out')return 1-(1-x)**2;
   if(curve==='smooth')return x*x*(3-2*x);
@@ -66,7 +69,7 @@ function mixer26(input={}){
     from:num(input.from,0,1200,0),to:num(input.to,0,1200,0),target:num(input.target,-30,-8,-14),
     lanes:Array.from({length:8},(_,i)=>{
       const l=input.lanes?.[i];
-      return {name:String(l?.name||'Layer '+(i+1)).slice(0,32),lock:!!l?.lock,volume:num(l?.volume,0,200,100),
+      return {name:String(l?.name||'Layer '+(i+1)).slice(0,32),lock:!!l?.lock,chain:audio28.clean(l?.chain),volume:num(l?.volume,0,200,100),
         height:num(l?.height,34,110,46),color:/^#[0-9a-f]{6}$/i.test(l?.color)?l.color:['#7557ac','#367186','#a84e88','#805d4b'][i%4]};
     })};
 }

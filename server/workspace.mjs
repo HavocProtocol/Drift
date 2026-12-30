@@ -65,7 +65,7 @@ export function clean(kind,value){
 export function workspace({db,now,quota,content,busy,membership,changed,revoke,locked}){
   db.exec("PRAGMA secure_delete=ON;"+
     "CREATE TABLE IF NOT EXISTS studios(owner TEXT,id TEXT,rev INTEGER,token TEXT,size INTEGER,PRIMARY KEY(owner,id));"+
-    "CREATE TABLE IF NOT EXISTS studio_pending(owner TEXT PRIMARY KEY,id TEXT,token TEXT,rev INTEGER,size INTEGER,part INTEGER,touched INTEGER);"+
+    "CREATE TABLE IF NOT EXISTS studio_pending(owner TEXT,id TEXT,token TEXT,rev INTEGER,size INTEGER,part INTEGER,touched INTEGER,PRIMARY KEY(owner,id,token));"+
     "CREATE TABLE IF NOT EXISTS studio_parts(owner TEXT,id TEXT,token TEXT,part INTEGER,data BLOB,PRIMARY KEY(owner,id,token,part));"+
     "CREATE TABLE IF NOT EXISTS documents(owner TEXT,kind TEXT,id TEXT,rev INTEGER,value TEXT,PRIMARY KEY(owner,kind,id));"+
     "CREATE TABLE IF NOT EXISTS removed(owner TEXT,file TEXT,sha256 TEXT,PRIMARY KEY(owner,file));"+
@@ -84,6 +84,14 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
   function transaction(fn){
     db.exec('BEGIN IMMEDIATE');
     try{fn();db.exec('COMMIT')}catch(e){db.exec('ROLLBACK');throw e}
+  }
+  // Preserve interrupted 2.7 uploads during the first upgrade. No media rows move.
+  if(sql("PRAGMA table_info(studio_pending)").all().filter(c=>c.pk).length===1){
+    transaction(()=>db.exec(
+      "CREATE TABLE staged28(owner TEXT,id TEXT,token TEXT,rev INTEGER,size INTEGER,part INTEGER,touched INTEGER,PRIMARY KEY(owner,id,token));"+
+      "INSERT INTO staged28 SELECT owner,id,token,rev,size,part,touched FROM studio_pending;"+
+      "DROP TABLE studio_pending;ALTER TABLE staged28 RENAME TO studio_pending;"
+    ));
   }
   function audit(owner,action){
     sql('INSERT INTO actions(at,action,subject) VALUES(?,?,?)').run(now(),action,subject(owner).slice(0,12));
@@ -138,7 +146,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     // Only this owner's validated server media directory belongs to the account.
     fs.rmSync(path.join(content,owner),{recursive:true,force:true});
   }
-  // Each owner may stage one package at a time. Publish by switching the
+  // Concurrent editors stage independent packages. Publish by switching the
   // pointer only after the final part is present, retaining the old revision
   // through disconnects. SQLite snapshots include both metadata and bytes.
   const partSize=196608;
@@ -154,47 +162,68 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     check(typeof id==='string'&&uuid.test(id)&&typeof token==='string'&&uuid.test(token));
     const live=sql('SELECT rev,token,size FROM studios WHERE owner=? AND id=?').get(owner,id);
     const conflict=()=>fail(409,'Project changed. Refresh or save a separate copy.');
+    if(op==='commit'&&live?.token===token&&live.rev===rev+1&&live.size===size)return {rev:live.rev};
     if((live?.rev??0)!==rev)conflict();
     if(op==='get'){
       if(!live||token!==live.token)conflict();
       check(Number.isSafeInteger(part)&&part>=0&&part<Math.ceil(live.size/partSize));
+      if(cmd.count!==undefined){
+        check(Number.isInteger(cmd.count)&&cmd.count>0&&cmd.count<=4);
+        const count=Math.min(cmd.count,Math.ceil(live.size/partSize)-part);
+        const rows=sql('SELECT part,data FROM studio_parts WHERE owner=? AND id=? AND token=? AND part>=? ORDER BY part LIMIT ?')
+          .all(owner,id,token,part,count);
+        if(rows.length!==count||rows.some((r,i)=>r.part!==i+part))fail(503,'Part unavailable.');
+        return {parts:rows.map(r=>Buffer.from(r.data).toString('base64'))};
+      }
       const row=sql('SELECT data FROM studio_parts WHERE owner=? AND id=? AND token=? AND part=?').get(owner,id,token,part);
       if(!row)fail(503,'Part unavailable.');
       return {data:Buffer.from(row.data).toString('base64')};
     }
     guard(owner);
+    function discardStages(except=''){
+      sql('DELETE FROM studio_parts WHERE owner=? AND id=? AND token<>? AND token IN (SELECT token FROM studio_pending WHERE owner=? AND id=?)').run(owner,id,except,owner,id);
+      sql('DELETE FROM studio_pending WHERE owner=? AND id=?').run(owner,id);
+    }
     const clear=()=>sql('DELETE FROM studio_parts WHERE owner=? AND id=? AND token=?').run(owner,id,live.token);
     if(op==='remove'){
       if(!live||live.token!==token)conflict();
-      transaction(()=>{clear();sql('DELETE FROM studios WHERE owner=? AND id=?').run(owner,id)});
+      transaction(()=>{clear();discardStages();sql('DELETE FROM studios WHERE owner=? AND id=?').run(owner,id)});
       changed();return {removed:true};
     }
     check(Number.isSafeInteger(size)&&size>16&&size<=268435456&&token!==live?.token);
-    const pending=sql('SELECT * FROM studio_pending WHERE owner=?').get(owner);
+    const pending=sql('SELECT * FROM studio_pending WHERE owner=? AND id=? AND token=?').get(owner,id,token);
     const same=pending&&pending.token===token&&pending.id===id&&pending.size===size&&pending.rev===rev;
     function capacity(){
       const mixes=sql('SELECT coalesce(sum(size),0) AS bytes FROM items WHERE owner=?').get(owner).bytes;
-      if(mixes+studioUsage(owner)+size-(live?.size||0)>limit(owner))fail(413,'Account storage limit reached.');
+      const other=sql('SELECT coalesce(sum(size),0) AS n FROM studio_pending WHERE owner=? AND (id<>? OR token<>?)').get(owner,id,token);
+      if(mixes+studioUsage(owner)+other.n+size-(live?.size||0)>limit(owner))fail(413,'Account storage limit reached.');
+      if(!live&&sql('SELECT count(*) AS n FROM studios WHERE owner=?').get(owner).n>=100)fail(413,'Project limit reached.');
     }
     if(op==='begin'){
-      if(same)return {part:pending.part};
+      if(same){
+        sql('UPDATE studio_pending SET touched=? WHERE owner=? AND id=? AND token=?').run(now(),owner,id,token);
+        return {part:pending.part};
+      }
+      if(pending)conflict();
+      if(sql('SELECT count(*) AS n FROM studio_pending WHERE owner=?').get(owner).n>=4)fail(409,'Finish a pending project first.');
       capacity();
-      if(!live&&sql('SELECT count(*) AS n FROM studios WHERE owner=?').get(owner).n>=100)fail(413,'Project limit reached.');
-      transaction(()=>{
-        if(pending)sql('DELETE FROM studio_parts WHERE owner=? AND id=? AND token=?').run(owner,pending.id,pending.token);
-        sql('INSERT OR REPLACE INTO studio_pending VALUES(?,?,?,?,?,0,?)').run(owner,id,token,rev,size,now());
-      });
+      sql('INSERT INTO studio_pending VALUES(?,?,?,?,?,0,?)').run(owner,id,token,rev,size,now());
       return {part:0};
     }
     if(!same)conflict();
     if(op==='part'){
-      if(pending.part!==part)conflict();
+      if(!Number.isSafeInteger(part)||part<0||part>pending.part)conflict();
       const n=Math.min(size-part*partSize,partSize);
       check(n>0&&typeof cmd.data==='string'&&cmd.data.length===4*Math.ceil(n/3));
       const data=Buffer.from(cmd.data,'base64');check(data.length===n&&data.toString('base64')===cmd.data);
+      if(part<pending.part){
+        const prior=sql('SELECT data FROM studio_parts WHERE owner=? AND id=? AND token=? AND part=?').get(owner,id,token,part);
+        if(!prior||!data.equals(prior.data))conflict();
+        return {part:pending.part};
+      }
       transaction(()=>{
         sql('INSERT INTO studio_parts VALUES(?,?,?,?,?)').run(owner,id,token,part,data);
-        sql('UPDATE studio_pending SET part=part+1,touched=? WHERE owner=?').run(now(),owner);
+        sql('UPDATE studio_pending SET part=part+1,touched=? WHERE owner=? AND id=? AND token=?').run(now(),owner,id,token);
       });
       return {part:part+1};
     }
@@ -202,7 +231,7 @@ export function workspace({db,now,quota,content,busy,membership,changed,revoke,l
     transaction(()=>{
       if(live)clear();
       sql('INSERT INTO studios VALUES(?,?,?,?,?) ON CONFLICT(owner,id) DO UPDATE SET token=excluded.token,size=excluded.size,rev=excluded.rev').run(owner,id,rev+1,token,size);
-      sql('DELETE FROM studio_pending WHERE owner=?').run(owner);
+      discardStages(token);
     });
     changed();return {rev:rev+1};
   }

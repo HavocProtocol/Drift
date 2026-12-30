@@ -72,12 +72,14 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
   if(!record||!iw||!ih||n===7||v25.scenes.length||style?.blur||v25.layers.length||v25.atmosphere==='shake')c.clearRect(0,0,w,h);
   const timelineTime=record?t:deck.time/active().speed;
   const camera=v25.layers.find(l=>!l.hide&&l.keys?.camera&&l.start<=timelineTime&&timelineTime<l.end);
-  const zoom=camera?position25(camera,timelineTime).camera/100:1;
-  const shake=v25.atmosphere==='shake'&&!stillMode?.016*Math.sin(t*48)*k:0;
+  const intensity=stillMode?0:(style?.shake28||0)*.00032*k;
+  const zoom=(camera?position25(camera,timelineTime).camera/100:1)*(1+2.4*intensity);
+  const shake=(v25.atmosphere==='shake'&&!stillMode?.016*Math.sin(t*48)*k:0)+intensity*Math.sin(t*46);
+  const shakeY=intensity*.65*Math.sin(t*33+1);
   if(iw&&ih){
     const base=Math.max(w/iw,h/ih),z=stillMode?1:1.035+.015*Math.sin(t*.45)+.026*k+.009*b;
     const W=iw*base*z*zoom,H=ih*base*z*zoom;
-    const left=(w-W)/2+shake*w+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+(stillMode?0:.006*h*Math.cos(t*.43));
+    const left=(w-W)/2+shake*w+(stillMode?0:(Math.min(.009*w,(W-w)/2)*Math.sin(t*.26))),top=(h-H)/2+shakeY*h+(stillMode?0:.006*h*Math.cos(t*.43));
     const filter=style&&(style.brightness!==100||style.blur||style.saturation!==100)?
       'brightness('+style.brightness+'%) saturate('+style.saturation+'%) blur('+(style.blur*Math.min(w,h)/400)+'px)':'none';
     if(record){
@@ -90,7 +92,7 @@ function scenery(c,w,h,t,beat,n,photo,opt,record=false){
     X=left+W*cx;Y=top+H*cy;
   }
   if(v25.scenes.length||v25.cuts.length){
-    c.save();c.translate(w*(.5+shake),h*.5);c.scale(zoom,zoom);c.translate(-w*.5,-h*.5);overlayScene25(c,w,h,timelineTime);c.restore();
+    c.save();c.translate(w*(.5+shake),h*(.5+shakeY));c.scale(zoom,zoom);c.translate(-w*.5,-h*.5);overlayScene25(c,w,h,timelineTime);c.restore();
   }
   if(!stillMode)cinema26(c,w,h,timelineTime,beat,photo);
   if(!stillMode){
@@ -155,7 +157,7 @@ const catNote=new Path2D('M0 0 v-9 l5 1');
 function dance(c,w,h,t,B,record,style){
   const k=B.kick,dir=B.step%2?1:-1,lift=dir*k,s=.6*Math.sin(t*4.6)+lift*.68;
   const compact=!record&&h<165&&w<510;
-  const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780)),ink='#241c40',fur='#fff3ed',pink='#fa9aba',violet='#c8adff';
+  const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780)),ink='#241c40',fur=style?.fur28||'#fff3ed',pink='#fa9aba',violet=style?.hood28||'#c8adff';
   c.save();c.translate(w*(style?.placed?style.dx/100:record||compact?.50:w<510?.702:.575),h*(style?.placed?style.dy/100:record?.93:.91));
   const scale=u*(style?.size??100)/100;
   c.scale(scale,scale);
@@ -179,7 +181,7 @@ function dance(c,w,h,t,B,record,style){
   shape(catHeadband,null,ink,8);shape(catHeadband,null,violet,4);
   shape(catFace,fur);
   for(let d of [-1,1]){
-    oval(d*23,0,5.4,10,'#a181ff');oval(d*24,-1,1.7,5,'#eedcff',null);
+    oval(d*23,0,5.4,10,style?.phones28||'#a181ff');oval(d*24,-1,1.7,5,'#eedcff',null);
     oval(d*14,5,4,2,pink,null);
     if(k>.48||t%5>4.82)shape('M'+(d*9-3)+' 0 q3 -5 6 0',null,ink,2.6);
     else oval(d*9,-.5,2.45,3.6,ink,null);
@@ -213,9 +215,13 @@ async function renderVideo(map,seconds,height,check,progress,vertical=false,outp
 async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSize,track,opt){
   const canvas=document.createElement('canvas'),[W,H]=outputSize||[vertical?height:height*16/9,vertical?height*16/9:height];
   height=Math.max(Math.min(W,H),Math.max(W,H)*9/16);
-  const bounded=compactMemory&&W*H>1920*1080;
+  const pipeline=exports27.pipeline(W,H,opt.renderPolicy);
+  const fps=opt.fps||30,total=Math.ceil(seconds*fps);
+  const config={codec:W*H>2560*1440||height>1440?'avc1.420033':W*H>1920*1080||height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:opt.videoKbps*1000||(height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000),framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
+  if(fps===60)config.codec=height>1440?'avc1.420034':height>1080?'avc1.420033':'avc1.42002a';
+  const selected=!opt.fallback&&format!=='webm'&&await exports27.encoder(config);
   // With a software encoder, keeping frames in RAM avoids a GPU readback per frame.
-  const cpuCanvas=bounded||opt.fallback||hardwareMode==='software'||format==='webm'||(compactMemory&&hardwareMode==='auto');
+  const cpuCanvas=!selected||pipeline.depth===1||(compactMemory&&hardwareMode==='auto'&&opt.renderPolicy!=='fast');
   canvas.width=W;canvas.height=H;const c=canvas.getContext('2d',{alpha:false,willReadFrequently:cpuCanvas});
   const options=motionOptions(),source=$('back').lastElementChild;
   if(track)options.track=track;
@@ -234,8 +240,8 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
       await image.decode();sceneImages.set(n,image);
     }
   }
-  const fps=opt.fps||30,total=Math.ceil(seconds*fps);
   let enc=null,pending=Promise.resolve(),error=null,queueSize=0,packets=0;
+  let staged=0;
   // Annex B packets can be concatenated without re-encoding. Limit outstanding
   // transfers and reuse acknowledged buffers instead of sending a string per frame.
   const blockSize=256*1024, free=[];
@@ -255,16 +261,19 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
   }
   function packet(chunk){
     if(error)return;
-    packets++;
+    // FFmpeg receives an elementary stream at a constant frame rate. Reject
+    // dropped/reordered frames or a segment that starts on a dependent frame.
+    if(Math.abs(chunk.timestamp-Math.round(packets*1e6/fps))>1000||
+      (packets%(8*fps)===0&&chunk.type!=='key')){
+      error=Object.assign(Error('Encoder returned an invalid frame sequence.'),{driftEncoder:true});return;
+    }
+    packets++;staged+=chunk.byteLength;
     if(block && used+chunk.byteLength>block.length)flushBlock();
     if(!block)block=chunk.byteLength>blockSize?new Uint8Array(chunk.byteLength):free.pop()||new Uint8Array(blockSize);
     chunk.copyTo(block.subarray(used,used+chunk.byteLength));
     used+=chunk.byteLength;
     if(used===block.length)flushBlock();
   }
-  const config={codec:W*H>2560*1440||height>1440?'avc1.420033':W*H>1920*1080||height>1080?'avc1.420032':'avc1.420028',width:W,height:H,bitrate:opt.videoKbps*1000||(height>=2160?35000000:height>=1440?18000000:height===1080?9500000:5500000),framerate:fps,avc:{format:'annexb'},latencyMode:'realtime'};
-  if(fps===60)config.codec=height>1440?'avc1.420034':height>1080?'avc1.420033':'avc1.42002a';
-  const selected=!opt.fallback&&format!=='webm'&&await exports27.encoder(config);
   if(selected){
     try{
       enc=new VideoEncoder({error:e=>error=Object.assign(Error(e.message),{driftEncoder:true}),output:packet});enc.configure(selected);
@@ -273,7 +282,13 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
   renderStats.encoder=enc?(selected.hardwareAcceleration==='prefer-hardware'?'H.264 · hardware preferred':'H.264 · WebCodecs'):'FFmpeg · software';
   async function drain(end){
     if(!enc)return;
-    try{await enc.flush()}catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
+    let timer;
+    try{
+      await Promise.race([enc.flush(),new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(Error('Encoder did not finish.')),30000);
+      })]);
+    }catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
+    finally{clearTimeout(timer)}
     flushBlock();await pending;
     if(error)throw error;
     if(packets!==end)throw Object.assign(Error('Encoder skipped video frames.'),{driftEncoder:true});
@@ -290,6 +305,8 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
     }
     // Everything uses absolute frame indices, including the beat map, lyrics,
     // GIF loop, movie seek and composited scene timestamps after a restart.
+    const started=performance.now();
+    let lastStats=0;
     for(let i=start;i<total;i++){
       check();if(error)throw error;
       if(runningJob)await runningJob.step(check);
@@ -316,9 +333,11 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
         try{enc.encode(item,{keyFrame:i%(2*fps)===0})}
         catch(e){throw Object.assign(Error(e.message),{driftEncoder:true})}
         finally{item.close()}
-        if(queueSize>=2)await pending;
-        while(enc.encodeQueueSize>(bounded?1:3)){
+        if(queueSize>=pipeline.writes)await pending;
+        const queuedAt=performance.now();
+        while(enc.encodeQueueSize>pipeline.depth){
           check();if(error)throw error;
+          if(performance.now()-queuedAt>30000)throw Object.assign(Error('Encoder stopped responding.'),{driftEncoder:true});
           if(!('ondequeue' in enc)){await new Promise(r=>setTimeout(r,4));continue}
           await new Promise(resolve=>{
             const wake=()=>{clearTimeout(timeout);enc.removeEventListener('dequeue',wake);resolve()};
@@ -329,9 +348,20 @@ async function encodeVisuals(map,seconds,height,check,progress,vertical,outputSi
       }else{
         const jpeg=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',.9));
         if(!jpeg)throw Error('Video frame too large for this device. Choose a lower resolution.');
+        staged+=jpeg.size;
         await sendMedia('frame',new Uint8Array(await jpeg.arrayBuffer()),'mjpeg');
       }
       if(i%6===0)progress(i/total);
+      if(runningJob&&i%6===0&&performance.now()-lastStats>=1000){
+        lastStats=performance.now();
+        runningJob.rendering?.(pipeline.label,i-start+1,lastStats-started,staged);
+      }
+      if(runningJob&&native&&(i+1-start)%(fps*4)===0){
+        const free=await request('freeSpace');
+        const reserve=estimateBytes(format,opt,seconds)+20*1048576;
+        if(typeof free==='number'&&free>0&&free<reserve)
+          throw Error('Temporary storage is low. Free space and retry this export.');
+      }
       if(opt.checkpoint&&((i+1)%interval===0||i+1===total)){
         await drain(i+1);check();
         await request('saveFrames',{endFrame:i+1});

@@ -16,6 +16,43 @@ final class Home {
     final Account account;
     final String origin;
     volatile String credential;
+    private volatile HttpsURLConnection libraryRequest;
+    private android.net.ConnectivityManager.NetworkCallback networkWatch;
+    void interruptTransfer(){
+        final HttpsURLConnection current=libraryRequest;
+        if(current!=null)new Thread(()->{
+            try{current.disconnect();}catch(RuntimeException ignored){}
+        },"Close interrupted library transfer").start();
+    }
+    void watchNetwork(){
+        android.net.ConnectivityManager manager=account.context.getSystemService(android.net.ConnectivityManager.class);
+        networkWatch=new android.net.ConnectivityManager.NetworkCallback(){
+            private android.net.Network route=manager.getActiveNetwork();
+            private void notifyApp(){
+                interruptTransfer();
+                Main app=account.app;
+                app.runOnUiThread(()->{
+                    if(app.isDestroyed()||app.isFinishing()||account.owner==null)return;
+                    app.web.evaluateJavascript("window.driftNetworkChanged?.()",null);
+                    if(!app.resumed&&credential!=null)LibraryJob.later(app);
+                });
+            }
+            @Override public void onAvailable(android.net.Network network){
+                if(!network.equals(route)){route=network;notifyApp();}
+            }
+            @Override public void onLost(android.net.Network network){
+                if(network.equals(route)){route=null;notifyApp();}
+            }
+        };
+        try{manager.registerDefaultNetworkCallback(networkWatch);}
+        catch(RuntimeException ignored){networkWatch=null;} // WebView reconnect and scheduled checks remain active.
+    }
+    void stopWatching(){
+        if(networkWatch==null)return;
+        try{account.context.getSystemService(android.net.ConnectivityManager.class).unregisterNetworkCallback(networkWatch);}
+        catch(IllegalArgumentException ignored){}
+        networkWatch=null;
+    }
     private String session;
     private long expires;
     private final HashMap<File,String> checked=new HashMap<>();
@@ -100,6 +137,7 @@ final class Home {
     JSONObject workspace(String data,String device)throws Exception{
         boolean studio=data.startsWith("#");
         if(!device.matches("[a-f0-9]{32}")||data.length()>(studio?264001:6000))throw new IOException("Invalid action.");
+        if(studio&&!data.startsWith("#{\"op\":\"hub\""))requireNetwork();
         android.content.SharedPreferences prefs=account.context.getSharedPreferences("drift-device",0);
         if(!device.equals(prefs.getString("id","")))prefs.edit().putString("id",device).apply();
         run(false);
@@ -174,7 +212,7 @@ final class Home {
         }
         void finish(JSONObject row)throws Exception{
             row.put("state","complete").put("done",row.getLong("size")).put("updated",System.currentTimeMillis())
-                .put("retry",0).put("attempts",0).remove("error");
+                .put("retry",0).put("network",false).remove("error");
         }
         void failed(JSONObject row,String reason)throws Exception{
             long now=System.currentTimeMillis();
@@ -194,8 +232,17 @@ final class Home {
             File flag=new File(dir,".wifi-only");
             if(m.getBoolean("enabled"))Files.write(flag.toPath(),new byte[]{1});else Files.deleteIfExists(flag.toPath());
             LibraryJob.schedule(account.context);
-        }else if("prepare".equals(action)){
+        }else if("prepare".equals(action)||"reconnect".equals(action)){
             boolean changed=false;
+            for(java.util.Iterator<String> it=journal.rows.keys();it.hasNext();){
+                String name=it.next();
+                JSONObject row=journal.rows.getJSONObject(name);
+                if("active".equals(row.optString("state"))&&Account.valid(name)){
+                    if(!row.optBoolean("upload"))row.put("done",Math.min(row.optLong("size"),new File(dir,name+".download").length()));
+                    row.put("state","waiting").put("retry",0).put("error","Interrupted. Will resume automatically.");changed=true;
+                }
+                if("reconnect".equals(action)&&row.optBoolean("network")&&row.optLong("retry")>0){row.put("retry",0);changed=true;}
+            }
             JSONArray records=account.list(dir);
             for(int i=0;i<records.length();i++){
                 JSONObject rec=records.getJSONObject(i);
@@ -232,7 +279,7 @@ final class Home {
             journal.save();
         }
         if(!owner.equals(account.owner))throw new IOException("Signed out.");
-        return new JSONObject().put("wifi",wifiOnly(account)).put("paused",paused()).put("rows",Journal.values(journal.rows))
+        return new JSONObject().put("wifi",wifiOnly(account)).put("paused",paused()).put("lastMedia",journal.data.optLong("lastMedia")).put("rows",Journal.values(journal.rows))
             .put("online",Journal.values(journal.online)).put("restoring",journal.restoring.names()).put("copy",copy);
     }
     void progress(InputStream in,OutputStream out,long start,long end,JSONObject row,Journal journal)throws Exception{
@@ -280,7 +327,8 @@ final class Home {
         int sent=0,received=0;
         requireNetwork();
         Journal journal=new Journal(dir);
-        JSONObject index=json(request("items","GET",token));
+        JSONObject index;
+        try{index=json(libraryRequest=request("items","GET",token));}finally{libraryRequest=null;}
         JSONArray gone=index.optJSONArray("deleted");
         HashSet<String> removed=new HashSet<>();
         boolean dirty=false;
@@ -346,7 +394,7 @@ final class Home {
             JSONObject row=journal.rows.getJSONObject(name);
             long size=rec.getLong("size"),now=System.currentTimeMillis(),retry=row.optLong("retry");
             if(retry>now&&retry<=now+300000L)continue;
-            row.put("state","active").put("updated",now).put("retry",0).remove("error");
+            row.put("state","active").put("updated",now).put("retry",0).put("network",false).remove("error");
             journal.save();
             try{
                 if(row.getBoolean("upload")){
@@ -360,14 +408,14 @@ final class Home {
                         long done=p.optLong("done");
                         if(name.equals(p.optString("file"))&&size==p.optLong("size")&&digest.equals(p.optString("sha256"))&&done>0&&done<size)offset=done;
                     }
-                    row.put("done",offset);
+                    row.put("done",offset).put("resumed",offset);
                     String source=modern&&offset==0?sources.get(digest+format):null;
                     try(FileInputStream in=new FileInputStream(file)){
                         in.getChannel().position(offset);
                         while(offset<size){
                             requireNetwork();
                             long count=source!=null?0:Math.min(size-offset,modern?4194304L:size);
-                            HttpsURLConnection c=request("items/"+name,"PUT",token);
+                            HttpsURLConnection c=libraryRequest=request("items/"+name,"PUT",token);
                             try{
                                 c.setDoOutput(true);c.setFixedLengthStreamingMode(count);
                                 c.setRequestProperty("Content-Type","application/octet-stream");
@@ -397,17 +445,17 @@ final class Home {
                     File existingCopy=copies.get(digest+format);
                     long start=tmp.length();
                     if(start>size){Files.delete(tmp.toPath());start=0;}
-                    row.put("done",start);
+                    row.put("done",start).put("resumed",start);
                     if(size-start+16777216L>dir.getUsableSpace()){
                         journal.failed(row,"Not enough storage on this device.");continue;
                     }
                     if(start==0&&existingCopy!=null)Files.copy(existingCopy.toPath(),tmp.toPath(),java.nio.file.StandardCopyOption.REPLACE_EXISTING);
                     else if(start<size){
-                        HttpsURLConnection c=request("items/"+name,"GET",token);
+                        HttpsURLConnection c=libraryRequest=request("items/"+name,"GET",token);
                         try{
                             if(start>0&&index.optInt("transferVersion")>=1)c.setRequestProperty("Range","bytes="+start+"-");
                             int status=check(c);
-                            if(status==200)start=0;
+                            if(status==200){start=0;row.put("done",0).put("resumed",0);}
                             else if(status!=206||!("bytes "+start+"-"+(size-1)+"/"+size).equals(c.getHeaderField("Content-Range")))
                                 throw new IOException("Invalid transfer range.");
                             if(c.getContentLengthLong()!=size-start)throw new IOException("Size mismatch.");
@@ -432,10 +480,17 @@ final class Home {
                 if("Drift Home storage or file limit reached.".equals(reason)||"Another transfer or a conflicting recording prevented sync.".equals(reason)){
                     journal.failed(row,reason);continue;
                 }
-                journal.failed(row,paused()?"Waiting for Wi-Fi.":"Transfer interrupted. Check storage and connection.");
+                row.put("network",true);
+                journal.failed(row,paused()?"Waiting for Wi-Fi.":e instanceof Unauthorized?"Renewing your sign-in.":
+                    e instanceof SocketTimeoutException?"Connection timed out.":"Transfer interrupted. Check storage and connection.");
                 throw e;
-            }finally{journal.save();}
+            }finally{libraryRequest=null;journal.save();}
         }
+        boolean complete=true;
+        for(java.util.Iterator<String> it=journal.rows.keys();it.hasNext();){
+            if(!"complete".equals(journal.rows.getJSONObject(it.next()).optString("state"))){complete=false;break;}
+        }
+        if(complete&&owner.equals(account.owner)){journal.data.put("lastMedia",System.currentTimeMillis());journal.save();}
         return "Synced · "+received+" received · "+sent+" sent";
     }
 }

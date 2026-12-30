@@ -8,7 +8,7 @@
 .queue27 label input { accent-color:var(--accent); width:18px; height:18px }
 .queue27 button { padding:6px 8px; font-size:13px }
 .queue27 [data-run] { margin-left:auto }
-#resumed27:empty { display:none }
+#resumed27:empty, #encode28:empty { display:none }
 #exportPill27:not([hidden]) {
   position:fixed; z-index:30; bottom:max(18px,env(safe-area-inset-bottom)); left:50%; transform:translateX(-50%);
   width:max-content; max-width:calc(100vw - 32px); color:#25193d; font-size:13px; font-weight:700;
@@ -17,6 +17,8 @@
 }
 .exporting27 header>button, .exporting27 #page .pick, .exporting27 .pageHead button { opacity:.48; cursor:default }
 .exporting27 #page { padding-bottom:80px }
+.recover28 { padding:14px; background:#b899ff12; border:1px solid #b899ff36; border-radius:14px; margin-bottom:14px }
+.export28 .row input[type=checkbox] { width:19px; height:19px; accent-color:var(--accent) }
 @media(max-width:820px) {
   #exportPill27:not([hidden]) { bottom:calc(84px + env(safe-area-inset-bottom)); padding:10px 14px }
 }

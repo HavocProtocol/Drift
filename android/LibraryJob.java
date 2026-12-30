@@ -11,6 +11,7 @@ public final class LibraryJob extends JobService {
     static volatile Main activity;
     private static final int PERIODIC=22001, RETRY=22002;
     private final ConcurrentMap<Integer,FutureTask<Void>> running=new ConcurrentHashMap<>();
+    private final ConcurrentMap<Integer,Home> transferring=new ConcurrentHashMap<>();
     private static JobInfo.Builder network(Context context,int id){
         JobInfo.Builder job=new JobInfo.Builder(id,new ComponentName(context,LibraryJob.class));
         Main current=activity;
@@ -42,12 +43,14 @@ public final class LibraryJob extends JobService {
             Account a=current==null?new Account(this):current.account;
             try{
                 if(a!=null&&a.restore()!=null&&a.home.origin!=null&&(current==null||!current.resumed)){
+                    transferring.put(p.getJobId(),a.home);
                     a.home.run(true);
                     if(current!=null)current.runOnUiThread(()->{if(!current.isDestroyed())current.web.evaluateJavascript("window.driftResume?.()",null);});
                 }
             }catch(Home.Removed removed){try{a.logout();}catch(Exception ignored){}}
             catch(Exception offline){retry=p.getJobId()==RETRY;}
             finally{
+                if(a!=null)transferring.remove(p.getJobId(),a.home);
                 running.remove(p.getJobId());
                 if(!Thread.currentThread().isInterrupted())jobFinished(p,retry);
             }
@@ -59,6 +62,8 @@ public final class LibraryJob extends JobService {
     @Override public boolean onStopJob(JobParameters p){
         Future<?> work=running.remove(p.getJobId());
         if(work!=null)work.cancel(true);
+        Home home=transferring.remove(p.getJobId());
+        if(home!=null)home.interruptTransfer();
         return true;
     }
 }

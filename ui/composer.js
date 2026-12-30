@@ -4,7 +4,7 @@
 const v25={cuts:[],atmosphere:'none',layers:[],lyrics:[],style:'none',scenes:[],period:6,fade:1,lyricY:80,lyricSize:5,lyricColor:'#f5b5ef',lyricFont:'Manrope',karaoke:true,wordHighlight:false};
 const sceneImages=new Map();
 const layerKinds={text:'Text',image:'Image',vinyl:'Vinyl',tape:'Cassette'};
-const style25={none:'Off',rings:'Frequency rings',mirror:'Mirror',neon:'Neon wave',scope:'Oscilloscope',pulse:'Radial sparks',water:'Liquid',grid:'Pulse grid',stars:'Starfield'};
+const style25={none:'Off',rings:'Frequency rings',mirror:'Mirror',neon:'Neon wave',scope:'Oscilloscope',pulse:'Radial sparks',water:'Liquid',grid:'Pulse grid',stars:'Starfield',ribbon:'Silk waves',helix:'Double helix',halo:'Prism halo'};
 const typefaces={Inter:'Inter',Manrope:'Manrope',serif:'Serif',monospace:'Monospace',cursive:'Cursive'};
 let subtitleSource25='';
 // Enhanced LRC uses inline timestamps for the following word or syllable.
@@ -101,7 +101,9 @@ function spectral25(c,w,h,t,b){
   c.save();c.lineCap='round';c.lineWidth=unit*.004;c.strokeStyle=c.fillStyle=look.accent;
   c.translate(w/2,h/2);
   const style=v25.style;
-  if(style==='stars'||style==='pulse'){
+  if(['ribbon','helix','halo'].includes(style)){
+    cinema28.spectrum(c,w,h,t,b,style,amp);
+  }else if(style==='stars'||style==='pulse'){
     for(let i=0;i<115;i++){
       const radius=(.06+frac(t*.18+seed(i))**2*.9)*unit*(1+b.kick*.15);
       const x=Math.sin(i*31.1),y=Math.cos(i*31.1);
@@ -198,6 +200,9 @@ function drawLayers25(c,w,h,t,b){
     const size=u*v25.lyricSize/100,progress=clamp((t-cue.start)/(cue.end-cue.start),0,1);
     c.save();c.translate(w/2,h*v25.lyricY/100);c.font='800 '+size+'px '+(Object.hasOwn(typefaces,v25.lyricFont)?v25.lyricFont:'Manrope');c.textAlign='center';c.textBaseline='middle';
     const intro=clamp((t-cue.start)*4,0,1);
+    if(cue.animation==='slide')c.translate(-w*.25*(1-ease26(intro,'out')),0);
+    if(cue.animation==='pulse'){const scale=1+.09*b.kick;c.scale(scale,scale)}
+    if(cue.animation==='float')c.translate(0,size*.24*Math.sin(progress*Math.PI*2));
     if(cue.animation==='rise')c.translate(0,size*(1-intro));
     if(cue.animation==='pop'){const scale=.7+.3*ease26(intro,'spring');c.scale(scale,scale)}
     if(cue.animation==='glow'){c.shadowColor=cue.color||v25.lyricColor;c.shadowBlur=.35*size}
@@ -206,6 +211,9 @@ function drawLayers25(c,w,h,t,b){
       c.strokeText(cue.translation,0,1.65*size,w*1.3);c.fillText(cue.translation,0,1.65*size,w*1.3);c.restore();
     }
     const measured=c.measureText(cue.text).width,wide=Math.min(w*.9,measured);
+    if(cue.animation==='type'){
+      c.beginPath();c.rect(-wide/2-size*.1,-size,(wide+size*.2)*Math.min(1,progress*1.65),size*2);c.clip();
+    }
     c.fillStyle='#fff';c.lineWidth=size*.1;c.strokeStyle='#140e26';
     c.globalAlpha=Math.min(1,(t-cue.start)*8,(cue.end-t)*8);c.strokeText(cue.text,0,0,wide);c.fillText(cue.text,0,0,wide);
     if(v25.karaoke){
@@ -244,6 +252,7 @@ function videoCreator25(){
     '<input type="range" aria-label="Video position" step=".01" min="0" max="'+length+'" value="'+now+'" id="movieHead">'+
     '<div class="creatorGrid"><button id="playCreator" class="secondary">Play</button>'+select25('aspect','Preview',{wide:'16:9',portrait:'9:16',square:'1:1'},'wide')+
     select25('spectrum25','Extra visualizer',style25,v25.style)+'<button id="poster25" class="secondary">Save thumbnail</button></div>'+
+    cinema28.fields()+
     '<p class="hint">Drag the selected layer on the preview. Choose the matching size under Export. Times follow the processed track.</p>'+
     buttons25({type25:'Add text',logo25:'Add image',...(coverArt?{cover25:'Album art'}:{}),vinyl25:'Vinyl',tape25:'Cassette',font25:'Load font'})+
     movieTools26()+'<div id="layerControls"></div>'+
@@ -266,6 +275,7 @@ function videoCreator25(){
     if(!cv.isConnected||!dialog.open||!source)return;
     const point=beatMap?.sample(Math.min(deck.length,now*active().speed))||still;
     scenery(c,cv.width,cv.height,now,point,visual,source,motionOptions(),true);
+    if($('cover28')?.open&&!deck.playing)cinema28.poster(cv);
     if($('safe26').checked){
       c.save();c.lineWidth=1.5;c.strokeStyle='#ffffffa6';c.setLineDash([6,6]);c.strokeRect(cv.width*.08,cv.height*.08,cv.width*.84,cv.height*.84);
       c.beginPath();c.moveTo(0,cv.height/2);c.lineTo(cv.width,cv.height/2);c.moveTo(cv.width/2,0);c.lineTo(cv.width/2,cv.height);c.stroke();c.restore();
@@ -429,7 +439,10 @@ function videoCreator25(){
   $('useText25').onclick=applyText;
   $('poster25').onclick=async()=>{
     try{
-      paint();const url=cv.toDataURL('image/jpeg',.95);
+      stop();
+      scenery(c,cv.width,cv.height,now,beatMap?.sample(now*active().speed)||still,visual,source,motionOptions(),true);
+      const url=cinema28.poster(cv).toDataURL('image/jpeg',.94);
+      paint();
       if(native){if(await request('thumbnail',{data:url.split(',')[1]}))issue('Thumbnail saved.')}
       else{const a=document.createElement('a');a.href=url;a.download='Drift.jpg';a.click()}
     }catch(e){issue(e.message)}
@@ -630,6 +643,7 @@ function videoCreator25(){
     try{await projects26.send(new Blob([captions26(kind)],{type:'text/plain'}),kind)}catch(err){issue(err.message)}
   };
   zoom26($('scroll26'),film,$('zoom26'),$('movieHead'),$('wide26'));
+  cinema28.bind(save,paint,stop,issue);
   history=copyDesign();timeline();
   panel();playlist();paint();
 }

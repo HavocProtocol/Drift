@@ -57,6 +57,11 @@ export function features({db,work,now,changed,content,budget}){
   const q=s=>db.prepare(s),fk='TEXT REFERENCES accounts(owner) ON DELETE CASCADE';
   db.exec([
     'activity(owner '+fk+',date INTEGER,platform TEXT,version TEXT,seen INTEGER,PRIMARY KEY(owner,date,platform))',
+    'account_space(owner '+fk+',date INTEGER,bytes INTEGER,PRIMARY KEY(owner,date))',
+    'operator_log(seq INTEGER PRIMARY KEY,at INTEGER,action TEXT)',
+    'community_blocks(id TEXT PRIMARY KEY,actor '+fk+',target '+fk+',label TEXT,at INTEGER,UNIQUE(actor,target))',
+    'community_reports(id TEXT PRIMARY KEY,actor '+fk+',post TEXT REFERENCES posts(id) ON DELETE SET NULL,note TEXT REFERENCES feedback(id) ON DELETE SET NULL,subject TEXT,reason TEXT,detail TEXT,at INTEGER,status TEXT)',
+    'recent_likes(owner TEXT,id TEXT,kind TEXT,at INTEGER,PRIMARY KEY(owner,id,kind),FOREIGN KEY(owner,id,kind) REFERENCES reactions(owner,id,kind) ON DELETE CASCADE)',
     'daily(date INTEGER PRIMARY KEY,bytes INTEGER)',
     'failures(date INTEGER,code INTEGER,n INTEGER,PRIMARY KEY(date,code))',
     'preferences(owner '+fk+' PRIMARY KEY,rev INTEGER DEFAULT 0,prefs TEXT,avatar TEXT,banner TEXT)',
@@ -72,6 +77,11 @@ export function features({db,work,now,changed,content,budget}){
   ].map(t=>'CREATE TABLE IF NOT EXISTS '+t+';').join(''));
   db.exec('CREATE INDEX IF NOT EXISTS feedback_target ON feedback(host,project,mix);'+
     'CREATE INDEX IF NOT EXISTS feedback_mix ON feedback(mix,done);'+
+    'CREATE INDEX IF NOT EXISTS recently_liked ON recent_likes(id,at);'+
+    'CREATE INDEX IF NOT EXISTS submitted_reports ON community_reports(actor,at);'+
+    'CREATE INDEX IF NOT EXISTS sampled_space ON account_space(date);'+
+    'CREATE INDEX IF NOT EXISTS reported_note ON community_reports(note);'+
+    'CREATE INDEX IF NOT EXISTS reported_post ON community_reports(post);'+
     'CREATE INDEX IF NOT EXISTS moderation_creator ON moderation(owner,seq);'+
     'CREATE INDEX IF NOT EXISTS reaction_totals ON reactions(id,kind);');
   const config=()=>JSON.parse(q("SELECT value FROM config WHERE name='operations'").get()?.value||'{}');
@@ -95,17 +105,31 @@ export function features({db,work,now,changed,content,budget}){
     });
     return true;
   }
+  const accountStorage='SELECT owner,?,coalesce((SELECT sum(size) FROM items i WHERE i.owner=a.owner),0)+'+
+    'coalesce((SELECT sum(size) FROM studios s WHERE s.owner=a.owner),0) FROM accounts a ';
   function login(owner){
     q("INSERT OR IGNORE INTO activity VALUES(?,?,'Login','',?)").run(owner,today(),now());
+    q('INSERT OR IGNORE INTO account_space '+accountStorage+' WHERE a.owner=?').run(today(),owner);
   }
   function sample(){
-    const bytes=q('SELECT coalesce((SELECT sum(size) FROM items),0)+coalesce((SELECT sum(size) FROM studios),0) AS n').get().n;
-    q('INSERT OR REPLACE INTO daily VALUES(?,?)').run(today(),bytes);
-    for(const table of ['activity','daily','failures'])q('DELETE FROM '+table+' WHERE date<?').run(today()-89*day);
+    const date=today();
+    q('INSERT INTO account_space '+accountStorage+'WHERE true '+
+      'ON CONFLICT(owner,date) DO UPDATE SET bytes=excluded.bytes WHERE bytes!=excluded.bytes').run(date);
+    q('INSERT OR REPLACE INTO daily SELECT ?,coalesce(sum(bytes),0) FROM account_space WHERE date=?').run(date,date);
+    for(const table of ['activity','daily','failures','account_space'])q('DELETE FROM '+table+' WHERE date<?').run(date-89*day);
+    for(const table of ['operator_log','community_reports'])q('DELETE FROM '+table+' WHERE at<?').run(now()-30*day);
+    q('DELETE FROM recent_likes WHERE at<?').run(now()-7*day);
     q('DELETE FROM partners WHERE guest IS NULL AND expires<=?').run(now());
   }
   sample();
   let cpu=process.cpuUsage(),at=process.hrtime.bigint(),percent=0;
+  const growth=owner=>q('SELECT date,bytes FROM account_space WHERE owner=? AND date>=? ORDER BY date').all(owner,today()-89*day);
+  // Only constant action descriptions from the authenticated listener belong
+  // here. Keep account data, operator input and credentials out of this log.
+  function adminEvent(action){
+    q('INSERT INTO operator_log(at,action) VALUES(?,?)').run(now(),action);
+    q('DELETE FROM operator_log WHERE seq <= (SELECT max(seq)-1000 FROM operator_log)').run();
+  }
   function operations(){
     const elapsed=Number(process.hrtime.bigint()-at)/1000;
     if(elapsed>500000){
@@ -116,6 +140,12 @@ export function features({db,work,now,changed,content,budget}){
       active:q('SELECT count(*) n FROM accounts WHERE seen>=?').get(now()-day).n,
       monthly:q('SELECT count(DISTINCT owner) n FROM activity WHERE date>=?').get(today()-29*day).n,
       daily:q('SELECT date,count(DISTINCT owner) n FROM activity GROUP BY date ORDER BY date').all(),
+      weekly:q("SELECT unixepoch(date/1000,'unixepoch','-6 days','weekday 1')*1000 AS period,count(DISTINCT owner) n FROM activity GROUP BY period ORDER BY period").all().map(({period,n})=>({date:period,n})),
+      months:q("SELECT unixepoch(date/1000,'unixepoch','start of month')*1000 AS period,count(DISTINCT owner) n FROM activity GROUP BY period ORDER BY period").all().map(({period,n})=>({date:period,n})),
+      admin:q('SELECT at,action FROM operator_log WHERE at>=? ORDER BY seq DESC LIMIT 100').all(now()-30*day),
+      reports:q("SELECT r.id,r.subject,r.reason,r.detail,r.at,r.post,p.name,CASE WHEN r.subject='reply' THEN f.reply ELSE f.message END AS excerpt "+
+        "FROM community_reports r LEFT JOIN posts p ON r.post=p.id LEFT JOIN feedback f ON r.note=f.id "+
+        "WHERE r.status='pending' AND (p.id IS NOT NULL OR f.id IS NOT NULL) AND r.at>=? ORDER BY r.at LIMIT 100").all(now()-30*day),
       signups:q('SELECT cast(joined/86400000 AS integer)*86400000 date,count(*) n FROM accounts WHERE joined>=? GROUP BY date ORDER BY date').all(today()-89*day),
       platforms:q('SELECT platform,version,count(DISTINCT owner) n FROM activity WHERE platform!=\'Login\' AND date>=? GROUP BY platform,version ORDER BY n DESC LIMIT 40').all(today()-29*day),
       growth:q('SELECT * FROM daily ORDER BY date').all(),
@@ -140,13 +170,22 @@ export function features({db,work,now,changed,content,budget}){
   function manage(cmd){
     if(cmd?.op==='settings'){
       q("INSERT OR REPLACE INTO config VALUES('operations',?)").run(JSON.stringify({maintenance:cmd.maintenance===true,message:label(cmd.message,300)}));
+    }else if(['deleteNote','dismissNote'].includes(cmd?.op)){
+      check(typeof cmd.id==='string');
+      const r=q("SELECT note,subject FROM community_reports WHERE id=? AND note IS NOT NULL AND status='pending'").get(cmd.id);check(r,404);
+      q("UPDATE community_reports SET status='reviewed' WHERE note=? AND subject=?").run(r.note,r.subject);
+      if(cmd.op==='deleteNote'){
+        if(r.subject==='reply')q('UPDATE feedback SET reply=NULL WHERE id=?').run(r.note);
+        else q('DELETE FROM feedback WHERE id=?').run(r.note);
+      }
     }else{
       check(typeof cmd?.id==='string');
       const p=q('SELECT * FROM posts WHERE id=?').get(cmd?.id||'');check(p,404);
       const reason=label(cmd.reason||'',160);
+      check(['approve','remove'].includes(cmd.op));
+      q("UPDATE community_reports SET status='reviewed' WHERE post=?").run(p.id);
       if(cmd.op==='remove')remove(p,'removed',reason);
       else{
-        check(cmd.op==='approve');
         record(p,p.status==='live'?'reviewed':'approved',reason);
         q("UPDATE posts SET status='live' WHERE id=?").run(p.id);
         q('DELETE FROM flags WHERE id=?').run(p.id);
@@ -155,19 +194,63 @@ export function features({db,work,now,changed,content,budget}){
     changed();return {ok:true};
   }
   const publicRows=" FROM posts p JOIN posts a ON p.owner=a.owner AND a.kind='profile' AND a.status='live' LEFT JOIN controls c ON c.owner=p.owner WHERE p.status='live' AND coalesce(c.suspended,0)=0";
-  function feed(owner='',id='',creator=''){
+  const apart=(a,b)=>!!q('SELECT 1 FROM community_blocks WHERE (actor=? AND target=?) OR (target=? AND actor=?)').get(a,b,a,b);
+  // Bind the viewer on both sides. Anonymous pages remain public, while the
+  // signed-in feed and direct lookups enforce the same visibility rules.
+  const excluded='NOT EXISTS(SELECT 1 FROM community_blocks WHERE (actor=? AND target=p.owner) OR (target=? AND actor=p.owner))';
+  function postsFor(owner='',id='',creator='',sort=''){
+    const trend=sort==='trending',creators=sort==='creators';
     const rows=q("SELECT p.id,p.kind,p.name,p.value,a.name author,a.id creator,(SELECT count(*) FROM reactions WHERE id=p.id AND kind='like') likes,"+
-      "(SELECT count(*) FROM reactions WHERE id=a.id AND kind='follow') followers"+publicRows+
-      (id?' AND p.id=?':" AND p.kind!='mix'"+(creator?' AND a.id=?':''))+" ORDER BY p.created DESC LIMIT 200").all(...(id||creator?[id||creator]:[]));
-    const posts=rows.map(({value,...p})=>({...p,...JSON.parse(value)}));
+      "(SELECT count(*) FROM reactions WHERE id=a.id AND kind='follow') followers,"+
+      "(SELECT count(*) FROM recent_likes WHERE id=p.id AND at>=?) recentLikes"+publicRows+
+      (id?' AND p.id=?':" AND p.kind!='mix'"+(creator?' AND a.id=?':''))+(owner?' AND '+excluded:'')+
+      (trend?" AND recentLikes>0 ORDER BY recentLikes DESC,":creators?" AND p.kind='profile' ORDER BY followers DESC,":" ORDER BY ")+
+      ' p.created DESC,p.id LIMIT 200').all(now()-7*day,...(id||creator?[id||creator]:[]),...(owner?[owner,owner]:[]));
+    return rows.map(({value,...p})=>({...p,...JSON.parse(value)}));
+  }
+  function safety(owner){
+    return {
+      blocks:q('SELECT id,label,at FROM community_blocks WHERE actor=? ORDER BY at DESC').all(owner),
+      reports:q("SELECT subject,reason,detail,at,CASE WHEN status='pending' AND post IS NULL AND note IS NULL THEN 'unavailable' ELSE status END status "+
+        "FROM community_reports WHERE actor=? AND at>=? ORDER BY at DESC LIMIT 100").all(owner,now()-30*day)
+    };
+  }
+  function feed(owner='',id='',sort=''){
+    const posts=postsFor(owner,id,'',sort);
     if(!owner)return {posts};
-    return {posts,mine:q('SELECT name,id,status,kind,created,(SELECT count(*) FROM feedback WHERE mix=p.id AND done=0) pendingNotes FROM posts p WHERE owner=? ORDER BY created DESC').all(owner),
+    return {posts,...safety(owner),mine:q('SELECT name,id,status,kind,created,(SELECT count(*) FROM feedback WHERE mix=p.id AND done=0) pendingNotes FROM posts p WHERE owner=? ORDER BY created DESC').all(owner),
       history:history(owner),reactions:q('SELECT id,kind FROM reactions WHERE owner=?').all(owner)};
   }
-  function creatorPage(id){
+  function creatorPage(id,owner=''){
     check(id);
-    const profile=feed('',id).posts[0];check(profile?.kind==='profile',404);
-    return {profile,posts:feed('','',id).posts.filter(p=>p.kind!=='profile')};
+    const profile=postsFor(owner,id)[0];check(profile?.kind==='profile',404);
+    return {profile,posts:postsFor(owner,'',id).filter(p=>p.kind!=='profile')};
+  }
+  function block(actor,target,name){
+    check(actor!==target);
+    check(q('SELECT count(*) n FROM community_blocks WHERE actor=?').get(actor).n<500,429);
+    db.exec('BEGIN IMMEDIATE');
+    try{
+      q('INSERT OR IGNORE INTO community_blocks VALUES(?,?,?,?,?)').run(uid(),actor,target,name,now());
+      q('DELETE FROM partners WHERE (guest=? AND owner=?) OR (guest=? AND owner=?)').run(actor,target,target,actor);
+      for(const [from,to] of [[actor,target],[target,actor]]){
+        q('DELETE FROM reactions WHERE owner=? AND id IN(SELECT id FROM posts WHERE owner=?)').run(from,to);
+        q('DELETE FROM feedback WHERE mix IS NOT NULL AND host=? AND author=?').run(from,to);
+      }
+      db.exec('COMMIT');
+    }catch(e){db.exec('ROLLBACK');throw e}
+    changed();return {ok:true};
+  }
+  function submitReport(actor,c,post,note,subject){
+    check(reports.includes(c.reason));
+    const detail=label(c.detail||'',240);
+    if(q("SELECT 1 FROM community_reports WHERE actor=? AND post IS ? AND note IS ? AND subject=? AND status='pending'")
+      .get(actor,post,note,subject))return {ok:true};
+    budget('reports-'+actor,10);
+    check(q('SELECT count(*) n FROM community_reports WHERE actor=?').get(actor).n<100,429);
+    q("INSERT INTO community_reports VALUES(?,?,?,?,?,?,?,?,'pending')").run(uid(),actor,post,note,subject,c.reason,detail,now());
+    if(post)return report(post,c.reason);
+    changed();return {ok:true};
   }
   function publish(owner,c){
     check(c.rights===true&&['profile','template','mix','preset'].includes(c.kind));
@@ -258,7 +341,7 @@ export function features({db,work,now,changed,content,budget}){
     const row=factor(session.owner);
     if(!row||session.verified>now()&&session.factorId===digest(row.secret))return false;
     if(cmd.op==='hub'&&cmd.action==='settings')return cmd.prefs===null;
-    if(cmd.op==='hub')return ['export','revoke','disable','invite','join','publish','unpublish','close','pictures','note','reply','eraseNote','resolve'].includes(cmd.action);
+    if(cmd.op==='hub')return ['export','revoke','disable','invite','join','publish','unpublish','close','pictures','note','reply','eraseNote','resolve','block','blockNote','unblock'].includes(cmd.action);
     return ['erase','deleteMix','remove'].includes(cmd.op);
   }
   function verify(s,code,setup){
@@ -306,7 +389,7 @@ export function features({db,work,now,changed,content,budget}){
     const project=target==='project';
     const item=project?q('SELECT p.owner,s.rev FROM partners p JOIN studios s ON p.owner=s.owner AND p.id=s.id WHERE p.id=? AND p.guest IS NOT NULL AND (p.owner=? OR p.guest=?)').get(id,actor,actor):
       q('SELECT p.owner,p.name,i.seconds FROM posts p JOIN items i ON p.owner=i.owner AND p.file=i.file WHERE p.kind=\'mix\' AND p.id=?').get(id);
-    check(item&&(project||feed('',id).posts.length),404);work.allowed(item.owner);
+    check(item&&!apart(actor,item.owner)&&(project||postsFor(actor,id).length),404);work.allowed(item.owner);
     const host=actor===item.owner,maxMs=project?1201000:Math.round(item.seconds*1000);
     const keys=[item.owner,project?id:null,project?null:id];
     const where='host=? AND project IS ? AND mix IS ?',visible=where+(!project&&!host?' AND author=?':'');
@@ -327,14 +410,25 @@ export function features({db,work,now,changed,content,budget}){
         .run(uid(),...keys,actor,item.rev??null,c.ms,c.kind,message,now());
     }else{
       check(typeof c.note==='string');
-      const note=q('SELECT id,author FROM feedback WHERE '+visible+' AND id=?').get(...args,c.note);
+      const note=q('SELECT id,author,reply FROM feedback WHERE '+visible+' AND id=?').get(...args,c.note);
       check(note,404);
+      if(c.action==='reportNote'||c.action==='blockNote'){
+        const reply=actor===note.author;
+        if(reply)check(!project&&!host&&note.reply,403);
+        if(c.action==='blockNote')return block(actor,reply?item.owner:note.author,reply?'Mix creator':project?'Project collaborator':'Mix listener');
+        if(reply)check(c.observed===note.reply,409);
+        return submitReport(actor,c,null,note.id,reply?'reply':'comment');
+      }
       if(c.action==='eraseNote'){
         check(host||note.author===actor,403);
         q('DELETE FROM feedback WHERE id=?').run(note.id);
       }else if(c.action==='reply'){
         check(!project&&host&&actor!==note.author,403);
-        q('UPDATE feedback SET reply=? WHERE id=?').run(label(c.text,400),note.id);
+        // Review permission applies to the text that the listener selected.
+        // Editing or clearing a reply must not expose a later version.
+        const text=label(c.text,400);
+        if(text!==note.reply)q("UPDATE community_reports SET note=NULL WHERE subject='reply' AND status='pending' AND note=?").run(note.id);
+        q('UPDATE feedback SET reply=? WHERE id=?').run(text,note.id);
       }else{
         check((host||project)&&c.action==='resolve'&&typeof c.done==='boolean',403);
         q('UPDATE feedback SET done=? WHERE id=?').run(+c.done,note.id);
@@ -363,7 +457,7 @@ export function features({db,work,now,changed,content,budget}){
           items:q('SELECT * FROM items WHERE owner=?').all(owner),projects:project(owner,{op:'list'}).items,
           documents:q('SELECT kind,id,rev,value FROM documents WHERE owner=?').all(owner).map(x=>({...x,value:JSON.parse(x.value)})),
           posts:q('SELECT id,name,kind,value,status,created FROM posts WHERE owner=?').all(owner),
-          history:history(owner),feedback:q('SELECT project,mix,ms,kind,message,at,rev,done FROM feedback WHERE author=?').all(owner),
+          ...safety(owner),history:history(owner),feedback:q('SELECT project,mix,ms,kind,message,at,rev,done FROM feedback WHERE author=?').all(owner),
           reactions:q('SELECT id,kind FROM reactions WHERE owner=?').all(owner)});
         return data;
       }
@@ -389,26 +483,36 @@ export function features({db,work,now,changed,content,budget}){
       case 'join':{
         budget('join-'+owner,20);
         const p=q('SELECT owner,id FROM partners WHERE invite=? AND guest IS NULL AND expires>?').get(digest(label(c.invite,32)),now());
-        check(p,404);work.allowed(p.owner);
+        check(p&&!apart(owner,p.owner),404);work.allowed(p.owner);
         check(p.owner!==owner&&!shared(owner,p.id)&&!q('SELECT 1 FROM studios WHERE owner=? AND id=?').get(owner,p.id),409);
         q('UPDATE partners SET guest=?,invite=NULL WHERE owner=? AND id=?').run(owner,p.owner,p.id);
         return {ok:true};
       }
       case 'close':q('DELETE FROM partners WHERE (owner=? OR guest=?) AND id=?').run(owner,owner,id);return {ok:true};
-      case 'creator':return creatorPage(id);
-      case 'note':case 'feedback':case 'resolve':case 'reply':case 'eraseNote':return feedback(owner,c);
-      case 'feed':return feed(owner);
+      case 'creator':return creatorPage(id,owner);
+      case 'note':case 'feedback':case 'resolve':case 'reply':case 'eraseNote':case 'reportNote':case 'blockNote':return feedback(owner,c);
+      case 'feed':return feed(owner,'',c.sort);
+      case 'block':{
+        check(id);const p=postsFor(owner,id)[0];check(p,404);
+        return block(owner,q('SELECT owner FROM posts WHERE id=?').get(id).owner,p.author);
+      }
+      case 'unblock':{
+        check(id&&q('DELETE FROM community_blocks WHERE actor=? AND id=?').run(owner,id).changes,404);
+        return {ok:true};
+      }
       case 'publish':return publish(owner,c);
       case 'unpublish':{
         const p=q('SELECT * FROM posts WHERE owner=? AND id=?').get(owner,id);check(p,404);remove(p);changed();return {ok:true};
       }
       case 'report':case 'react':{
-        const p=feed('',id).posts[0];check(p&&id===p.id,404);
-        if(c.action==='report')return report(id,c.reason);
+        check(id);const p=postsFor(owner,id)[0];check(p&&id===p.id,404);
+        if(c.action==='report')return submitReport(owner,c,id,null,p.kind);
         check(['favorite','like','follow'].includes(c.kind)&&!(c.kind==='follow'&&p.kind!=='profile'));
         if(!q('DELETE FROM reactions WHERE owner=? AND id=? AND kind=?').run(owner,id,c.kind).changes){
           check(q('SELECT count(*) n FROM reactions WHERE owner=?').get(owner).n<2000,429);
           q('INSERT INTO reactions VALUES(?,?,?)').run(owner,id,c.kind);
+          if(c.kind==='like'&&!q('SELECT 1 FROM posts WHERE id=? AND owner=?').get(id,owner))
+            q('INSERT INTO recent_likes VALUES(?,?,?,?)').run(owner,id,c.kind,now());
         }
         return {ok:true};
       }
@@ -416,7 +520,7 @@ export function features({db,work,now,changed,content,budget}){
     }
   }
   function metadata(owner){
-    return {hubVersion:1,communityVersion:2,announcement:config().message||'',prefsRev:q('SELECT rev FROM preferences WHERE owner=?').get(owner)?.rev||0};
+    return {hubVersion:1,communityVersion:3,announcement:config().message||'',prefsRev:q('SELECT rev FROM preferences WHERE owner=?').get(owner)?.rev||0};
   }
-  return {login,operations,manage,action,project,active,bind,challenge,metadata,sample,media,visitor,held};
+  return {login,operations,adminEvent,growth,manage,action,project,active,bind,challenge,metadata,sample,media,visitor,held};
 }

@@ -39,12 +39,25 @@
   <h2>Service availability</h2>
   <p id="uptime27"></p><p id="warning27" role="status"></p>
   <div id="routes27"></div>
+  <p id="connection28" role="alert"></p>
+  <div class="alertTools28"><button id="notify28" aria-pressed="false">Enable outage alerts</button>
+   <span id="alertInfo28" role="status">Optional desktop notifications while signed in here.</span>
+   <details><summary>Outage history since startup</summary><div class="events28" id="outages28"></div></details>
+  </div>
   <p id="routeHelp27" hidden>Checks run from this server every five minutes, or every minute when a route fails. Check Tailscale Serve and Funnel if a route stays unreachable.</p>
  </section>
  <details id="ops" class="panel" hidden>
   <summary>Health, activity &amp; community</summary>
-  <p id="healthLine"></p><div id="charts"></div>
-  <details><summary>Platform usage, failed requests &amp; backup history</summary><div id="history"></div></details>
+  <p id="healthLine"></p>
+  <h3>Active devices</h3>
+  <table id="devices28"><thead><tr><th>Platform</th><th>5 min</th><th>24 h</th><th>30 days</th></tr></thead><tbody id="deviceRows28"></tbody></table>
+  <p>Distinct installations seen within each window, based on recorded device sessions.</p>
+  <label>Activity <select id="period28"><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="months">Monthly</option></select></label>
+  <p>Up to 90 days of UTC samples. Weeks begin Monday. Dates mark the start of each period. The first and last periods can be partial.</p>
+  <div id="charts"></div>
+  <details><summary>Platform usage &amp; failed requests</summary><div id="history"></div></details>
+  <details><summary>Backup verification history</summary><p>Last 30 runs. A verified result reflects checks at backup time.</p><div id="snapshots28" class="events28"></div></details>
+  <details><summary>Administrator activity</summary><p>Most recent 100 actions within 30 days.</p><div id="operator28" class="events28"></div></details>
   <h3>Service controls</h3>
   <label>In-app announcement<input id="announcement" maxlength="300" placeholder="Leave blank to clear"></label>
   <label><input type="checkbox" id="maintenance"> Pause client access and public links for maintenance</label>
@@ -53,6 +66,7 @@
   <button id="postNotice">Apply settings</button><p id="opsResult" role="status"></p>
   <h3>Community review</h3>
   <p>Review rights and content before approval. Removing a profile also takes down its posts. Removing a link keeps the original mix private.</p>
+  <details><summary>In-app reports</summary><div id="reports28"></div></details>
   <details><summary>Recent moderation history</summary><div id="moderation27"></div></details>
   <p>Review notes appear in the creator’s private submission history.</p>
   <div id="reviews"></div>

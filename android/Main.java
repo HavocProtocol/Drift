@@ -35,10 +35,15 @@ public class Main extends Activity {
     volatile boolean resumed;
     private Updates updates;
     private JSONObject deferredLogin;
+    private JSONObject deferredZip,exportPermission;
+    private volatile long encoderSession;
+    private final Object exportGate=new Object();
+    private boolean exportPaused;
     public void onCreate(Bundle state){
         super.onCreate(state);tmp=new File(getCacheDir(),"mix");tmp.mkdirs();
         File[] files=tmp.listFiles();if(files!=null)for(File f:files)f.delete();
         LibraryJob.activity=this;account=new Account(this);recent=new RecentTrack(this);updates=new Updates(this);web=new WebView(this);
+        account.home.watchNetwork();
         FrameLayout root=new FrameLayout(this);
         root.setBackgroundColor(0xff101017);root.addView(web);
         // Keep the native mark visible while the first WebView surface is being prepared.
@@ -112,6 +117,10 @@ public class Main extends Activity {
     }
     @Override protected void onResume(){
         super.onResume();resumed=true;
+        if(deferredZip!=null){
+            JSONObject save=deferredZip;deferredZip=null;
+            getSystemService(NotificationManager.class).cancel(281);picker(save,7);
+        }
         // A browser approval can finish while the WebView is backgrounded.
         if(deferredLogin!=null){
             web.evaluateJavascript("window.deliver("+deferredLogin+");",null);
@@ -120,6 +129,9 @@ public class Main extends Activity {
     }
     @Override protected void onPause(){resumed=false;super.onPause();}
     @Override protected void onDestroy(){
+        account.home.stopWatching();
+        stopExportEncoder();ExportService.end(this);
+        if(deferredZip!=null)getSystemService(NotificationManager.class).cancel(281);
         answerCamera(false);cancel=true;account.cancelDiscord();PlaybackService.detach(this);
         updates.stop();worker.shutdownNow();if(LibraryJob.activity==this)LibraryJob.activity=null;web.destroy();super.onDestroy();
     }
@@ -128,6 +140,50 @@ public class Main extends Activity {
     }
     void media(String action,long position){
         if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.driftTransport?.("+JSONObject.quote(action)+","+position+")",null);
+    }
+    void stopExportEncoder(){
+        cancel=true;pauseExport(false);long session=encoderSession;
+        if(session!=0)try{FFmpegKit.cancel(session);}catch(RuntimeException ignored){}
+    }
+    void pauseExport(boolean pause){
+        synchronized(exportGate){
+            exportPaused=pause;
+            if(!pause)exportGate.notifyAll();
+        }
+    }
+    void awaitExport()throws Exception{
+        synchronized(exportGate){
+            while(exportPaused&&!cancel)exportGate.wait();
+            if(cancel)throw new IOException("Canceled");
+        }
+    }
+    void exportEvent(String token,String command,String reason){
+        if(command.equals("cancel")||command.equals("interrupt"))stopExportEncoder();
+        if(command.equals("pause"))pauseExport(true);
+        if(command.equals("resume")||command.equals("unavailable"))pauseExport(false);
+        if(command.equals("unavailable")&&render!=null)web.setKeepScreenOn(true);
+        if(command.equals("started"))web.setKeepScreenOn(false);
+        if(!isDestroyed()&&!isFinishing())web.evaluateJavascript("window.driftExport28?.("+
+            JSONObject.quote(token)+","+JSONObject.quote(command)+","+JSONObject.quote(reason)+")",null);
+    }
+    void exportBridge(JSONObject m){
+        if(isDestroyed()||isFinishing())return;
+        String op=m.optString("op");
+        try{
+            if(op.equals("exportStart")){
+                boolean started=ExportService.start(this,m.optString("token"));
+                reply(m,started,null);
+            }else if(op.equals("exportAccess")){
+                if(m.optBoolean("ask")&&resumed&&Build.VERSION.SDK_INT>=33&&
+                    checkSelfPermission(android.Manifest.permission.POST_NOTIFICATIONS)!=android.content.pm.PackageManager.PERMISSION_GRANTED){
+                    if(exportPermission!=null){reply(m,false,null);return;}
+                    exportPermission=m;requestPermissions(new String[]{android.Manifest.permission.POST_NOTIFICATIONS},92);
+                }else reply(m,ExportService.visible(this),null);
+            }else ExportService.update(this,m);
+        }catch(RuntimeException e){
+            if(exportPermission==m)exportPermission=null;
+            if(m.optInt("id")!=0)reply(m,false,null);
+        }
     }
     void reply(JSONObject m,Object value,String error){
         try{
@@ -197,6 +253,8 @@ public class Main extends Activity {
         final int total,interval;
         int end;
         long offset;
+        private java.security.MessageDigest incoming;
+        private long received;
         FrameJournal(File path,int fps,int count)throws IOException{
             if((fps!=24&&fps!=30&&fps!=60)||count<=0||count>2410*fps)throw new IOException("Invalid frame count.");
             total=count;interval=fps*8;file=path;index=new File(path+".idx.part");
@@ -226,11 +284,21 @@ public class Main extends Activity {
                 idx.setLength(valid);data.setLength(offset);data.seek(offset);return data;
             }catch(Exception e){data.close();throw e;}
         }
+        // Hash new bytes during the bridge write. Only recovery needs to reread
+        // the video, which can be several gigabytes on the JPEG fallback.
+        void append(RandomAccessFile data,byte[] bytes)throws Exception{
+            if(incoming==null)incoming=java.security.MessageDigest.getInstance("SHA-256");
+            data.write(bytes);incoming.update(bytes);received+=bytes.length;
+        }
         void seal(RandomAccessFile data,int frame,java.util.function.BooleanSupplier stop)throws Exception{
             long next=data.getFilePointer();
             if(end>=total||frame!=Math.min(total,end+interval)||next<=offset)throw new IOException("Incomplete video segment.");
-            data.getFD().sync();data.seek(offset);
-            byte[] hash=digest(data,next-offset,stop);
+            if(stop.getAsBoolean())throw new IOException("Export canceled.");
+            data.getFD().sync();
+            byte[] hash;
+            if(incoming!=null&&received==next-offset)hash=incoming.digest();
+            else{data.seek(offset);hash=digest(data,next-offset,stop);}
+            received=0;incoming=null;
             try(RandomAccessFile idx=new RandomAccessFile(index,"rw")){
                 idx.seek(idx.length());idx.writeInt(frame);idx.writeLong(next);idx.write(hash);idx.getFD().sync();
             }
@@ -266,6 +334,14 @@ public class Main extends Activity {
         batch.putNextEntry(new java.util.zip.ZipEntry(label));Files.copy(source.toPath(),batch);batch.closeEntry();
     }
     String decodedStamp,decodedUrl;
+    // Retain at most one privately staged file between adjacent playback windows.
+    // Providers without a reliable modification stamp are always read again.
+    File windowSource28;
+    String windowStamp28;
+    void releaseWindow28(){
+        if(windowSource28!=null)windowSource28.delete();
+        windowSource28=null;windowStamp28=null;
+    }
     void clearDecoded(){
         if(decoded!=null){exposed.entrySet().removeIf(x->x.getValue().equals(decoded));decoded.delete();}
         decoded=null;decodedStamp=null;
@@ -307,10 +383,29 @@ public class Main extends Activity {
     }
     @Override public void onRequestPermissionsResult(int code,String[] permissions,int[] result){
         super.onRequestPermissionsResult(code,permissions,result);
+        if(code==92&&exportPermission!=null){
+            reply(exportPermission,ExportService.visible(this),null);exportPermission=null;
+        }
         if(code==CAMERA_PERMISSION)answerCamera(result.length==1&&result[0]==android.content.pm.PackageManager.PERMISSION_GRANTED);
     }
     void picker(JSONObject m,int kind){
         runOnUiThread(()->{
+            if(kind==7){
+                // Do not launch an activity from a background service. The
+                // chooser waits for the user and needs no CPU wake lock.
+                ExportService.end(this);
+                if(!resumed){
+                    deferredZip=m;
+                    NotificationManager nm=getSystemService(NotificationManager.class);
+                    if(nm.areNotificationsEnabled()){
+                        nm.createNotificationChannel(new NotificationChannel("exports","Exports",NotificationManager.IMPORTANCE_DEFAULT));
+                        nm.notify(281,new Notification.Builder(this,"exports").setContentTitle("Drift export ready")
+                            .setContentText("Tap to save your ZIP").setContentIntent(PlaybackService.openApp(this))
+                            .setSmallIcon(PlaybackService.icon(this)).setAutoCancel(true).build());
+                    }
+                    return;
+                }
+            }
             if(pending!=null){reply(m,null,"A picker is already open.");return;}
             pending=m;
             Intent it=new Intent(kind==27?Intent.ACTION_OPEN_DOCUMENT_TREE:kind<3||kind==5||kind==8||kind==9||kind==11?Intent.ACTION_OPEN_DOCUMENT:Intent.ACTION_CREATE_DOCUMENT);
@@ -417,7 +512,19 @@ public class Main extends Activity {
     void ff(String... args)throws IOException{
         List<String> cmd=new ArrayList<>(Arrays.asList("-hide_banner","-loglevel","error","-nostdin","-n"));
         cmd.addAll(Arrays.asList(args));
-        FFmpegSession s=FFmpegKit.executeWithArguments(cmd.toArray(new String[0]));
+        final double duration=render==null||pcm==null?0:pcm.length()/176.4;
+        FFmpegSession s=FFmpegSession.create(cmd.toArray(new String[0]),null,null,statistics->{
+            if(duration<=0||encoderSession!=statistics.getSessionId())return;
+            final double fraction=statistics.getTime()/duration;
+            runOnUiThread(()->{
+                if(encoderSession==statistics.getSessionId())ExportService.encoded(this,fraction);
+            });
+        });
+        encoderSession=s.getSessionId();
+        try{
+            if((render!=null||batch!=null)&&cancel)throw new IOException("Canceled");
+            FFmpegKitConfig.ffmpegExecute(s);
+        }finally{encoderSession=0;}
         if(!ReturnCode.isSuccess(s.getReturnCode())){
             String msg=s.getAllLogsAsString();throw new IOException("Could not process this file. "+msg.substring(0,Math.min(290,msg.length())));
         }
@@ -432,14 +539,15 @@ public class Main extends Activity {
         if(!m.getString("format").matches("mp3|mp4|flac|wav|m4a"))throw new IOException("Invalid format");
         cancel=false;render=m;saveAs=destination;
         pcm=temp("pcm");pcmStream=new FileOutputStream(pcm);frames=null;frameStream=null;
-        runOnUiThread(()->web.setKeepScreenOn(true));
+        runOnUiThread(()->web.setKeepScreenOn(!ExportService.running(this)));
     }
     void cleanup(){
         try{if(pcmStream!=null)pcmStream.close();}catch(Exception ignored){}
         clearFrames(true);
         if(pcm!=null)pcm.delete();if(mixed!=null)mixed.delete();
         pcmStream=null;pcm=null;mixed=null;render=null;
-        runOnUiThread(()->web.setKeepScreenOn(false));
+        boolean single=batchFile==null;
+        runOnUiThread(()->{web.setKeepScreenOn(false);if(single)ExportService.end(this);});
     }
     String finish(JSONObject m)throws Exception{
         checkRenderOwner();
@@ -464,6 +572,7 @@ public class Main extends Activity {
         args.add(mixed.getPath());ff(args.toArray(new String[0]));
         checkRenderOwner();
         if(cancel)throw new IOException("Canceled");
+        if(batch==null)runOnUiThread(()->ExportService.committing(this));
         if(batch!=null){
             if(!m.optString("file").isEmpty()){
                 File copy=checkpoint(m.getString("file"));
@@ -487,7 +596,13 @@ public class Main extends Activity {
             if(op.equals("mediaState")){runOnUiThread(()->PlaybackService.update(Main.this,m));return;}
             if(op.equals("mediaStateClear")){runOnUiThread(()->PlaybackService.detach(Main.this));return;}
             if(op.equals("cancelDiscord")){reply(m,account.cancelDiscord(),null);return;}
-            if(op.equals("abort")){cancel=true;try{FFmpegKit.cancel();}catch(Throwable ignored){}}
+            if(op.equals("exportStart")||op.equals("exportProgress")||op.equals("exportStop")||op.equals("exportAccess")){
+                runOnUiThread(()->exportBridge(m));return;
+            }
+            if(op.equals("abort")){
+                stopExportEncoder();
+                runOnUiThread(()->{ExportService.end(Main.this);deferredZip=null;getSystemService(NotificationManager.class).cancel(281);});
+            }
             boolean editTransfer=op.equals("homeTransfers")&&!m.optString("data").equals("read")&&!m.optString("data").equals("wifi");
             (editTransfer||op.equals("workspace")||op.equals("session")||op.equals("logout")||op.equals("sync")||op.equals("discord")||op.equals("homeLink")||op.equals("homeSync")?jobs:worker).execute(()->{
                 try{
@@ -520,6 +635,7 @@ public class Main extends Activity {
                         case "writePreset":picker(m,6);return;
                         case "batchBegin":
                             if(render!=null||batchFile!=null)throw new IOException("Export already active.");
+                            cancel=false;
                             batchOwner=account.owner;batchFile=temp("zip");
                             batch=new java.util.zip.ZipOutputStream(new BufferedOutputStream(new FileOutputStream(batchFile)));
                             batch.setLevel(0);v=true;break;
@@ -568,7 +684,7 @@ public class Main extends Activity {
                             File cached=checkpoint(m.getString("file")),sha=new File(cached+".sha.part");
                             boolean valid=cached.isFile()&&sha.length()==32&&Arrays.equals(Files.readAllBytes(sha.toPath()),fileDigest(cached));
                             if(valid)appendOutput(cached,m.getString("name"),m.getString("format"));v=valid;break;}
-                        case "cleanCache":clearDecoded();break;
+                        case "cleanCache":releaseWindow28();clearDecoded();break;
                         case "clearExports":if(batchFile==null&&render==null)storedBytes(true);break;
                         case "forgetExport":{
                             File cached=checkpoint(m.getString("file"));cached.delete();new File(cached+".sha.part").delete();break;}
@@ -591,11 +707,17 @@ public class Main extends Activity {
                             int fromMs=m.optInt("fromMs",0),spanMs=m.optInt("spanMs",0);
                             if(fromMs<0||fromMs>86400000||spanMs<0||spanMs>600000||(spanMs==0?fromMs!=0:spanMs<100))
                                 throw new IOException("Choose a valid section within 10 minutes.");
+                            boolean stream28=m.optBoolean("window28",false)&&spanMs>=15000&&spanMs<=120000&&stamp26!=null;
+                            if(!stream28||!stamp26.equals(windowStamp28)||windowSource28==null||!windowSource28.isFile())releaseWindow28();
+                            String inputStamp28=stamp26;
                             if(stamp26!=null)stamp26+=":"+fromMs+":"+spanMs;
                             if(stamp26!=null&&stamp26.equals(decodedStamp)&&decoded!=null&&decoded.exists()){v=decodedUrl;break;}
-                            File src=temp("src"),wav=temp("wav");
+                            File src=windowSource28==null?temp("src"):windowSource28,wav=temp("wav");
                             try{
-                                copyUri(u,src);
+                                if(windowSource28==null){
+                                    copyUri(u,src);
+                                    if(stream28){windowSource28=src;windowStamp28=inputStamp28;}
+                                }
                                 if(spanMs==0)ff("-protocol_whitelist","file,pipe","-i",src.getPath(),"-map","0:a:0","-vn","-t","601","-ar","44100","-ac","2","-c:a","pcm_s16le",wav.getPath());
                                 else{
                                     int earlier=Math.max(0,fromMs/1000-1);
@@ -606,19 +728,21 @@ public class Main extends Activity {
                                     if(wav.length()<8900)throw new IOException("Choose an earlier start in this recording.");
                                 }
                             }
-                            catch(Exception e){wav.delete();throw e;}
-                            finally{src.delete();}
+                            catch(Exception e){releaseWindow28();wav.delete();throw e;}
+                            finally{if(src!=windowSource28)src.delete();}
                             if(wav.length()>105841000L){wav.delete();throw new IOException("Choose a track up to 10 minutes for mobile.");}
                             clearDecoded();
                             decoded=wav;decodedStamp=stamp26;v=decodedUrl=expose(wav);break;
                         case "freeSpace":v=Main.this.getCacheDir().getUsableSpace();break;
                         case "target":if(!m.optBoolean("inside")&&batch==null){picker(m,3);return;}startMix(m,null);v=true;break;
-                        case "pcm":pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
+                        case "pcm":awaitExport();pcmStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
                         case "frame":
+                            awaitExport();
                             if(render==null||!render.optString("format").equals("mp4")||cancel)throw new IOException("No active video.");
                             if(frameStream==null){vcodec="h264".equals(m.optString("codec"))?"h264":"mjpeg";frames=temp("raw");frameStream=new RandomAccessFile(frames,"rw");}
                             if(!vcodec.equals(m.optString("codec")))throw new IOException("Video codec changed during export.");
-                            frameStream.write(Base64.decode(m.getString("data"),Base64.DEFAULT));break;
+                            byte[] frameBytes=Base64.decode(m.getString("data"),Base64.DEFAULT);
+                            if(journal!=null)journal.append(frameStream,frameBytes);else frameStream.write(frameBytes);break;
                         case "abort":cleanup();clearBatch();break;
                         case "finish":v=finish(m);break;
                         case "session":v=account.restore();if(v!=null)LibraryJob.schedule(Main.this);break;
@@ -649,7 +773,9 @@ public class Main extends Activity {
                     if(e instanceof Home.Removed)try{account.logout();}catch(Exception ignored){}
                     if(op.equals("finish"))cleanup();
                     if(op.equals("discord")&&!(e instanceof IOException))reply(m,null,"Discord sign-in was interrupted. Please try again.");
-                    else if(op.equals("decode")&&!(e instanceof IOException&&e.getMessage()!=null&&e.getMessage().startsWith("Choose a track")))
+                    else if(op.equals("decode")&&!(e instanceof IOException&&
+                            ("Choose a track up to 10 minutes for mobile.".equals(e.getMessage())||
+                             "Choose an earlier start in this recording.".equals(e.getMessage()))))
                         reply(m,null,"Cannot open this track. Check the file and its permissions.");
                     else reply(m,null,e.getMessage()==null?e.toString():e.getMessage());
                 }

@@ -190,7 +190,10 @@ function showConnection(){
   if(meter){meter.hidden=account.progress==null;meter.value=account.progress||0}
   if($('homeStatus'))$('homeStatus').textContent=label;
   if($('syncStatus'))$('syncStatus').textContent=label;
+  if($('lastSync28'))$('lastSync28').textContent='Last successful sync · '+syncStamp(account);
+  if($('syncStatus'))$('syncStatus').title='Last successful sync · '+syncStamp(account);
 }
+window.driftProjectStatus=showConnection;
 function queueHome(delay=0){
   const user=account;
   if(!user?.home||user.leaving||user.expired)return;
@@ -205,7 +208,8 @@ async function syncHome(user){
   let delay=viewName==='shelf'||viewName==='projects'?12000:45000;
   try{
     const before=user.transfers;
-    const state=await transferControl(user,!user.ready||user.dirty?'prepare':'read');
+    const switched=user.switched;user.switched=false;
+    const state=await transferControl(user,switched?'reconnect':!user.ready||user.dirty?'prepare':'read');
     if(user!==account||user.leaving)return;
     if(state?.paused){
       user.status='Waiting for Wi-Fi · Saved on this device';
@@ -230,16 +234,25 @@ async function syncHome(user){
     const changedFiles=transfers&&(!before||JSON.stringify(before.online)!==JSON.stringify(transfers.online)||
       pending.length!==before.rows.filter(r=>r.state!=='complete').length);
     const metaChanged=await refreshWorkspace(user);
-    if(user===account&&user.studioVersion)await projects26.sync(user);
+    const projectsOk=!user.studioVersion||user===account&&await projects26.sync(user);
+    if(user!==account||user.leaving)return;
+    if(!projectsOk){
+      user.projectFailures=(user.projectFailures||0)+1;
+      delay=Math.min(delay,3000*2**Math.min(4,user.projectFailures-1));
+    }else user.projectFailures=0;
     if(user===account&&user.hubVersion){
       try{await community26.reconcile(user);user.prefIssue=''}
       catch(e){user.prefIssue=/Unlock/.test(e.message)?e.message:'Settings sync paused. Will retry.'}
     }
     if(user!==account)return;
     user.ready=true;user.failures=0;user.dirty=false;
+    const complete=projectsOk&&!user.queued&&!user.switched&&!user.pending?.length&&!pending.length&&
+      !user.conflict&&!user.awaitingEditor&&!user.projectError&&!user.prefIssue;
+    if(complete&&user.space){user.lastSync=Date.now();saveSyncState(user)}
     user.status=user.conflict?'Review unsynced edits in Account':
       pending.length?pending.length+' pending · See Transfers':
-      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||user.prefIssue||'Library up to date';
+      user.awaitingEditor?'Advanced edits saved locally until Drift Home updates':user.projectError||user.prefIssue||
+      (complete?'Library up to date':'Changes waiting to sync');
     if(viewName==='shelf'&&(user.refreshAvailability||changedFiles||metaChanged||!/\b0 received\b/.test(String(message))))await showShelf(true);
     user.refreshAvailability=false;
   }catch(e){
@@ -252,7 +265,7 @@ async function syncHome(user){
     }
     if(/offline|network|unavailable|cannot reach|connection|timed out/i.test(problem))window.driftConnectionHealth?.(false);
     if(/account removed/i.test(problem)){
-      if(user.space)put(spaceKey(user),null);
+      if(user.space){put(spaceKey(user),null);put(syncKey(user),null)}
       account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Drift Home account removed');return;
     }
     user.expired=/session expired|sign in again/i.test(problem);
@@ -283,7 +296,7 @@ function checkLibrary(){
   if(document.hidden||!account)return;
   if(account.home)queueHome();else backgroundSync();
 }
-window.addEventListener('online',checkLibrary);
+window.addEventListener('online',()=>{if(account)account.switched=true;checkLibrary()});
 document.addEventListener('visibilitychange',checkLibrary);
 $('user').onclick=()=>{afterLogin=null;login()};
 let stopScan;

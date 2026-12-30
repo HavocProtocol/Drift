@@ -670,7 +670,7 @@ $("prefs").onclick = () => {
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.7.0",
+      "Drift 2.8.0",
       '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };
@@ -1145,6 +1145,7 @@ function advance() {
     const creating=dialog.open&&$('composer');
     if(!creating)automaticAdvance();
     if(visual===7)syncMovie();
+    if(deck.time>=deck.length&&priming?.window28&&!creating)return;
     if (deck.time >= deck.length && !deck.loop) {
       deck.pause();
       if(creating){transport();return}
@@ -1199,6 +1200,8 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
   if(!saveInside&&!batch)batchButton();
   if(batch)exports27.batchTools();
   exports27.profiles(names);
+  if(mobile)exports27.mobileOptions();
+  if(!batch&&!saveInside)exports27.recovery(t,names);
   if(!saveInside&&native){
     inner.insertAdjacentHTML('beforeend','<div class="editPair"><button class="secondary" id="queueJob">Queue settings</button><button id="showJobs" class="secondary">Export queue · '+jobs().length+'</button></div>');
     $('queueJob').onclick=()=>{try{addJob(batch)}catch(err){toast(err.message)}};
@@ -1282,7 +1285,8 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
       put("format", format);
       deck.pause();
       transport();
-      runningJob=exports27.begin(t.name,format.toUpperCase(),1,secondsExpected,()=>cancelled=true);
+      const recoveryKey=!saveInside&&opt.size&&secondsExpected>10?exports27.saveRecovery(t,format):null;
+      runningJob=exports27.begin(t.name,format.toUpperCase(),1,secondsExpected,()=>cancelled=true,recoveryKey);
       const check = () => {
         if (cancelled) throw Error("Export canceled");
         runningJob.check();
@@ -1327,11 +1331,12 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
     } catch (err) {
       if(!cancelled)post("abort");
       inner.inert=false;
+      const interrupted=runningJob?.interrupted;
       runningJob?.stop(cancelled?'Canceled':'Failed');
       locked = false;
       if (cancelled) {
         dialog.close();
-        toast("Export canceled");
+        toast(interrupted||"Export canceled",interrupted?7500:2600);
       } else fail(err);
     }
   };

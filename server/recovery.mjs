@@ -62,30 +62,42 @@ function protectSpace(dir,reserve,size){
 }
 export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()=>{},maintenance=()=>{}}){
   const dir=join(directory,'backups-v1');
-  let active=false,failed=false,timer;
+  // These records describe completed checks at the time they ran. They
+  // contain counts only. Never persist an exception, path or media identifier.
+  db.exec('CREATE TABLE IF NOT EXISTS backup_events(seq INTEGER PRIMARY KEY,at INTEGER,finished INTEGER,state TEXT,database INTEGER,mixes INTEGER,bytes INTEGER)');
+  const recent=()=>db.prepare('SELECT at,finished,state,database,mixes,bytes FROM backup_events ORDER BY seq DESC LIMIT 30').all();
+  let active=false,failed=recent()[0]?.state==='failed',timer;
   function status(){
     const names=fs.existsSync(dir)?list(dir):[];
-    return {history:names.map(n=>Number(n.slice(0,13))),count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
+    return {runs:recent(),history:names.map(n=>Number(n.slice(0,13))),count:names.length,latest:Number(names.at(-1)?.slice(0,13)||0),active,failed};
   }
   async function run(){
     if(active)return;
     active=true;
-    const tmp=join(dir,'.work');
+    const tmp=join(dir,'.work'),started=now();
+    let database=0,mixes=0,bytes=0;
+    function record(state){
+      db.prepare('INSERT INTO backup_events(at,finished,state,database,mixes,bytes) VALUES(?,?,?,?,?,?)')
+        .run(started,now(),state,database,mixes,bytes);
+      db.prepare('DELETE FROM backup_events WHERE seq<=(SELECT max(seq)-30 FROM backup_events)').run();
+    }
     try{
       maintenance();
       fs.mkdirSync(dir,{recursive:true,mode:0o700});
       // No live files ever belong to the backup staging directory.
       fs.rmSync(tmp,{recursive:true,force:true});
       fs.mkdirSync(tmp,{mode:0o700});
-      const key=getKey(dir,true),name=String(now())+'.dbx';
+      const key=getKey(dir,true),name=String(started)+'.dbx';
       if(!stamp.test(name)||fs.existsSync(join(dir,name)))throw Error('Invalid snapshot time');
       const copy=join(tmp,'drift.sqlite'),test=join(tmp,'verified.sqlite');
       protectSpace(dir,reserve,db.prepare('PRAGMA page_count').get().page_count*db.prepare('PRAGMA page_size').get().page_size*4);
       db.prepare('VACUUM INTO ?').run(copy);
       await seal(copy,join(tmp,name),key,name);
       await open(join(tmp,name),test,key,name);
-      const keep=new Set();
-      for(const r of records(test)){
+      const keep=new Set(),verified=records(test);
+      database=fs.statSync(test).size;mixes=verified.length;
+      for(const r of verified){
+        bytes+=r.size;
         const label=r.sha256+'.media';
         if(keep.has(label))continue;
         keep.add(label);
@@ -109,8 +121,13 @@ export function recovery({db,directory,content,now=Date.now,reserve=0,changed=()
       }
       for(const id of names.slice(0,-7))fs.rmSync(join(dir,id));
       for(const n of fs.readdirSync(dir))if(object.test(n)&&!keep.has(n))fs.rmSync(join(dir,n));
-      failed=false;
-    }catch(e){failed=true;throw e}
+      record('verified');failed=false;
+    }catch(e){
+      failed=true;
+      // A full disk can prevent even this small audit write.
+      try{record('failed')}catch{}
+      throw e;
+    }
     finally{
       active=false;
       try{fs.rmSync(tmp,{recursive:true,force:true})}finally{changed()}

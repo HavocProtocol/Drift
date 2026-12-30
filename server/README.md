@@ -2,6 +2,15 @@
 
 This is a self-hosted pilot for one trusted server and a small number of users. Windows and Android keep their existing local libraries and direct LAN sync. Check phone readiness, private HTTPS and public routing after every restart. Payments and feature restrictions are disabled.
 
+## Drift Home 2.8.0 preview
+
+Use an isolated data directory and the packaged Home service for staging. Run `node --test server/test.mjs server/sync28.test.mjs server/community28.test.mjs` from the project root. Before a live upgrade, verify a backup and restore it into a separate directory. Keep the previous service and its data snapshot together. Startup adds tables and upgrades pending project uploads. Existing 2.7 clients can continue connecting. Keep the dashboard on private HTTPS and expose only the client listener and website publicly. There are no paid gates.
+
+- Uploads from different devices can progress independently. A competing edit can require a separate local copy. Reopen the project and compare revisions before sharing it again. Test a connection change and concurrent edits on two devices before broad rollout.
+- The dashboard counts distinct device IDs seen in the last five minutes, day and 30 days by platform. Daily, weekly and monthly account activity uses UTC and a rolling 90 days of samples. Storage charts reflect each account's sampled size. Do not use partial periods as full-period totals.
+- The dashboard shows the latest 100 administrator events from up to 1,000 kept for 30 days, the last 30 backup results and recent service transitions. Browser alerts are opt-in and need a signed-in dashboard running with notification permission. Check the dashboard again after reconnecting. Run a separate restore drill to confirm recoverability.
+- Review community and feedback reports on the private dashboard. Blocking removes mutual interactions and shared editing access. Unblocking does not recreate them. Public links can still be viewed while signed out. Trending uses new likes over seven days. Creator discovery lists published profiles. Leave the Discord invite disabled until the maintainer provides one.
+
 ## Upgrading to Drift Home 2.7.0
 
 Use the tested Home ZIP and its matching website package. Keep the database, media, backup keys and previous archives separate. Check a recent verified backup before upgrading. Existing 2.6 clients keep their original copy protocol. No hosting, payment or role change is required.

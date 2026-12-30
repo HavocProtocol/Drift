@@ -306,7 +306,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       if(!clientOnly&&method==='POST'&&uri==='/admin/session'){
         budget('admin',12);
         if(!timingSafeEqual(hash(token),adminHash))fail(401,'Check the admin key.');
-        return json(res,issue(null,now()+20*60000));
+        const result=issue(null,now()+20*60000);hub.adminEvent('Dashboard sign-in');return json(res,result);
       }
       if(uri.startsWith('/v1/')&&method!=='DELETE')hub.active();
       if(method==='POST'&&uri==='/v1/session'){
@@ -324,7 +324,7 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
       const admin=uri.startsWith('/admin/');
       const {owner,key}=authenticate(token,admin,clientOnly);
       if(method==='DELETE'&&uri===(admin?'/admin/session':'/v1/session')){
-        sessions.delete(key);return json(res,{signedOut:true});
+        sessions.delete(key);if(admin)hub.adminEvent('Dashboard sign-out');return json(res,{signedOut:true});
       }
       if(admin){
         const confirm=()=>{
@@ -344,33 +344,48 @@ export function createService({directory,adminKey,adminKeySha256,applicationId,o
           let cmd;try{cmd=JSON.parse(body)}catch{fail(400,'Invalid request.')}
           const reauth=()=>authenticate(token,true,false);
           reauth();
-          if(uri==='/admin/operations'){confirm();return json(res,hub.manage(cmd))}
+          if(uri==='/admin/operations'){
+            confirm();const result=hub.manage(cmd);
+            hub.adminEvent(({settings:'Updated announcement or maintenance',approve:'Approved post or cleared flags',
+              remove:'Removed submission',deleteNote:'Removed reported feedback',dismissNote:'Dismissed feedback report'})[cmd.op]);
+            return json(res,result);
+          }
           if(cmd?.op==='view')return json(res,membership.view(cmd));
           confirm();
-          return json(res,await membership.manage(cmd,reauth));
+          const result=await membership.manage(cmd,reauth);
+          hub.adminEvent('Updated membership or activation keys');return json(res,result);
         }
         if(method==='GET'&&uri==='/admin/codes')return json(res,membership.list());
         const code=/^\/admin\/codes\/(7|30|90|365|revoke\/[a-f0-9]{16})$/.exec(uri);
         if(method==='POST'&&code){
           confirm();
-          return json(res,code[1].startsWith('revoke/')?membership.revoke(code[1].slice(7)):membership.create(+code[1]));
+          const result=code[1].startsWith('revoke/')?membership.revoke(code[1].slice(7)):membership.create(+code[1]);
+          hub.adminEvent('Updated legacy codes');return json(res,result);
         }
         if(method==='GET'&&uri==='/admin/accounts'){
           membership.clean();
           const stat=fs.statfsSync(directory);
           const backup=backups.status(),service=monitor.report(backup,stat.bavail*stat.bsize,reserve);
-          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup,service,operations:hub.operations()});
+          const operations=hub.operations();
+          operations.devices=query('SELECT platform,COUNT(DISTINCT CASE WHEN seen>=? THEN id END) recent,'+
+            'COUNT(DISTINCT CASE WHEN seen>=? THEN id END) daily,COUNT(DISTINCT id) monthly '+
+            'FROM devices WHERE seen>=? GROUP BY platform ORDER BY platform').all(now()-300000,now()-86400000,now()-30*86400000);
+          return json(res,{accounts:summaryRows.all().map(a=>({...a,bytes:a.bytes+work.studioUsage(a.id)})),grants:query('SELECT owner,expires FROM grants').all(),quota,revision,free:stat.bavail*stat.bsize,reserve,backup,service,operations});
         }
         const watch=/^\/admin\/storage\/(\d{1,16})$/.exec(uri);
         if(method==='GET'&&watch)return watchStorage(res,Number(watch[1]));
         const manage=/^\/admin\/manage\/([1-9][0-9]{14,20})\/(details|suspend|resume|erase|remove|limit)(?:\/([a-z0-9.]{1,36}))?$/.exec(uri);
         if(manage&&method===(manage[2]==='details'?'GET':'POST')){
           if(method==='POST')confirm();
-          return json(res,work.manage(manage[1],manage[2],manage[3]));
+          const result=work.manage(manage[1],manage[2],manage[3]);
+          if(method==='GET')result.growth=hub.growth(manage[1]);
+          else hub.adminEvent('Account action · '+manage[2]);
+          return json(res,result);
         }
         const edit=/^\/admin\/accounts\/([1-9][0-9]{14,20})\/(free|premium)(?:\/(7|30|90|365))?$/.exec(uri);
         if(method==='POST'&&edit){
-          confirm();return json(res,membership.grant(edit[1],edit[2],Number(edit[3]||0)));
+          confirm();const result=membership.grant(edit[1],edit[2],Number(edit[3]||0));
+          hub.adminEvent('Updated legacy membership');return json(res,result);
         }
         fail(404,'Unknown route.');
       }

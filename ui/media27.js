@@ -8,14 +8,22 @@ const media27=(()=>{
     const bytes=Math.ceil(seconds*SR)*8;
     return {bytes,mb:Math.ceil(bytes/MiB),large:bytes>renderStats.budget*MiB*.45};
   }
+  function recommend(s,audio,small=compactMemory){
+    const low=small||s.available>0&&s.available<850||audio.large;
+    const tips=[];
+    if(s.space>0&&s.space<Math.max(1024,audio.mb*3))tips.push('Free some storage before exporting.');
+    if(s.scale<.85&&s.fps>0&&s.fps<24)tips.push('The preview is dropping frames. Try Low memory and Battery saver.');
+    else if(low)tips.push('Use Automatic or Low memory preview.');
+    if(audio.large)tips.push('Open a shorter section to leave more room for edits.');
+    tips.push(low||s.scale<.85?'Try Efficient at 720p and 30 fps for longer exports.':'Start with Automatic at 1080p for longer exports.');
+    return tips.join(' ');
+  }
   function advice(){
     const out=$('advice27');
     if(!out)return;
     const s=renderStats, audio=estimate(deck.buf?.duration||0);
-    const tight=compactMemory||s.available&&s.available<850;
     out.textContent='Current audio ≈ '+audio.mb+' MiB · '+Math.ceil(used/MiB)+' MiB of disk-backed layers. '+
-      (tight?'For longer projects, use Automatic or Low memory and start with 720p.':'Automatic preview is recommended. Start with 1080p for longer videos.')+
-      (s.space&&s.space<1024?' Free some storage before exporting.':'');
+      recommend(s,audio);
   }
   // The browser owns the origin-private cache. Only session-scoped random file
   // names are used. No source names, system paths or account details are stored.
@@ -45,34 +53,39 @@ const media27=(()=>{
   }
   // Only integer time bounds and the native queue index cross the host bridge.
   // The original file can be longer than the editor's working limit.
-  function section(track,fromMs,spanMs){
+  function section(track,fromMs,spanMs,continuous=false){
     if(!Number.isInteger(track?.key)||!Number.isInteger(fromMs)||!Number.isInteger(spanMs)||
       fromMs<0||fromMs>86400000||spanMs<100||spanMs>limit*1000)return null;
-    return {...track,fromMs,spanMs,name:track.name+' ('+(fromMs/1000)+'–'+((fromMs+spanMs)/1000)+'s)'};
+    if(continuous&&(spanMs<15000||spanMs>120000))return null;
+    return {...track,fromMs,spanMs,continue28:continuous,base28:track.name,name:track.name+' ('+(fromMs/1000)+'–'+((fromMs+spanMs)/1000)+'s)'};
   }
-  function ranges(items){return items.map(t=>t?.spanMs?[t.fromMs,t.spanMs]:null)}
+  function ranges(items){return items.map(t=>t?.spanMs?[t.fromMs,t.spanMs,...(t.continue28?[true]:[])]:null)}
   function restore(items,saved){
     if(!Array.isArray(saved))return items;
-    return items.map((t,i)=>saved[i]?section(t,saved[i][0],saved[i][1]):t);
+    return items.map((t,i)=>saved[i]?section(t,saved[i][0],saved[i][1],saved[i][2]===true):t);
   }
   function nativeSource(t){
-    return request('decode',t.spanMs?{key:t.key,fromMs:t.fromMs,spanMs:t.spanMs}:{key:t.key});
+    return request('decode',t.spanMs?{key:t.key,fromMs:t.fromMs,spanMs:t.spanMs,window28:t.continue28===true}:{key:t.key});
   }
   function openSection(){
     popup('Open a section','<p>For a long recording, choose the part you want to edit. Only that section is decoded and included in saved projects. The original stays intact.</p>'+
       '<div class="editPair"><label class="field">Start in seconds<input type="number" id="start27" min="0" max="86400" step=".001" value="0"></label>'+
       '<label class="field">Length in seconds<input type="number" id="length27" min=".1" max="'+limit+'" step=".001" value="60"></label></div>'+
+      '<label class="row">Continue through the recording<input type="checkbox" id="stream28"></label>'+
+      '<p class="hint">Stream in 15–120 second sections. Playback loads the next automatically. Edits, projects and exports use the current section only.</p>'+
       '<p class="hint" id="sectionSize27" role="status"></p><button class="primary full" id="select27">Choose a recording</button>');
     const start=$('start27'),duration=$('length27'),select=$('select27');
     const valid=()=>{
+      const stream=$('stream28').checked;
+      duration.min=stream?'15':'.1';duration.max=stream?'120':String(limit);
       const allowed=start.value!==''&&duration.value!==''&&start.validity.valid&&duration.validity.valid;
       select.disabled=!allowed;
       const plan=estimate(+duration.value);
       $('sectionSize27').textContent=allowed?'Up to '+plan.mb+' MiB decoded · '+renderStats.budget+' MiB audio budget'+
-        (plan.large?' · A shorter section will leave more room for mixing.':''):'Use a valid start and a length of 0.1 to '+limit+' seconds.';
+        (plan.large?' · A shorter section will leave more room for mixing.':''):'Enter a valid start and a length of '+duration.min+' to '+duration.max+' seconds.';
       return allowed;
     };
-    start.oninput=duration.oninput=valid;valid();
+    $('stream28').onchange=start.oninput=duration.oninput=valid;valid();
     select.onclick=async()=>{
       if(!valid()||locked||loading)return;
       const from=Math.round(+start.value*1000),span=Math.round(+duration.value*1000);
@@ -81,7 +94,7 @@ const media27=(()=>{
         const tracks=await request('open');
         if(!tracks?.length||!select.isConnected||!dialog.open)return;
         if(tracks.length!==1){$('sectionSize27').textContent='Choose a single recording.';return}
-        const t=section(tracks[0],from,span);if(!t)throw Error('Check the time range.');
+        const t=section(tracks[0],from,span,$('stream28').checked);if(!t)throw Error('Check the time range.');
         await addTracks([t]);
       }catch(e){fail(e)}
       finally{select.disabled=false}
@@ -217,5 +230,5 @@ const media27=(()=>{
     if(!accepted)throw new DOMException('Import cancelled','AbortError');
   }
   addEventListener('DOMContentLoaded',()=>{if(navigator.storage?.getDirectory)clean()},{once:true});
-  return {pool,estimate,windows,wave,advice,before,offset,section,ranges,restore,nativeSource,openSection};
+  return {pool,estimate,windows,wave,advice,recommend,before,offset,section,ranges,restore,nativeSource,openSection};
 })();

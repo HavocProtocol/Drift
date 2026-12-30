@@ -32,7 +32,9 @@ function bindPerformance(){
 }
 function encodingControls(kind,batch){
   return (['webm','mp4'].includes(kind)?'<div class="editPair"><label class="field">Frame rate<select id="fps"><option>30</option><option>24</option><option>60</option></select></label>'+
-    '<label class="field">Video bitrate<select id="videoKbps"><option value="0">Auto</option>'+[3000,5500,9500,18000,35000,50000].map(n=>'<option value="'+n+'">'+n/1000+' Mbps</option>').join('')+'</select></label></div>':'')+
+    '<label class="field">Video bitrate<select id="videoKbps"><option value="0">Auto</option>'+[3000,5500,9500,18000,35000,50000].map(n=>'<option value="'+n+'">'+n/1000+' Mbps</option>').join('')+'</select></label></div>'+
+    '<label class="row"><strong>Render profile</strong><select id="renderPolicy28"><option value="auto">Automatic</option><option value="efficient">Efficient · low memory</option><option value="fast">Fast · more memory</option></select></label>'+
+    '<p class="hint">Changes how many frames Drift processes at once. Output quality stays the same.</p>':'')+
     (['mp3','mp4','m4a','webm'].includes(kind)?'<label class="row"><strong>Audio bitrate</strong><select id="audioKbps">'+[128,192,256,320].map(k=>'<option value="'+k+'" '+(k===(kind==='mp3'?320:256)?'selected':'')+'>'+k+' kbps</option>').join('')+'</select></label>':'')+
     (!batch?'<details class="clipRange"><summary>Export a shorter clip</summary><div class="editPair"><label class="field">From · source seconds<input type="number" id="fromSec" min="0" step=".01" value="0"></label><label class="field">To<input type="number" id="toSec" step=".01" value="'+deck.length+'"></label></div></details>':'')+
     '<p class="hint" id="estimate"></p>';
@@ -47,7 +49,9 @@ function outputOptions(){
   }
   const start=$('fromSec')?.valueAsNumber??0,end=$('toSec')?.valueAsNumber??deck.length;
   if(!Number.isFinite(start+end)||start<0||end>deck.length+.001||end-start<.05)throw Error('Choose at least 0.05 seconds inside this track.');
-  return {fps:rate,videoKbps,audioKbps:+$('audioKbps')?.value||0,size,start,end};
+  const opt={fps:rate,videoKbps,audioKbps:+$('audioKbps')?.value||0,size,start,end};
+  if(size&&$('renderPolicy28').value!=='auto')opt.renderPolicy=$('renderPolicy28').value;
+  return opt;
 }
 function estimateBytes(kind,opt,secs){
   return Math.ceil(secs*(kind==='wav'?176400:kind==='flac'?120000:125*(opt.videoKbps+opt.audioKbps)));
@@ -56,7 +60,16 @@ function updateEstimate(){
   if(!$('estimate'))return;
   try{
     const opt=outputOptions(),sec=renderLength({duration:opt.end-opt.start},active());
-    $('estimate').textContent='About '+(estimateBytes(format,opt,sec)/1048576).toFixed(1)+' MB · '+time(sec)+(inner.querySelector('[data-batch]')?' per similar track':'')+'. Temporary files need additional space.';
+    const output=estimateBytes(format,opt,sec)/1048576;
+    let working=0;
+    $('estimate').textContent='About '+output.toFixed(1)+' MB · '+time(sec)+(inner.querySelector('[data-batch]')?' per similar track':'')+'. Temporary files need additional space.';
+    if(opt.size&&(format==='webm'||hardwareMode==='software'||!window.VideoEncoder)){
+      const temp=Math.ceil(sec*opt.fps*opt.size[0]*opt.size[1]*.1/1048576);
+      working=temp;
+      $('estimate').textContent+=' Software rendering may need around '+temp+' MB for temporary frames, depending on visual detail.';
+    }
+    if(renderStats.space>0&&output+working+256>renderStats.space)
+      $('estimate').textContent+=' Storage is tight. Free some space or choose a shorter range.';
     if(native&&opt.size&&sec>10)$('estimate').textContent+=shouldRemember()?
       ' Video progress saves every 8 seconds. Export the same mix, visuals and settings to resume. Checkpoints expire in 7 days.':
       ' Turn on playback restoration to save video progress.';
@@ -68,22 +81,28 @@ async function capacity(kind,opt,seconds,recovery=false){
   if(typeof free==='number'&&free>0&&free<need)throw Error('Temporary storage is low. Free at least '+Math.ceil((need-free)/1048576)+' MB or choose a shorter clip.');
 }
 function jobControl(length=deck.length/active().speed){
-  let paused=false,started=performance.now(),elapsed=0,wake;
+  let paused=false,started=performance.now(),elapsed=0,wake,reason='';
   const button=$('pauseJob');
   function resume(){
     if(!paused)return;
-    started=performance.now();paused=false;button.textContent='Pause';
+    started=performance.now();paused=false;reason='';button.textContent='Pause';
+    $('remaining').textContent='Continuing export…';
     wake?.();wake=null;
   }
+  function pause(message='Paused'){
+    reason=message;
+    if(!paused)elapsed+=performance.now()-started;
+    paused=true;button.textContent='Resume';
+    $('remaining').textContent=wake?reason:reason==='Paused'?'Pausing at the next render step…':reason;
+  }
   button.onclick=()=>{
-    if(paused)return resume();
-    elapsed+=performance.now()-started;paused=true;button.textContent='Resume';
-    $('remaining').textContent='Pausing at the next render step…';
+    if(paused)resume();else pause();
+    control.changed?.(paused);
   };
-  return {resume,async step(check){
+  const control={pause,resume,get paused(){return paused},async step(check){
     check();
-    if(paused){
-      $('remaining').textContent='Paused';
+    while(paused){
+      $('remaining').textContent=reason;
       await new Promise(resolve=>{wake=resolve});check();
     }
   },status(n){
@@ -92,6 +111,7 @@ function jobControl(length=deck.length/active().speed){
     const rate=(length*10*n/Math.max(1,elapsed+performance.now()-started)).toFixed(2);
     $('remaining').textContent=n>=92?'Finishing…':'About '+time(sec)+' left · ~'+rate+'× real time';
   }};
+  return control;
 }
 const jobs=()=>get(exports27.storage('renderQueue'),[]).slice(0,10);
 const saveJobs=list=>put(exports27.storage('renderQueue'),list);

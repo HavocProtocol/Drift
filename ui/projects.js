@@ -620,23 +620,59 @@ const projects26=(()=>{
   }
   function syncSoon(){if(connected())queueHome()}
   const partSize=196608;
-  // Array keys cannot overlap project records, whose keys are strings. Keep
-  // just one partial download per account and resume only the exact revision.
-  async function download(owner,item,call){
-    const range=IDBKeyRange.bound([owner,0],[owner,2000]);
+  // Array keys occupy a separate IndexedDB key range from project documents.
+  // Resume only the exact ID/revision and retain the staging data until publication.
+  const projectParts=(owner,id)=>IDBKeyRange.bound([owner,id,0],[owner,id,2000]);
+  async function download(owner,item,call,progress){
+    const range=projectParts(owner,item.id);
     const parts=await tx(s=>s.getAll(range));
-    if(parts.some((r,i)=>r.token!==item.token||r.id!==item.id||r.part!==i)){
-      await tx(s=>s.delete(range),true);parts.length=0;
+    const valid=(r,i)=>r.token===item.token&&r.id===item.id&&r.part===i&&
+      r.data?.size===Math.min(item.size-i*partSize,partSize);
+    if(!parts.every(valid)){await tx(s=>s.delete(range),true);parts.length=0}
+    if(!parts.length){
+      // Migrate a matching 2.7 download on its first retry.
+      const legacy=IDBKeyRange.bound([owner,0],[owner,2000]),old=await tx(s=>s.getAll(legacy));
+      if(old.length&&old.every(valid)){
+        await tx(s=>{for(const row of old)s.put(row,[owner,item.id,row.part]);return s.delete(legacy)},true);
+        parts.push(...old);
+      }
     }
+    const resumed=Math.min(item.size,parts.length*partSize);
+    progress({done:resumed,resumed});
     while(parts.length*partSize<item.size){
-      const part=parts.length,r=await call({...item,op:'get',part});
-      const data=new Blob([Uint8Array.from(atob(r.data),c=>c.charCodeAt(0))]);
-      assert(data.size===Math.min(item.size-part*partSize,partSize));
-      const row={id:item.id,token:item.token,part,data};
-      await tx(s=>s.put(row,[owner,part]),true);parts.push(row);
+      const part=parts.length;
+      // Probe one part first. Servers before 2.8 ignore count and return data.
+      const r=await call({...item,op:'get',part,...(part?{count:4}:{})});
+      const batch=r.parts||[r.data];
+      assert(Array.isArray(batch)&&batch.length>0&&batch.length<=4);
+      const rows=batch.map((encoded,i)=>{
+        assert(typeof encoded==='string'&&encoded.length<=262144);
+        const raw=atob(encoded),bytes=new Uint8Array(raw.length);
+        for(let k=0;k<bytes.length;k++)bytes[k]=raw.charCodeAt(k);
+        const row={id:item.id,token:item.token,part:part+i,data:new Blob([bytes])};
+        assert(valid(row,row.part));return row;
+      });
+      await tx(s=>{let result;for(const row of rows)result=s.put(row,[owner,item.id,row.part]);return result},true);
+      parts.push(...rows);progress({done:Math.min(item.size,parts.length*partSize)});
     }
     const file=new Blob(parts.map(r=>r.data));assert(file.size===item.size);
-    try{return await unpack(file)}finally{await tx(s=>s.delete(range),true)}
+    try{return await unpack(file)}
+    catch(e){await tx(s=>s.delete(range),true);throw e}
+  }
+  // Check the local edit token and publish the remote revision (with a local
+  // fork if needed) inside one transaction. A late reply cannot erase a save.
+  async function publish(owner,id,expected,edit){
+    let applied=false;
+    await tx(s=>{
+      const key=path(id,owner),read=s.get(key);
+      read.onsuccess=()=>{
+        const current=read.result;
+        if(owner!==scope()||writing||opening||current?.token!==expected?.token)return;
+        edit(s,current,key);applied=true;
+      };
+      return read;
+    },true);
+    return applied;
   }
   async function preserveVersions(prev,next){
     if(!prev)return;
@@ -661,71 +697,128 @@ const projects26=(()=>{
     const owner=user.space;
     const call=async cmd=>{
       if(user!==account||user.leaving)throw Error('Account changed.');
+      if(user.switched||document.hidden||user.transfers?.paused)throw Error('Connection changed.');
       const v=await community26.guarded(user,'#'+JSON.stringify(cmd),false);
       if(user!==account||user.leaving||!v)throw Error('Sync interrupted.');
       return v;
     };
-    let changed=false;
+    let changed=false,complete=true,transfer;
+    function progress(delta){
+      transfer={...transfer,...delta};
+      window.driftProjectProgress?.(user,transfer);
+    }
+    function start(item,upload){
+      transfer=null;
+      progress({id:item.id,name:item.name||'Project '+item.id.slice(0,8),size:item.size||0,rev:item.rev,
+        done:0,upload,state:'active'});
+    }
+    function finish(rev,name){
+      progress({done:transfer.size,state:'complete',rev,name:name||transfer.name});transfer=null;
+    }
     try{
       const result=await call({op:'list'}),remote=result.items;
       user.sharedProjects=result.shared||[];
       const docs=await all(owner);
-      async function fork(d){
-        const copy={...d,guest:false,id:randomId(),name:title('Local · '+d.name),cloud:false,rev:0,dirty:false,problem:'Kept local after a remote change'};
-        await write(copy);
-        if(activeDoc?.id===d.id)Object.assign(activeDoc,{id:copy.id,name:copy.name});
+      const liveById=new Map(remote.map(x=>[x.id,x])),localById=new Map(docs.map(x=>[x.id,x]));
+      async function replace(prev,item,next){
+        const id=item?.id||prev.id;
+        let copy;
+        const ok=await publish(owner,id,prev,(s,current,key)=>{
+          if(current&&(!next||current.dirty||activeDoc?.id===id)){
+            copy={...current,guest:false,id:randomId(),name:title('Local · '+current.name),cloud:false,
+              removing:false,rev:0,dirty:false,problem:'Kept local after a remote change'};
+            s.put(copy,path(copy.id,owner));
+          }
+          if(next)s.put({...next,guest:!!item.guest,id,rev:item.rev,token:item.token,owner,cloud:true,
+            include:!!current?.include,star:!!current?.star},key);
+          else s.delete(key);
+          s.delete(projectParts(owner,id));
+        });
+        if(ok&&copy&&activeDoc?.id===id&&activeDoc.owner===owner)Object.assign(activeDoc,{id:copy.id,name:copy.name});
+        return ok;
       }
       for(const d of docs.filter(x=>x.cloud)){
-        const live=remote.find(x=>x.id===d.id);
+        const live=liveById.get(d.id);
         if(d.removing){
-          if(live&&live.rev!==d.rev){d.problem='Remote version changed. Open a fresh copy first.';await write(d);continue}
-          if(live)await call({...live,op:'remove'});
-          Object.assign(d,{rev:0,cloud:false,dirty:false,removing:false,problem:''});await write(d);changed=true;continue;
+          const conflict=live&&live.rev!==d.rev;
+          if(live&&!conflict)await call({...live,op:'remove'});
+          const ok=await publish(owner,d.id,d,(s,current,key)=>{
+            if(conflict)current.problem='Remote version changed. Open a fresh copy first.';
+            else Object.assign(current,{rev:0,cloud:false,dirty:false,removing:false,problem:''});
+            s.put(current,key);
+          });
+          if(!ok||conflict)complete=false;
+          changed=true;continue;
         }
         if(live&&live.token===d.token){
-          if(d.dirty||d.rev!==live.rev){d.latest.rev=d.rev=live.rev;d.dirty=false;d.problem='';await write(d);changed=true}
-          continue;
-        }
-        if((live?.rev||0)!==d.rev){
-          if(!live){
-            await fork(d);await tx(s=>s.delete(path(d.id,owner)),true);changed=true;
+          if(d.dirty||d.rev!==live.rev){
+            if(!await publish(owner,d.id,d,(s,current,key)=>{
+              current.latest.rev=current.rev=live.rev;current.dirty=false;current.problem='';s.put(current,key);
+            }))complete=false;
+            else{start({...live,name:d.name},true);finish(live.rev)}
+            changed=true;
           }
           continue;
         }
+        if((live?.rev||0)!==d.rev){
+          if(!live){if(!await replace(d,null,null))complete=false;changed=true}
+          continue;
+        }
         if(!d.dirty)continue;
+        start(d,true);
         const b=await pack(d,d.include),info={id:d.id,token:d.token,rev:d.rev,size:b.size};
+        progress({size:b.size});
         let {part}=await call({...info,op:'begin'});
-        while(part*partSize<b.size){
+        const count=Math.ceil(b.size/partSize);
+        assert(Number.isSafeInteger(part)&&part>=0&&part<=count);
+        const resumed=Math.min(part*partSize,b.size);
+        progress({done:resumed,resumed});
+        while(part<count){
           const data=await base64(b.slice(part*partSize,(part+1)*partSize));
-          await call({...info,op:'part',part,data});part++;
-          if(user.queued||document.hidden){user.queued=!document.hidden;return}
+          const ack=await call({...info,op:'part',part,data});
+          assert(Number.isSafeInteger(ack.part)&&ack.part>part&&ack.part<=count);
+          part=ack.part;progress({done:Math.min(b.size,part*partSize)});
         }
         const {rev}=await call({...info,op:'commit'});
+        assert(rev===d.rev+1);
         const next=await getDoc(d.id,owner);
-        if(next){next.rev=rev;next.dirty=next.token!==d.token;if(!next.dirty)next.latest.rev=rev;next.problem='';await write(next)}
-        changed=true;
+        if(!next||next.rev!==d.rev||!await publish(owner,d.id,next,(s,current,key)=>{
+          current.rev=rev;current.dirty=current.token!==d.token;
+          if(!current.dirty)current.latest.rev=rev;
+          current.problem='';s.put(current,key);
+        }))complete=false;
+        if(next?.token!==d.token)complete=false;
+        finish(rev);changed=true;
       }
       for(const item of remote){
-        const d=docs.find(x=>x.id===item.id);
+        const d=localById.get(item.id);
         if(d?.removing||d?.rev===item.rev||d?.token===item.token||!d?.cloud&&d)continue;
         assert(Number.isSafeInteger(item.size)&&item.size>0&&item.size<=limitBytes);
-        const next=await download(owner,item,call);delete next.assets;
+        start({...item,name:d?.name},false);
+        const next=await download(owner,item,call,progress);delete next.assets;
         const prev=await getDoc(item.id,owner);
-        if(prev?.token!==d?.token||owner!==scope())continue;
-        if(prev&&(prev.dirty||activeDoc?.id===item.id))await fork(prev);
+        if(prev?.token!==d?.token||owner!==scope()){complete=false;transfer=null;continue}
         next.latest.rev=item.rev;
         await preserveVersions(prev,next);
-        if(owner!==scope()||(await getDoc(item.id,owner))?.token!==prev?.token)continue;
-        // Consent to upload additional originals is specific to this device.
-        await write({...next,guest:!!item.guest,id:item.id,rev:item.rev,token:item.token,owner,cloud:true,include:!!prev?.include,star:!!prev?.star});
-        changed=true;
+        if(!await replace(prev,item,next)){complete=false;transfer=null;continue}
+        finish(item.rev,next.name);changed=true;
       }
     }catch(err){
-      if(user===account)user.projectError=/Unlock/.test(err.message)?err.message:'Project transfer paused. Will retry when online.';
-      return;
+      if(user===account&&!user.leaving){
+        user.projectError=/Unlock/.test(err.message)?'Unlock sensitive actions in Account to continue.':
+          /storage|quota|limit/i.test(err.message)?'Check project size and available storage.':
+          /conflict|project changed/i.test(err.message)?'Another edit arrived. Comparing project versions.':
+          /damaged|invalid/i.test(err.message)?'Project verification failed. A fresh copy will be requested.':
+          /missing media/i.test(err.message)?'Relink missing media before syncing this project.':
+          'Project transfer paused. Will retry when online.';
+        if(transfer)progress({state:'waiting',error:user.projectError});
+      }
+      return false;
     }
-    user.projectError='';
+    if(complete&&user.projectRows)user.projectRows=user.projectRows.filter(r=>r.state==='complete');
+    user.projectError=complete?'':'Project changed during sync. Checking the latest edits.';
     if(changed&&viewName==='projects'&&!dialog.open)await list();
+    return complete;
   }
   function playhead(d){
     if(activeDoc?.owner!==scope()||activeDoc.id!==d.id||activeDoc.token!==d.token||activeDoc.track!==queue[index]||!deck.buf)return null;
@@ -737,10 +830,15 @@ const projects26=(()=>{
     if(position>deck.length)throw Error('This time is past the end of the track.');
     deck.seek(position);transport();dialog.close();navigate('studio');
   }
+  function layout28(mode){
+    const square=mode==='square',portrait=mode==='vertical';
+    format='mp4';exportOpts={template:square?'square':portrait?'short':'youtube',orientation:portrait?'portrait':'landscape',
+      quality:mode==='light'?'720':'1080',fps:'30',videoKbps:'0',audioKbps:'256'};
+  }
   function template(vertical,loop){
     format='mp4';exportOpts={template:vertical?'short':'youtube',orientation:vertical?'portrait':'landscape'};
     if(loop){exportOpts.fromSec='0';exportOpts.toSec=String(Math.min(deck.length,8*active().speed))}
   }
-  return {template,sync,list,details,playhead,jump,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon,
+  return {layout28,template,sync,list,details,playhead,jump,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon,
     get exportFont(){return fontBlob},exportImage:image=>imageData.get(image)||image.driftCover,fingerprint,matches,storage,differences,folderMatches,preserveVersions};
 })();

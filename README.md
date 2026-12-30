@@ -4,6 +4,33 @@ Drift is a remix studio for Windows and Android. Start with the included track, 
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.7.0.
 
+## Drift 2.8.0 development preview
+
+All features are free. The public Windows and Android downloads remain on 2.7.0. Test builds use separate local profiles. Signing in can modify the same server library as your regular installation. Stay in guest mode and use your own media for isolated tests. Features that require an updated service become available with [Drift Home 2.8](server/README.md).
+
+### Keep working across devices
+
+- Check **Account → Transfers** for the last fully successful sync, the current file, transfer direction, progress and retry information. A network change wakes automatic sync. Wi-Fi-only copies still wait for a suitable connection.
+- Project downloads keep verified parts on this device. Drift requests missing parts on reconnection. Newer Home servers keep concurrent project uploads separate. Conflicting versions can leave a separate local project so you can check your changes before sharing again. Open Drift on a stable connection to finish project transfers.
+- Use **Track queue → Open a section of a long recording → Continue through the recording** for bounded playback. Choose a window from 15 to 120 seconds. Drift schedules the next window in advance, keeping a single entry in the queue. Edits, loops, exports and project saves operate on the current window. Applying an edit stops automatic continuation. Open a new section to jump to an exact time in the original recording. A slow source can introduce a pause at a boundary. Android may stage a copy of the source in private temporary storage.
+
+### Mix and export layers
+
+- In **Edit audio → Multitrack**, select a clip and open **Layer effects**. Use the five EQ points or enter precise frequency, gain and Q values. Try the compressor, adjust the threshold, ratio, knee and timing, and use the limiter last for peak control. Use the arrows to reorder the chain. It applies to all clips on that layer. The limiter controls sample peaks at its position in the chain. Check the combined mix for overload.
+- **Reverse, stutter & separation** adds clip reversal, tempo subdivisions, pan curves and an offline stereo experiment. Center takes the common signal, often including vocals, bass and drums. Sides subtracts the center and may silence mono audio. It does not identify individual instruments. Use **Layers, tempo, loops & mastering** to pick a loudness target, then **Normalize master**. Values are estimates.
+- **Export layers as WAV stems** saves a ZIP with one stereo WAV per audible layer. Files start together, include layer processing and master gain, and precede the Studio effects. Levels above full scale are reduced per file. The separate export can require substantial temporary disk space.
+
+### Video and background work
+
+- **Visuals → Design your visual** changes the cat’s fur, hoodie and headphone colors. **Video creator** adds Silk waves, Double helix and Prism halo. Save a visualizer template, set beat shake, try the new line motion options or use Sine, Exponential and Hold on keyframes. MP4 layouts cover vertical, square and widescreen sizes. The thumbnail designer previews the current frame with optional title, subtitle and shading. Save a JPEG without adding the cover text or guides to the rendered video.
+- Video export offers Automatic, Efficient and Fast render profiles. Drift probes compatible H.264 configurations and falls back when an encoder fails. Device capability and available memory limit actual speed. Use Efficient and 720p if a device struggles.
+- On Android, begin a render with Drift visible. Allow notifications for progress and pause, resume or cancel controls. A foreground service supports screen-off work. Thermal and battery conditions can pause rendering. The OS or device manufacturer may suspend the WebView or stop the process. Pause takes effect between steps. Return to Drift for the final ZIP picker.
+- Leave playback restoration enabled for recovery. Reopen the original mix and choose **Export → Restore settings** for a matching interrupted video. Choose the destination again. Drift verifies media and render settings before reusing completed segments. Changing settings or clearing storage can invalidate progress.
+
+### Preview verification
+
+Use a separate Windows preview with `./build.ps1 -Preview` and the Android QA package with `./tools/test-android.ps1`. Run `node tools/check-ui.cjs --28`, `node tools/check-ui.cjs --community`, `node tools/check-export28.cjs --browser` and `node --test server/sync28.test.mjs tools/check-sync28.cjs server/community28.test.mjs`. The isolated Windows transfer test also checks the WAV stem archive. Compare default runs of `./tools/benchmark.ps1` on the same machine. Use `./tools/benchmark.ps1 -Seconds 15 -Runs 2` for a longer comparison with the same source, codec and frame-rate checks. Keep the laptop otherwise idle. Hardware, lock-screen export, real network changes and multi-device behavior require physical testing.
+
 ## What's new in 2.7.0
 
 All tools remain free on Windows and Android. Open a section of a long recording, recover interrupted video exports and compare project versions. Sign in with Discord for optional library sync and private feedback. Self-hosters need the matching Drift Home upgrade for the new online features.

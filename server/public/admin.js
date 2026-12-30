@@ -20,7 +20,7 @@ async function api(route,method='GET',key=session,signal,confirmKey){
   return r.json();
 }
 function reset(){
-  resetOperations();
+  resetAlerts();resetOperations();
   clearPremium();
   watch?.abort();watch=null;revision=undefined;$('capacity').textContent='';$('backup').textContent='';
   $('routePanel').hidden=true;$('routes27').replaceChildren();
@@ -100,7 +100,13 @@ async function manageAccount(a){
     details.append(make('p',(data.suspended?'Suspended':'Active')+' · Joined '+fmt.format(a.joined)),
       action(data.suspended?'Reinstate':'Suspend',data.suspended?'resume':'suspend',
       data.suspended?'Allow new sessions for this account?':'End server sessions and block sign-in? Local files will remain on devices.'),
-      make('h3','Storage limit in MiB'));
+      make('h3','Storage history · UTC'));
+    if(data.growth?.length){
+      const delta=data.growth.at(-1).bytes-data.growth[0].bytes;
+      details.append(series('Mixes and projects',data.growth.map(r=>({date:r.date,n:r.bytes})),bytes),
+        make('p',(delta<0?'Decrease of ':delta>0?'Increase of ':'Change of ')+bytes(Math.abs(delta))+' across '+data.growth.length+' daily samples.'));
+    }else details.append(make('p','Waiting for the first storage sample.'));
+    details.append(make('h3','Storage limit in MiB'));
     const quota=make('input','');quota.type='number';quota.value=Math.ceil(data.quota/1048576);
     quota.min=1;quota.max=999999;quota.required=true;quota.setAttribute('aria-label','Storage limit in MiB');
     details.append(quota,action('Apply limit',()=>quota.reportValidity()?'limit/'+Number(quota.value):'',
@@ -131,10 +137,111 @@ function watchUploads(){
   })().catch(()=>{/* The regular refresh below restarts a dropped watch. */})
     .finally(()=>{if(watch===current)watch=null});
 }
+const routeLabels={site:'Website',sync:'Account & sync',dashboard:'Private dashboard'};
+let notifyRoutes=false,routeStates={},offline=false;
+function resetAlerts(){
+  notifyRoutes=false;routeStates={};offline=false;
+  $('notify28').setAttribute('aria-pressed','false');$('notify28').textContent='Enable outage alerts';
+  for(const k of ['outages28','connection28','warning27','uptime27'])$(k).replaceChildren();
+  $('alertInfo28').textContent='Optional desktop notifications while signed in here.';
+}
+function notify(text){
+  if(!notifyRoutes||!session)return;
+  try{new Notification('Drift Home',{body:text})}
+  catch{
+    notifyRoutes=false;$('notify28').setAttribute('aria-pressed','false');$('notify28').textContent='Enable outage alerts';
+    $('alertInfo28').textContent='Desktop alerts unavailable in this browser. Check this dashboard for changes.';
+  }
+}
+$('notify28').onclick=async()=>{
+  if(!session)return;
+  const key=session;
+  let enabled=false;
+  if(!notifyRoutes&&'Notification' in window){
+    try{enabled=(await Notification.requestPermission())==='granted'}catch{}
+  }
+  if(key!==session)return;
+  $('alertInfo28').textContent=notifyRoutes?'Alerts off.':enabled?'On for this tab until sign-out. Background tabs may be delayed.':'Desktop alerts unavailable. Allow notifications in your browser or check this dashboard.';
+  notifyRoutes=enabled;
+  $('notify28').setAttribute('aria-pressed',String(enabled));
+  $('notify28').textContent=enabled?'Disable outage alerts':'Enable outage alerts';
+};
+function connectionFailure(failed){
+  if(!session||offline===failed)return;
+  offline=failed;
+  const label=failed?'Dashboard connection lost. Showing the last available data.':'Dashboard connection restored.';
+  $('connection28').textContent=label;notify(label);
+}
+function showOutages(s){
+  for(const [name,r] of Object.entries(s.routes)){
+    const last=routeStates[name];
+    if(last&&last!==r.state){
+      if(r.state==='unreachable')notify(routeLabels[name]+' is unreachable.');
+      if(last==='unreachable'&&r.state==='ok')notify(routeLabels[name]+' is reachable again.');
+    }
+    routeStates[name]=r.state;
+  }
+  const log=$('outages28');
+  log.replaceChildren(...(s.events||[]).map(e=>make('p',fmt.format(e.at)+' · '+routeLabels[e.name]+
+    (e.state==='ok'?' recovered after '+Math.round(e.duration/1000)+' s':' became unreachable'))));
+  if(!log.childElementCount)log.append(make('p','No outages recorded since startup.'));
+}
+const utcDate=ms=>new Date(ms).toISOString().slice(0,10);
+function series(title,values,format=String){
+  const box=make('article','','series28'),plot=make('figure',''),table=make('details','');
+  const peak=Math.max(1,...values.map(v=>v.n));
+  plot.setAttribute('aria-label',title+' in UTC');
+  table.append(make('summary','View values'));
+  const rows=make('div','','events28');
+  for(const v of values){
+    const bar=make('i','');bar.style.height=Math.max(2,v.n/peak*100)+'%';
+    bar.title=utcDate(v.date)+' · '+format(v.n);plot.append(bar);rows.prepend(make('div',bar.title));
+  }
+  table.append(rows);
+  const caption=values.length?(values.length===1?utcDate(values[0].date):utcDate(values[0].date)+' – '+utcDate(values.at(-1).date))+' · Latest '+format(values.at(-1).n):'Waiting for data';
+  box.append(make('strong',title),plot,make('small',caption));
+  if(values.length)box.append(table);
+  return box;
+}
+function aggregate(rows,period,storage){
+  const buckets=new Map();
+  for(const r of rows){
+    const d=new Date(r.date);
+    if(period==='weekly')d.setUTCDate(d.getUTCDate()-(d.getUTCDay()+6)%7);
+    if(period==='months')d.setUTCDate(1);
+    const date=d.getTime();
+    buckets.set(date,storage?r.bytes:(buckets.get(date)||0)+r.n);
+  }
+  return Array.from(buckets,([date,n])=>({date,n}));
+}
+function trends(o){
+  const period=$('period28').value;
+  const title={daily:'Daily',weekly:'Weekly',months:'Monthly'}[period];
+  $('charts').replaceChildren(series(title+' active users',o[period]||[]),series('New accounts',aggregate(o.signups,period,false)),
+    series('Stored mixes & projects',aggregate(o.growth,period,true),bytes));
+}
+function renderReports(o){
+  const box=$('reports28');box.replaceChildren();
+  for(const r of o.reports||[]){
+    const row=make('article','');
+    row.append(make('strong',r.subject+' · '+r.reason),make('p',fmt.format(r.at)));
+    if(r.detail)row.append(make('p','Reporter’s note · '+r.detail));
+    if(r.post)row.append(make('p','Review “'+r.name+'” below · '+r.post.slice(0,8)));
+    else{
+      row.append(make('p','Reported text · '+r.excerpt));
+      const dismiss=make('button','Dismiss'),remove=make('button','Delete '+r.subject);
+      dismiss.onclick=()=>operate({op:'dismissNote',id:r.id});remove.onclick=()=>operate({op:'deleteNote',id:r.id});
+      row.append(dismiss,remove);
+    }
+    box.append(row);
+  }
+  if(!box.childElementCount)box.append(make('p','No pending in-app reports.'));
+}
 function servicePanel(data){
   const s=data.service;
   $('routePanel').hidden=!s;
   if(!s)return;
+  showOutages(s);
   $('routeHelp27').hidden=s.routes.site.state==='unconfigured';
   const hours=Math.floor(s.uptime/3600), minutes=Math.floor(s.uptime/60)%60;
   $('uptime27').textContent='Running '+hours+'h '+minutes+'m · Started '+new Date(s.started).toLocaleString();
@@ -144,7 +251,7 @@ function servicePanel(data){
   if(s.storage!=='ok')alerts.push(s.storage==='reserved'?'Storage reserve reached. Uploads may stop.':'Storage is low. Plan more space soon.');
   const list=$('routes27');
   list.replaceChildren();
-  for(const [key,label] of [['site','Website'],['sync','Account & sync'],['dashboard','Private dashboard']]){
+  for(const [key,label] of Object.entries(routeLabels)){
     const r=s.routes[key],row=make('div','', 'route27'),bad=r.state==='unreachable';
     const state={ok:'Reachable',checking:'Checking',unreachable:'Unreachable',unconfigured:'Checks off'}[r.state];
     row.append(make('strong',label),make('span',state,bad?'low':''));
@@ -161,8 +268,12 @@ function servicePanel(data){
 }
 async function refresh(automatic=false){
   const stamp=++generation;
-  const data=await api('accounts');
+  let data;
+  // Finish a stalled request before the next automatic refresh supersedes it.
+  try{data=await api('accounts','GET',session,AbortSignal.timeout?.(15000))}
+  catch(e){if(stamp===generation&&session)connectionFailure(true);throw e}
   if(stamp!==generation)return;
+  connectionFailure(false);
   if(automatic&&$('confirm').open)return;
   revision=data.revision;
   if(Number.isFinite(data.free)){
@@ -174,7 +285,8 @@ async function refresh(automatic=false){
   if(data.operations)renderOperations(data);
   const b=data.backup;
   if(b){
-    const last=b.latest?' · Last verified '+new Date(b.latest).toLocaleString():'';
+    const last=b.latest?' · Last snapshot '+new Date(b.latest).toLocaleString()+
+      (data.service?.backup==='present'?' · No verification record for this snapshot':''):'';
     $('backup').textContent=(b.failed?'Backup needs attention':b.active?'Verifying backup':b.count?b.count+' of 7 daily backups on this server':'First server backup pending')+last;
     $('backup').classList.toggle('low',!!b.failed||data.service?.backup==='overdue');
   }
@@ -242,7 +354,7 @@ $('access').onsubmit=async e=>{
 $('logout').onclick=()=>{api('session','DELETE').catch(()=>{});reset()};
 $('refresh').onclick=()=>refresh().catch(error);
 function refreshVisible(){
-  if(session&&!document.hidden&&(!$('board').hidden||!$('licensePage').hidden)&&!$('confirm').open)refresh(true).catch(error);
+  if(session&&(notifyRoutes||!document.hidden)&&(!$('board').hidden||!$('licensePage').hidden)&&!$('confirm').open)refresh(true).catch(error);
 }
 setInterval(refreshVisible,30000);
 document.addEventListener('visibilitychange',()=>{
@@ -449,7 +561,8 @@ $('clearFilters').onclick=()=>{selectedOwner=selectedId='';pageIndex=historyInde
 let reviewList='',editingOps=false;
 function resetOperations(){
   editingOps=false;reviewList='';$('ops').hidden=true;
-  for(const k of ['healthLine','charts','history','moderation27','reviews','opsResult'])$(k).replaceChildren();
+  $('period28').onchange=null;
+  for(const k of ['healthLine','charts','history','moderation27','reviews','opsResult','deviceRows28','operator28','snapshots28','reports28'])$(k).replaceChildren();
   $('opsKey').value=$('announcement').value='';$('maintenance').checked=false;
 }
 for(const k of ['announcement','maintenance'])$(k).oninput=()=>editingOps=true;
@@ -475,23 +588,28 @@ function renderOperations(data){
   $('healthLine').textContent=[o.maintenance?'Maintenance':'Online',o.active+' active in 24h',o.monthly+' active in 30 days',
     Math.floor(o.uptime/3600)+'h '+Math.floor(o.uptime%3600/60)+'m uptime',o.cpu+'% CPU (one core)',bytes(o.rss)+' process RAM',
     bytes(o.freeRam)+' of '+bytes(o.ram)+' RAM free',available<Math.max(data.reserve,delta*2||0)?'⚠ Plan more storage soon':''].filter(Boolean).join(' · ');
-  $('charts').replaceChildren();
-  function chart(title,values,format=String){
-    const box=make('article',''),plot=make('figure','');
-    const peak=Math.max(1,...values.map(v=>v.n));
-    plot.setAttribute('aria-label',title+' in UTC');
-    if(values.length<2)plot.className='firstDay';
-    for(const v of values){
-      const bar=make('i','');bar.style.height=Math.max(2,v.n/peak*100)+'%';
-      bar.title=date(v.date)+' · '+format(v.n);plot.append(bar);
-    }
-    box.append(make('strong',title),plot,make('small',values.length?(values.length===1?date(values[0].date):date(values[0].date)+' – '+date(values.at(-1).date))+' · '+format(values.at(-1).n):'Waiting for data'));
-    $('charts').append(box);
+  $('period28').onchange=()=>trends(o);trends(o);
+  const devices=$('deviceRows28');devices.replaceChildren();
+  for(const platform of ['Windows','Android']){
+    const d=o.devices?.find(r=>r.platform===platform);
+    const tr=make('tr','');tr.append(make('th',platform),make('td',d?.recent||0),make('td',d?.daily||0),make('td',d?.monthly||0));devices.append(tr);
   }
-  chart('Daily active users',o.daily);chart('New accounts',o.signups);chart('Stored mixes & projects',growth.map(v=>({...v,n:v.bytes})),bytes);
+  $('operator28').replaceChildren(...(o.admin||[]).map(x=>make('div',fmt.format(x.at)+' · '+x.action)));
+  if(!o.admin?.length)$('operator28').append(make('p','No administrator activity recorded.'));
+  const snapshots=$('snapshots28'),runs=data.backup.runs||[];
+  snapshots.replaceChildren();
+  for(const r of runs){
+    const retained=data.backup.history.includes(r.at);
+    const state=r.state==='verified'?'Verified'+(retained?' · Retained':' · Rotated'):'Failed';
+    snapshots.append(make('p',fmt.format(r.at)+' · '+state+' · '+Math.ceil((r.finished-r.at)/1000)+' s'+
+      (r.state==='verified'?' · Database '+bytes(r.database)+' · '+r.mixes+' mixes · '+bytes(r.bytes):'')));
+  }
+  for(const at of data.backup.history)if(!runs.some(r=>r.state==='verified'&&r.at===at))
+    snapshots.append(make('p',fmt.format(at)+' · Snapshot present · No verification record'));
+  if(!snapshots.childElementCount)snapshots.append(make('p','No backup attempts recorded.'));
   $('history').replaceChildren(make('p','Users by platform and version · 30 days'),...o.platforms.map(v=>make('div',v.platform+' · '+v.version+' · '+v.n)),
-    make('p','Sync request failures · UTC'),...o.failures.map(v=>make('div',date(v.date)+' · HTTP '+v.code+' × '+v.n)),
-    make('p','Verified snapshots'),...(data.backup.history||[]).map(n=>make('div',fmt.format(n))));
+    make('p','Sync request failures · UTC'),...o.failures.map(v=>make('div',date(v.date)+' · HTTP '+v.code+' × '+v.n)));
+  renderReports(o);
   $('moderation27').replaceChildren(...(o.moderation||[]).map(p=>make('p',fmt.format(p.at)+' · '+p.kind+' · '+
     p.name+' · '+p.status+(p.reason?' · '+p.reason:''))));
   if(!o.moderation?.length)$('moderation27').append(make('p','No review history yet.'));
@@ -500,7 +618,7 @@ function renderOperations(data){
   if(!o.posts.length)$('reviews').append(make('p','No submissions yet.'));
   for(const p of o.posts){
     const row=make('article','');
-    row.append(make('strong',p.name),make('p',p.kind+' · '+p.status+' · '+fmt.format(p.created)+(p.reports?' · '+p.reports:'')));
+    row.append(make('strong',p.name),make('p',p.kind+' · '+p.id.slice(0,8)+' · '+p.status+' · '+fmt.format(p.created)+(p.reports?' · '+p.reports:'')));
     if(p.kind!=='mix')row.append(make('small',p.value),make('br',''));
     else{
       const listen=make('button','Review mix');

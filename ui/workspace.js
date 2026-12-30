@@ -5,12 +5,42 @@ let installId=get('installId','');
 if(!/^[0-9a-f]{32}$/.test(installId)){installId=randomId();put('installId',installId)}
 const connected=()=>!!(account?.space&&account.home);
 const spaceKey=u=>'space.'+u.space;
+const syncKey=u=>'sync28.'+u.space;
+const syncStamp=u=>u.lastSync?new Date(u.lastSync).toLocaleString():'No completed sync yet';
+function saveSyncState(u){
+  if(!u.space||u!==account||u.leaving)return;
+  try{put(syncKey(u),{lastSync:u.lastSync,rows:u.projectRows})}
+  catch{try{put(syncKey(u),{lastSync:u.lastSync})}catch{}}
+}
+// Keep only the transfer description and byte counts. Project Blobs and upload
+// parts remain in IndexedDB. Never cache bridge replies or error payloads here.
+window.driftProjectProgress=(u,info)=>{
+  if(!u?.space||account!==u||u.leaving)return;
+  const {id,name,size,done,upload,state,error,resumed,rev}=info;
+  const rows=u.projectRows||[],prior=rows.find(x=>x.id===id);
+  const attempts=(prior?.state==='complete'?0:prior?.attempts||0)+(state==='waiting'?1:0);
+  const updated=Date.now();
+  const row={project:true,id,name,size,done,upload,state,updated,error,rev,attempts,resumed,
+    retry:state==='waiting'?updated+Math.min(45000,3000*2**Math.min(attempts-1,4)):0};
+  u.projectRows=[row,...rows.filter(x=>x.id!==id)].slice(0,30);
+  if(state!=='active'||!prior||prior.state!==state||updated-(u.lastProjectWrite||0)>1200){
+    u.lastProjectWrite=updated;saveSyncState(u);
+    if(state==='active'&&size){
+      u.progress=Math.floor(done*100/size);
+      u.status=(upload?'Uploading':'Downloading')+' project · '+u.progress+'%';
+      window.driftProjectStatus?.();
+    }
+  }
+};
 function initWorkspace(user){
   if(!user?.space||!user.home)return;
   const cached=get(spaceKey(user),{});
   user.docs=cached.docs||[];
   user.pending=cached.pending||[];
   user.deleted=cached.deleted||[];
+  const sync=get(syncKey(user),{})||{};
+  user.lastSync=Number.isSafeInteger(sync.lastSync)?sync.lastSync:0;
+  user.projectRows=(sync.rows||[]).map(r=>r.state==='active'?{...r,state:'waiting',error:'Interrupted · Will resume automatically'}:r);
   user.search='';user.section='';user.order='recent';
 }
 function storeWorkspace(u){
@@ -42,6 +72,18 @@ function acceptWorkspace(u,data){
   if(!data.avatar)u.avatar=null;
   return changed;
 }
+// Merge only independently edited fields. Arrays and related nested settings
+// are indivisible so two changes to one field always go through review.
+function mergeDocument(base,mine,remote){
+  if(!base)return null;
+  const value={...remote},same=(a,b)=>JSON.stringify(a)===JSON.stringify(b);
+  for(const key of new Set([...Object.keys(mine),...Object.keys(base)])){
+    if(same(mine[key],base[key]))continue;
+    if(!same(remote[key],base[key])&&!same(mine[key],remote[key]))return null;
+    if(Object.hasOwn(mine,key))value[key]=mine[key];else delete value[key];
+  }
+  return value;
+}
 async function refreshWorkspace(user){
   if(!user.docs)return false;
   let changed=false;
@@ -52,31 +94,35 @@ async function refreshWorkspace(user){
   const pending=[...user.pending];
   let supported=0;
   user.awaitingEditor=false;
-  if(pending.some(advanced)){
+  if(pending.length){
     const server=await changeServer(user,{op:'read'});
     changed=acceptWorkspace(user,server)||changed;
     supported=server.editorVersion||0;
     user.awaitingEditor=pending.some(d=>advanced(d)&&supported<(modern(d)?2:1));
   }
   for(const d of pending){
+    if(!user.pending.includes(d))continue;
     if(advanced(d)&&supported<(modern(d)?2:1))continue;
     if(user!==account||user.leaving)return false;
     const latest=user.docs.find(row=>row.id===d.id&&row.kind===d.kind);
     if(latest&&latest.rev!==d.rev&&JSON.stringify(latest.value)!==JSON.stringify(d.value)){
-      user.conflict=d;continue;
+      const merged=mergeDocument(d.base,d.value,latest.value);
+      if(!merged){user.conflict=d;continue}
+      d.value=merged;d.base=latest.value;d.rev=latest.rev;storeWorkspace(user);
     }
     try{
-      const data=await changeServer(user,d);
+      const data=await changeServer(user,{op:d.op,kind:d.kind,id:d.id,rev:d.rev,value:d.value});
       changed=acceptWorkspace(user,data)||changed;
       // If this record was edited again while in flight, rebase that edit
       // only onto the exact revision just acknowledged by the server.
       const next=user.pending.find(x=>x!==d&&x.kind===d.kind&&x.id===d.id);
       const accepted=user.docs.find(x=>x.kind===d.kind&&x.id===d.id);
-      if(next&&accepted&&next.rev===d.rev)next.rev=accepted.rev;
+      if(next&&accepted&&next.rev===d.rev){next.rev=accepted.rev;next.base=accepted.value}
       user.pending=user.pending.filter(x=>x!==d);
       if(user.conflict===d)user.conflict=null;
       storeWorkspace(user);
     }catch(err){
+      if(!user.pending.includes(d))continue;
       if(/conflict|changed|updated server|action|limit|accept the request/i.test(err.message)){user.conflict=d;continue}
       throw err;
     }
@@ -90,8 +136,10 @@ function saveDocument(kind,id,value,rev=0){
   const u=account;
   if(!u?.docs)return;
   if(u.pending.length>=80&&!u.pending.some(d=>d.id===id))throw Error('Reconnect to save more edits.');
+  const previous=u.pending.find(d=>d.kind===kind&&d.id===id&&d.rev===rev);
+  const base=previous?.base||u.docs.find(d=>d.kind===kind&&d.id===id&&d.rev===rev)?.value;
   u.pending=u.pending.filter(d=>d.id!==id||d.kind!==kind);
-  u.pending.push({op:'save',kind,id,value,rev});
+  u.pending.push({op:'save',kind,id,value,rev,base});
   if(u.conflict?.id===id)u.conflict=null;
   storeWorkspace(u);
   u.dirty=true;queueHome();
@@ -169,7 +217,7 @@ function transferPanel(){
   const u=account;
   popup('Library transfers','<div class="consentLine"><input id="wifiTransfers" type="checkbox" disabled><label for="wifiTransfers">Wi-Fi only</label></div>'+
     '<p class="hint">Applies to automatic Drift Home library transfers on this device, including background copies. Keep Drift open for faster retries.</p>'+
-    '<p id="transferStatus" role="status"></p><div id="transferHistory"></div>');
+    '<p id="lastSync28"></p><p id="lastMedia28" class="hint"></p><p id="transferStatus" role="status"></p><div id="transferHistory"></div>');
   const box=$('wifiTransfers'),status=$('transferStatus'),list=$('transferHistory');
   let timer,changing=false;
   const visible=()=>account===u&&dialog.open&&box.isConnected&&!u.leaving;
@@ -177,18 +225,21 @@ function transferPanel(){
     if(!visible()||changing)return;
     if(!data){status.textContent='Transfer details require an updated app.';return}
     box.disabled=false;box.checked=data.wifi;
-    const rows=[...data.rows].sort((a,b)=>(a.state==='complete')-(b.state==='complete')||b.updated-a.updated);
+    $('lastSync28').textContent='Last successful sync · '+syncStamp(u);
+    $('lastMedia28').textContent=data.lastMedia?'Library files checked · '+new Date(data.lastMedia).toLocaleString():'';
+    const rows=[...data.rows,...(u.projectRows||[])].sort((a,b)=>(a.state==='complete')-(b.state==='complete')||b.updated-a.updated);
     const waiting=rows.filter(r=>r.state!=='complete').length;
     status.textContent=data.paused?'Waiting for Wi-Fi':rows.some(r=>r.state==='conflict')?'Review conflicting recordings':waiting?waiting+' pending · Automatic retries':u.status||'No pending transfers';
     const size=n=>(n<1048576?Math.round(n/1024)+' KiB':(n/1048576).toFixed(1)+' MiB');
     list.innerHTML=rows.map((r,i)=>{
       const complete=r.state==='complete',active=r.state==='active'&&u.busy;
-      const percent=active&&u.progress!=null?u.progress:Math.floor(100*r.done/r.size);
+      const percent=active&&!r.project&&u.progress!=null?u.progress:Math.floor(100*r.done/Math.max(1,r.size));
       const stamp=new Date(r.updated).toLocaleString();
       const retry=r.retry>Date.now()?' · Retry after '+new Date(r.retry).toLocaleTimeString():'';
       return '<section style="overflow-wrap:anywhere"><strong>'+h(r.name)+'</strong><p>'+
-        (r.upload?'Upload':'Download')+' · '+(complete?'Complete':active?'In progress':r.state==='conflict'?'Conflict':'Waiting')+
+        (r.project?'Project · ':'Mix · ')+(r.upload?'Upload':'Download')+' · '+(complete?'Complete':active?'In progress':r.state==='conflict'?'Conflict':'Waiting')+
         ' · '+size(r.done)+' / '+size(r.size)+'<br>'+h(stamp)+(r.attempts?' · Attempts '+r.attempts:'')+
+        (r.resumed?'<br>Resumed at '+size(r.resumed):'')+(r.rev?' · Revision '+h(r.rev):'')+
         (r.error?'<br>'+h(r.error):'')+h(retry)+'</p>'+
         (complete?'':'<progress aria-label="Transfer progress" max="100" value="'+percent+'"></progress>')+
         (r.state==='conflict'?'<button class="secondary full" data-split="'+i+'">Keep both recordings</button>':'')+'</section>';
@@ -225,6 +276,7 @@ async function onlineAction(command){
     if(result.erased){
       user.leaving=true;clearTimeout(homeRetry);
       put(spaceKey(user),null);
+      put(syncKey(user),null);
       try{await request('logout')}finally{account=hub=null;library=[];signed();dialog.close();navigate('studio');toast('Drift Home account deleted')}
       return;
     }

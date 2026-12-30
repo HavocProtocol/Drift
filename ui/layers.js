@@ -119,25 +119,49 @@ function available25(clips){
   const solo=clips.some(a=>a.solo&&!a.muted);
   return clips.filter(a=>!a.muted&&(!solo||a.solo));
 }
-async function bounce25(clips,buffers,mixer=mixer26()){
+async function bounce25(clips,buffers,mixer=mixer26(),stem=null){
   let active=available25(clips);
   if(buffers.some(b=>b?.disk))[active,buffers]=await media27.windows(active,buffers);
   if(!active.length)throw Error('Unmute a clip first.');
   const length=Math.max(...active.map(a=>end25(a)+(a.reverb||a.verbEnd||a.keys?.reverb||a.reverseVerb||a.echo||a.keys?.echo?3:0)));
   const maxSeconds=compactMemory?300:limit;
   if(!Number.isFinite(length)||length<.05||length>maxSeconds)throw Error('Keep this arrangement within '+maxSeconds/60+' minutes.');
-  const ctx=new OfflineAudioContext(2,Math.ceil(length*SR),SR);
-  const master=gain(ctx,mixer.master/100);master.connect(ctx.destination);
-  const buses=mixer.lanes.map(l=>{const bus=gain(ctx,l.volume/100);bus.connect(master);return bus});
-  let stretched=0;
+  const samples=Math.ceil(length*SR),groups=new Map();
   for(const a of active){
-    if(!buffers[a.source]||a.from<0||a.to>buffers[a.source].duration+media27.offset(buffers[a.source])/SR+.001||a.to-a.from<.04||a.start<0||
-       a.fadeIn+a.fadeOut>span25(a)+.0001)throw Error('Check the source range and fade lengths.');
-    const prepared=await stretch26(a,buffers[a.source]);
-    if(prepared.clip!==a&&(stretched+=span25(a))>(compactMemory?360:1200))throw Error('Use fewer stretched clips.');
-    renderClip25(ctx,prepared.clip,prepared.buf,buses[a.lane],active,buffers,mixer.bpm);
+    if(stem!==null&&a.lane!==stem)continue;
+    const fx=mixer.lanes[a.lane].chain;
+    const group=fx&&fx.order.some(k=>fx[k])?a.lane:-1;
+    if(!groups.has(group))groups.set(group,[]);
+    groups.get(group).push(a);
   }
-  return ctx.startRendering();
+  let out=null;
+  for(const [id,items] of groups){
+    const ctx=new OfflineAudioContext(2,samples,SR);
+    const master=id<0?gain(ctx,mixer.master/100):gain(ctx,1);
+    master.connect(ctx.destination);
+    const buses=mixer.lanes.map(l=>{const bus=gain(ctx,l.volume/100);bus.connect(master);return bus});
+    let stretched=0;
+    for(const a of items){
+      if(!buffers[a.source]||a.from<0||a.to>buffers[a.source].duration+media27.offset(buffers[a.source])/SR+.001||a.to-a.from<.04||a.start<0||
+         a.fadeIn+a.fadeOut>span25(a)+.0001)throw Error('Check the source range and fade lengths.');
+      const raw=audio28.clip(a,buffers[a.source],mixer.bpm);
+      const prepared=await stretch26(raw.clip,raw.buf);
+      if((prepared.clip!==a||prepared.buf!==buffers[a.source])&&(stretched+=span25(a))>(compactMemory?360:1200))throw Error('Use fewer processed clips.');
+      renderClip25(ctx,prepared.clip,prepared.buf,buses[a.lane],active,buffers,mixer.bpm);
+    }
+    const buf=await ctx.startRendering();
+    if(id>=0)audio28.process(buf,mixer.lanes[id].chain);
+    const scale=id<0?1:mixer.master/100;
+    if(!out&&scale===1){out=buf;continue}
+    for(let ch=0;ch<2;ch++){
+      const data=buf.getChannelData(ch),dst=out?.getChannelData(ch);
+      if(dst)for(let i=0;i<data.length;i++)dst[i]+=data[i]*scale;
+      else for(let i=0;i<data.length;i++)data[i]*=scale;
+    }
+    out??=buf;
+  }
+  if(!out)throw Error('Choose an audible layer.');
+  return out;
 }
 function split25(a,pos){
   const d=span25(a),t=pos-a.start,f=t/d;
@@ -202,7 +226,8 @@ function layers25(){
     buttons25({split25:'Split',dup25:'Duplicate',mute25:'Mute',solo25:'Solo',remove25:'Remove',cue25:'Add marker',cross25:'Crossfade',match25:'Match levels'})+
     '<label><input type="checkbox" id="multi26"> Select multiple</label>'+buttons25({copy26:'Copy',cut26:'Cut',paste26:'Paste'})+
     '<details><summary>Layers, tempo, loops &amp; mastering</summary><div id="mixer26"></div></details>'+
-    '<div id="cues25" class="clipTools"></div><div id="panel25"></div>'+
+    '<div id="chain28"></div><div id="cues25" class="clipTools"></div><div id="panel25"></div>'+
+    (native?'<button id="stems28" class="secondary full">Export layers as WAV stems · ZIP</button><p class="hint">Audible layers stay aligned. Includes layer effects and master gain, before Studio effects. Peaks above full scale are reduced per file.</p>':'')+
     '<p id="layerSpace27" class="hint"></p>'+
     '<p id="issue25" role="status"></p><p class="hint">Up to '+(compactMemory?4:8)+' layers · '+durationLimit/60+' min. Apply to hear the combined mix in Studio. Save a project to keep the original sources with your edits.</p>'+
     buttons25({preview25:'Preview mix',reset25:'Restore track',apply25:'Apply mix'})+'</div>');
@@ -271,7 +296,10 @@ function layers25(){
       field25('height26','Height',lane.height,34,110,1)+field25('vol26','Layer %',lane.volume,0,200,1)+field25('master26','Master %',mixer.master,0,200,1)+
       field25('tempo26','BPM · 0 auto',mixer.bpm,0,250,1)+field25('loopFrom26','Loop start',mixer.from,0,durationLimit)+field25('loopTo26','Loop end',mixer.to,0,durationLimit)+
       field25('target26','LUFS target',mixer.target,-30,-8,1)+'<label><input type="checkbox" id="cycle26" '+(mixer.loop?'checked':'')+'> Loop preview</label></div>'+
+      select25('loud28','Loudness target',{'custom':'Custom','-14':'Music · −14 LUFS','-16':'Voice · −16 LUFS','-23':'Broadcast · −23 LUFS','-10':'Loud demo · −10 LUFS'},mixer.target)+
       buttons25({findKey26:'Detect BPM & key',tempoMatch26:'Match BPM',level26:'Normalize master'});
+    $('loud28').onchange=e=>{if(e.target.value!=='custom'){$('target26').value=mixer.target=+e.target.value;paint25()}};
+    if(!$('loud28').value)$('loud28').value='custom';
     $('lock26').onchange=()=>{lane.lock=$('lock26').checked;stop();draw()};
     $('laneName26').onchange=e=>{lane.name=e.target.value.trim()||'Layer';paint25()};
     $('tint26').onchange=e=>{lane.color=e.target.value;paint25()};
@@ -491,6 +519,7 @@ function layers25(){
       };
     }
     mixerPanel();
+    audio28.mount($('chain28'),a,mixer.lanes[a.lane],()=>{stop();paint25();paintPoints?.()});
     $('mute25').setAttribute('aria-pressed',!!a.muted);$('solo25').setAttribute('aria-pressed',!!a.solo);
     paint25();
   }
@@ -591,6 +620,15 @@ function layers25(){
     beatMap=analyze(buf);drawWave();transport();refreshPlay();saveListening();dialog.close();
     toast(reset?'Original track restored':'Mix ready. Export or save it to your library.');
   }
+  if($('stems28'))$('stems28').onclick=wrap(async()=>{
+    stop();let ok;
+    await work(async()=>{
+      locked=true;
+      try{ok=await audio28.stems(clips,buffers,mixer,alert25)}
+      finally{locked=false}
+    });
+    alert25(ok?'Stems saved.':'Stem export canceled.');
+  });
   $('apply25').onclick=wrap(async()=>{stop();store();await work(async()=>use(await bounce25(clips,buffers,mixer),false))});
   $('reset25').onclick=wrap(async()=>{stop();await work(()=>use(source,true));put('layerDraft',null)});
   sources();

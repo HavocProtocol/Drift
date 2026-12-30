@@ -20,7 +20,7 @@ using Microsoft.Web.WebView2.WinForms;
 [assembly:AssemblyTitle("Drift")]
 [assembly:AssemblyDescription("Drift audio and video remix studio")]
 [assembly:AssemblyProduct("Drift")]
-[assembly:AssemblyVersion("2.7.0.0")]
+[assembly:AssemblyVersion("2.8.0.0")]
 // build.ps1 invokes csc directly. Without an explicit target, HTTPS uses legacy TLS defaults.
 [assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 
@@ -128,6 +128,16 @@ partial class Studio:Form {
         var check=new System.Windows.Forms.Timer(){Interval=45000};
         check.Tick+=(s,e)=>{if(!closing&&(!Visible||WindowState==FormWindowState.Minimized)&&homeBearer!=null&&!homeWorking)Send(new{command="background"});};
         check.Start();FormClosed+=(s,e)=>check.Dispose();
+        System.Net.NetworkInformation.NetworkAddressChangedEventHandler networkChanged=(s,e)=>{
+            if(closing||!IsHandleCreated)return;
+            var activeRequest=libraryRequest;
+            if(activeRequest!=null)activeRequest.Abort();
+            try{BeginInvoke((Action)(()=>{
+                if(ready&&!closing&&view.CoreWebView2!=null)view.CoreWebView2.ExecuteScriptAsync("window.driftNetworkChanged?.()");
+            }));}catch(InvalidOperationException){}
+        };
+        System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged+=networkChanged;
+        FormClosed+=(s,e)=>System.Net.NetworkInformation.NetworkChange.NetworkAddressChanged-=networkChanged;
 #endif
         int dark=1;DwmSetWindowAttribute(Handle,20,ref dark,4);
         Shown+=async (s,e)=>{try{await OpenWeb();}catch(Exception ex){App.Error(ex);Close();}};
@@ -938,6 +948,20 @@ partial class Studio:Form {
         await WaitForCheck("window.clipTest!==null","Bounded import");
         if(await web.ExecuteScriptAsync("window.clipTest")!="true")throw new Exception("Excerpt changed source samples.");
         File.AppendAllText("native.log","Bounded 1.5 second source import passed\n");
+        await web.ExecuteScriptAsync(@"window.stemResult28=null;(async()=>{
+          const b=deck.buf,a=clip25(0,b,0),m=mixer26();
+          a.to=.5;
+          m.lanes[0].chain.eq=true;m.lanes[0].chain.bands[2].db=-4;
+          window.stemResult28=!!await audio28.stems([a,{...a,lane:1,start:.25,reverse28:true}],[b],m,()=>{});
+        })().catch(()=>window.stemResult28=false)");
+        await WaitForCheck("window.stemResult28!==null","Aligned WAV stems",60000);
+        if(await web.ExecuteScriptAsync("window.stemResult28")!="true")throw new Exception("Stem export failed");
+        File.Move("batch.zip","stems.zip");
+        using(var stems=ZipFile.OpenRead("stems.zip")){
+            if(stems.Entries.Count!=2||stems.Entries.Any(e=>!e.Name.EndsWith(".wav")||e.Length<132300)||
+               stems.Entries[0].Length!=stems.Entries[1].Length)throw new Exception("Invalid WAV stems");
+        }
+        File.AppendAllText("native.log","Aligned two-layer WAV ZIP passed\n");
         File.AppendAllText("native.log",await web.ExecuteScriptAsync("JSON.stringify([deck.length,inner.innerText])")+"\n");
         if(await web.ExecuteScriptAsync("index")!="1"){Close();return;}
         await web.ExecuteScriptAsync("volume(0);$('play').click()");

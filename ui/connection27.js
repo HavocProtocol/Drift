@@ -45,8 +45,26 @@ const connection27=(()=>{
     finally{pending=false}
   }
   window.driftConnectionHealth=update;
+  // A Wi-Fi to cellular handoff need not emit "offline". Coalesce native
+  // address notifications and the WebView signal before waking the reconciler.
+  let reconnectTimer,signature;
+  window.driftNetworkChanged=()=>{
+    const user=account;
+    epoch++;clearTimeout(reconnectTimer);
+    reconnectTimer=setTimeout(()=>{
+      if(user!==account||!user?.home||user.leaving||user.expired){schedule(500);return}
+      user.switched=true;user.failures=0;
+      if(!document.hidden&&navigator.onLine!==false)queueHome();
+      paint();schedule(1500);
+    },650);
+  };
+  navigator.connection?.addEventListener?.('change',()=>{
+    const next=navigator.connection.type||navigator.connection.effectiveType;
+    if(next&&next===signature)return;
+    signature=next;window.driftNetworkChanged();
+  });
   window.addEventListener('offline',()=>update(false));
-  window.addEventListener('online',()=>schedule(500));
+  window.addEventListener('online',()=>{clearTimeout(reconnectTimer);schedule(500)});
   document.addEventListener('visibilitychange',()=>schedule(1500));
   schedule(4000);
   return {paint};

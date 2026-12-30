@@ -78,9 +78,11 @@ partial class Studio {
             })()");
             await WaitForCheck("!!window.perfPlay","preview timing",45000);
             record("playback",await web.ExecuteScriptAsync("window.perfPlay"));
+            int duration=File.Exists("seconds.flag")?Int32.Parse(File.ReadAllText("seconds.flag").Trim()):5;
+            if(duration<5||duration>30)throw new Exception("Invalid test duration");
             paths.Add(Path.GetFullPath("sample.wav"));
             await web.ExecuteScriptAsync("changeArt(2);addTracks([{key:0,name:'Benchmark',format:'WAV'}])");
-            await WaitForCheck("!loading && index===1 && Math.abs(deck.length-5)<0.05 && $('back').children.length===1","import",60000);
+            await WaitForCheck("!loading && index===1 && Math.abs(deck.length-"+duration+")<0.05 && $('back').children.length===1","import",60000);
             await Task.Delay(800);
             foreach(int height in new[]{720,1080}){
                 samples.Clear();
@@ -88,9 +90,9 @@ partial class Studio {
                     window.perfExport=null;format='mp4';exportDialog();
                     $('quality').value='"+height+@"';
                     const t=performance.now();
-                    $('render').onclick().then(()=>window.perfExport={ms:performance.now()-t,success:!!$('done'),shared:typeof mediaBytes!=='undefined' && !!mediaBytes});
+                    $('render').onclick().then(()=>window.perfExport={ms:performance.now()-t,sourceSeconds:deck.length,encoder:renderStats.encoder,success:!!$('done'),shared:typeof mediaBytes!=='undefined' && !!mediaBytes});
                 })()");
-                await WaitForCheck("!!window.perfExport","encoding",480000);
+                await WaitForCheck("!!window.perfExport","encoding",480000*((duration+4)/5));
                 if(await web.ExecuteScriptAsync("window.perfExport.success")!="true")throw new Exception("Benchmark export failed");
                 record(height+"p",await web.ExecuteScriptAsync("window.perfExport"));
                 await web.ExecuteScriptAsync("dialog.close()");
