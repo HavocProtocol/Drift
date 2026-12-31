@@ -15,6 +15,11 @@ const path=require('node:path');
   const version=readme.match(/latest stable release\]\([^)]+\) is (\d+\.\d+\.\d+)/)?.[1];
   assert.ok(version&&html.includes('Drift '+version+' is here'),'Website must promote the current app version');
   const configured=/<meta name="discord-invite" content="https:\/\/discord\.gg\/[A-Za-z0-9-]{2,64}"/.test(html);
+  const appHtml=require('node:fs').readFileSync(path.join(__dirname,'../ui/index.html'),'utf8');
+  const inviteTag=/<meta name="discord-invite" content="([^"]*)"/;
+  const appInvite=appHtml.match(inviteTag)[1];
+  assert.equal(html.match(inviteTag)[1],appInvite);
+  assert.equal(configured,Boolean(appInvite));
   for(const file of ['admin/accounts','admin.js','server.mjs','v1/items','.env','index.html/../private'])assert.equal((await fetch(base+file)).status,404);
   assert.equal((await fetch(base+'demo.mp3',{headers:{range:'bytes=12-18'}})).status,206);
   browser=await chromium.launch({args:['--mute-audio']});
@@ -28,6 +33,11 @@ const path=require('node:path');
    await page.waitForFunction(()=>Number(getComputedStyle(document.querySelector('.foot')).opacity)===1);
    assert.equal(await page.locator('.soon button').isDisabled(),!configured);
    assert.equal(await page.locator('a[href*="discord"]').count(),0);
+   if(configured){
+     await page.evaluate(()=>{window.open=(...args)=>{window.qaInvite=args}});
+     await page.getByRole('button',{name:'Join Discord',exact:true}).click();
+     assert.deepEqual(await page.evaluate(()=>window.qaInvite),[appInvite,'_blank','noopener,noreferrer']);
+   }
    const downloads=await page.locator('.platforms a').evaluateAll(links=>links.map(link=>link.href));
    assert.deepEqual(downloads,['exe','apk'].map(ext=>'https://github.com/HavocProtocol/Drift/releases/latest/download/Drift.'+ext));
    const shot=(name)=>page.screenshot({path:path.resolve(__dirname,'../bin/site-'+width+name+'.png')});
@@ -57,7 +67,7 @@ const path=require('node:path');
    assert.deepEqual(errors,[]);
    await page.close();console.log('Site passed at',width);
   }
-  for(const [invite,enabled] of [['https://discord.gg/fixture-27',true],['https://discord.gg/fixture?to=elsewhere',false],['https://discord.gg.invalid/example',false]]){
+  for(const [invite,enabled] of [['',false],['https://discord.gg/fixture-27',true],['https://discord.gg/fixture?to=elsewhere',false],['https://discord.gg.invalid/example',false]]){
     const page=await browser.newPage();
     await page.route(base,r=>r.fulfill({contentType:'text/html',body:html.replace(/<meta name="discord-invite" content="[^"]*" \/>/,'<meta name="discord-invite" content="'+invite+'" />')}));
     await page.goto(base);

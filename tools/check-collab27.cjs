@@ -89,6 +89,7 @@ module.exports.browser=async(browser,url)=>{
       initWorkspace(account);
       const notes=[],profile={id:'a'.repeat(32),creator:'a'.repeat(32),name:'Lilac',author:'Lilac',kind:'profile',followers:5,genre:'Ambient',likes:0};
       request=async(op,{data}={})=>{
+        if(op==='discordInvite'){window.qaInvite=data;return true}
         if(op!=='workspace'||!data.startsWith('#'))throw Error('Unexpected operation');
         const c=JSON.parse(data.slice(1));
         if(c.action==='feed')return {posts:[profile],reactions:[],mine:[],history:[{name:'Old',status:'removed',kind:'template',reason:'Test reason',at:1}]};
@@ -121,7 +122,13 @@ module.exports.browser=async(browser,url)=>{
     assert.equal(await page.locator('.notes27 b').count(),0);await fits();
     await page.click('#done270');await page.getByText('Resolved',{exact:true}).waitFor();
     await page.evaluate(()=>profile());await page.click('#public26');await page.waitForSelector('#creator270');
-    assert.equal(await page.locator('#discordInvite27').count(),0);
+    const invite=await page.locator('meta[name="discord-invite"]').getAttribute('content');
+    const configured=/^https:\/\/discord\.gg\/[A-Za-z0-9-]{2,64}$/.test(invite);
+    assert.equal(await page.locator('#discordInvite27').count(),configured?1:0);
+    if(configured){
+      await page.click('#discordInvite27');
+      assert.equal(await page.evaluate(()=>window.qaInvite),invite);
+    }
     await page.click('#creator270');await page.waitForSelector('#discover27');
     assert.match(await page.innerText('#results26'),/5 followers/);await fits();
     await page.getByText('Submission history · 1',{exact:true}).click();

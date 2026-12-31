@@ -15,7 +15,7 @@ When upgrading an existing installation with `--activate-homedroid`, the build r
 - **Play in order** loads one mix at a time over the signed-in connection and automatically advances. Each 192 KiB part requires current access. A downloaded mix can finish playing after removal. Playback uses temporary memory and requires an open player. Allow time and network data for each file to load. In-app playback is limited to 32 MiB per mix on Android and 64 MiB on Windows. Use the original link for larger mixes. Keep the client’s network preferences in mind.
 - **Inbox** shows up to 60 recent updates within 30 days. New work by followed creators, submission decisions, shared project comments, mix feedback and creator replies can generate updates. Open Community or let account sync refresh the unread count. Marking updates read applies to the account. Private messages stay in the original conversation.
 - **Challenges** accept one approved preset or visual per creator. Under **Health, activity & community → Community challenges**, an administrator can open up to five at a time, running for 7, 14 or 30 days. Creators can replace or withdraw their own entries. Closing a challenge leaves the original posts available. The server clears expired challenge records after 30 days.
-- The separate Discord invitation remains disabled until the owner supplies an official public invite in the existing `discord-invite` meta tag and rebuilds both clients. Discord sign-in is independent.
+- The website and both clients use the public `discord-invite` in `ui/index.html`. Joining the community is independent of Discord sign-in and requires no server configuration.
 
 ### Private dashboard
 
@@ -40,7 +40,7 @@ Use an isolated data directory and the packaged Home service for staging. Run `n
 - Uploads from different devices can progress independently. A competing edit can require a separate local copy. Reopen the project and compare revisions before sharing it again. Test a connection change and concurrent edits on two devices before broad rollout.
 - The dashboard counts distinct device IDs seen in the last five minutes, day and 30 days by platform. Daily, weekly and monthly account activity uses UTC and a rolling 90 days of samples. Storage charts reflect each account's sampled size. Do not use partial periods as full-period totals.
 - The dashboard shows the latest 100 administrator events from up to 1,000 kept for 30 days, the last 30 backup results and recent service transitions. Browser alerts are opt-in and need a signed-in dashboard running with notification permission. Check the dashboard again after reconnecting. Run a separate restore drill to confirm recoverability.
-- Review community and feedback reports on the private dashboard. Blocking removes mutual interactions and shared editing access. Unblocking does not recreate them. Public links can still be viewed while signed out. Trending uses new likes over seven days. Creator discovery lists published profiles. Leave the Discord invite disabled until the maintainer provides one.
+- Review community and feedback reports on the private dashboard. Blocking removes mutual interactions and shared editing access. Unblocking does not recreate them. Public links can still be viewed while signed out. Trending uses new likes over seven days. Creator discovery lists published profiles.
 
 ## Upgrading to Drift Home 2.7.0
 

@@ -17,6 +17,7 @@ module.exports=async function checkDiscord(browser,url){
         window.qaRequests=[];
         let receive;
         function handle(m){
+          if(m.op==='discordInvite')window.qaInvite=m.data;
           if(['discord','homeLink','homeSync','sync','logout'].includes(m.op))qaRequests.push(m);
           const account={name:'QA',home};
           const reply={id:m.id,value:m.op==='discord'||(m.op==='session'&&sessionStorage.getItem('restore'))?account:
@@ -37,6 +38,16 @@ module.exports=async function checkDiscord(browser,url){
       await page.goto(url);
       const client=await page.locator('meta[name="discord-application-id"]').getAttribute('content');
       assert.match(client,/^[1-9]\d{14,20}$/);
+      const invite=await page.locator('meta[name="discord-invite"]').getAttribute('content');
+      await page.click('#prefs');
+      const join=page.locator('#joinDriftDiscord');
+      if(invite){
+        assert.match(invite,/^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/);
+        await join.click();
+        assert.equal(await page.evaluate(()=>window.qaInvite),invite);
+        assert.deepEqual(await ops(),[]);
+      }else assert.equal(await join.count(),0);
+      await page.evaluate(()=>dialog.close());
       await page.click('#user');
       assert.ok(await page.isDisabled('#discord'));
       assert.equal(await page.locator('#client,#conf').count(),0);

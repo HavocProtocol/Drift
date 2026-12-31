@@ -606,7 +606,12 @@ function motion() {
   $("dust").hidden = false;
 }
 motion();
+function discordInviteUrl() {
+  const url = document.querySelector('meta[name="discord-invite"]')?.content || "";
+  return /^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/.test(url) ? url : "";
+}
 $("prefs").onclick = () => {
+  const invite = native && discordInviteUrl();
   const opts = [
     ["reduced", "Reduce motion", reduced],
     ["particles", "Scene particles", particles],
@@ -655,6 +660,7 @@ $("prefs").onclick = () => {
         .join("") +
       '<p style="margin-top:13px">Double-click a slider to reset it, or click a value to type. Preview volume doesn’t change the exported mix.</p>')+
       '<h3>About</h3>'+(native ? '<button class="subbtn full" id="checkUpdate">Check for updates</button>' : '')+
+      (invite ? '<button class="subbtn full" id="joinDriftDiscord">Join the official Drift Discord</button>' : '')+
       '<button class="subbtn full" id="terms">Terms of Service</button><button class="subbtn full" id="about">About Drift</button></div>',
   );
   shell29.settings();
@@ -678,10 +684,12 @@ $("prefs").onclick = () => {
     refreshUpdateButton();
     $("checkUpdate").onclick=()=>updateOffer?showUpdate():checkForUpdate(true);
   }
+  if(invite) $("joinDriftDiscord").onclick = () =>
+    request("discordInvite", {data:invite}).catch(()=>toast("Couldn’t open the Discord invite."));
   $("terms").onclick = () => showTerms(()=>$("prefs").click());
   $("about").onclick = () =>
     popup(
-      "Drift 2.9.0",
+      "Drift 2.9.1",
       '<p>A remix studio for Windows and Android. Original illustrations and demo instrumental created for Drift with Imagegen and Sound.</p><h3>Credits</h3><p>Signalsmith Stretch by Geraint Luff / Signalsmith Audio Ltd. Icons by Lucide. Inter and Manrope typefaces. FFmpeg on Windows and Android. WebView2 by Microsoft on Windows. FFmpegKit on Android.</p><p style="margin-top:16px">Licenses are included with the program files.</p>',
     );
 };

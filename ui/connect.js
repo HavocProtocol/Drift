@@ -513,8 +513,7 @@ const community26=(()=>{
     const sortBy=f=>updated&&!creator?(nextVersion&&f==='forYou'?'forYou':f==='trending'?'trending':f==='profile'?'creators':''):'';
     const sort=sortBy(filter),data=await api(u,'feed',sort?{sort}:{});
     if(nextVersion)unread(u,data.inbox.filter(x=>!x.seen).length);
-    const invite=document.querySelector('meta[name="discord-invite"]')?.content||'';
-    const configured=/^https:\/\/discord\.gg\/[a-zA-Z0-9-]{2,64}$/.test(invite);
+    const invite=discordInviteUrl();
     if(creator){
       const entry=await api(u,'creator',{id:creator});
       data.posts=[entry.profile,...entry.posts];
@@ -539,8 +538,8 @@ const community26=(()=>{
       (profile?'<div class="editPair">'+btn('sharePreset','Share preset')+btn('shareTemplate','Share visual')+'</div>'+btn('shareMix','Create mix link','primary'):btn('create26','Create a public profile','primary'))+
       '<details><summary>Join a shared project</summary><p>Accept only a trusted creator’s invitation. Both editors can change the latest revision, including any bundled files. The owner controls access. Local copies may remain.</p>'+
       field('invite26','Private invitation code',32)+btn('join26','Accept & sync project')+'</details>'+
-      (configured?btn('discordInvite27','Join the official Drift Discord'):'<button class="subbtn full" disabled>Official Discord invite unavailable</button>')+'</div>');
-    if(configured)wire('discordInvite27',()=>request('discordInvite',{data:invite}));
+      (invite?btn('discordInvite27','Join the official Drift Discord'):'<button class="subbtn full" disabled>Official Discord invite unavailable</button>')+'</div>');
+    if(invite)wire('discordInvite27',()=>request('discordInvite',{data:invite}));
     wire('shelves29',()=>shelfPicker(u,data.shelves));
     wire('inbox29',()=>inboxPanel(u,data));
     wire('challenges29',()=>challengePanel(u,data));

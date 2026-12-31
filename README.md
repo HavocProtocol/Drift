@@ -2,7 +2,11 @@
 
 Drift is a remix studio for Windows and Android. Start with the included track, **Midnight Drive**, or open a song of your own.
 
-Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.9.0.
+Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.9.1.
+
+## What's new in 2.9.1
+
+Join the [official Drift Discord](https://discord.gg/nPRphW9428) for mix feedback, challenges and collaborations. On Windows or Android, open **Settings → About → Join the official Drift Discord** or use the button in **Community**. The website has a Discord button in the header. Joining the server is optional and separate from signing in to Drift.
 
 ## What's new in 2.9.0
 
@@ -14,7 +18,7 @@ All features are free on Windows and Android. Edit and export as a guest, or sig
 - **Mixer → Effects** adds monophonic pitch correction, adjustable sidechain compression, automatic ducking, tempo tremolo and bit-depth reduction. Try the experimental stereo spectral focus or its complementary backing track. Centered instruments can remain with vocals. The effect runs locally without a trained model.
 - **Video** adds independent visualizer and cat layers, draggable keyframes, scene transitions, lyric effects and more font controls. Projects can embed one supported local font up to 2 MiB. Only share fonts and media you have permission to redistribute.
 - **Projects** can resume a named autosave, compare checkpoints, restore selected settings, resolve conflicts and manage invitations. Autosaving needs playback restoration enabled. Reusable templates stay on this device and omit source recordings, lyrics and personal files.
-- **Community** adds For you, private lists, in-app notifications and challenges with the updated Home server. In-app playlist playback loads one item at a time, up to 32 MiB on Android or 64 MiB on Windows. The Discord community link remains inactive until configured.
+- **Community** adds For you, private lists, in-app notifications and challenges with the updated Home server. In-app playlist playback loads one item at a time, up to 32 MiB on Android or 64 MiB on Windows.
 - **Performance** shows local startup, frame gap and audio clock counters. The hosts prepare scene artwork during packaging and can reopen after a renderer failure. Automatic quality adapts the live preview. Export dimensions and audio sample rate are unchanged.
 - **[Drift Home](server/README.md)** adds dashboard performance history, disk projections, moderation holds, isolated restore drills and optional HTTPS health alerts. External delivery is off by default.
 
@@ -119,7 +123,7 @@ These tools appear when connected to Drift Home 2.6.0. Older servers support the
 - Optional authenticator verification protects account downloads, removals, sharing, photo changes, invitations and remote sign-out. Save the one-time recovery key privately. It disables verification when used. Remote sign-out acts on the selected installation at its next successful connection with an updated client. It leaves local files and Discord access intact.
 - **Account → Community** lets you follow creators, favorite and like posts, apply presets and visual templates, or create a separate public alias. New submissions require approval. A mix link uses a synced file, stays out of search and can be forwarded or copied. **My posts & links** lets you unpublish. Use the report button for copyright or other concerns.
 - For collaborative editing, open an already synced project and use **Create private invitation**. Share the single-use code privately with one editor who accepts under **Community → Join a shared project** within 24 hours. Both can save the latest revision. Invitees cannot delete the owner's project. Creating another invitation replaces existing access. This is asynchronous editing with conflict copies. Include only files you can share.
-- Windows **Discord Rich Presence** is off by default and shows generic studio activity. Android can send an approved link to Discord through the share sheet. The Discord server invitation remains disabled. The website loads the public preset catalog only when someone clicks **Browse free presets**.
+- Windows **Discord Rich Presence** is off by default and shows generic studio activity. Android can send an approved link to Discord through the share sheet. The website loads the public preset catalog only when someone clicks **Browse free presets**.
 
 ### Development and verification
 
@@ -242,7 +246,7 @@ Open [the phone setup guide](server/Phone-Setup.html) or [the server instruction
 
 ## Website
 
-The standalone site in `web/` uses Node.js and serves only the listed public assets. In PowerShell 7 with FFmpeg available, run `$site = .\tools\package-site.ps1` and then `node tools/check-site.cjs $site` with the optional browser test dependencies installed. Deploy the resulting `$site.zip` separately from Drift Home. Use `node server.mjs` in the expanded directory with the host's assigned `PORT`. Discord joining is disabled until a server invite is available.
+The standalone site in `web/` uses Node.js and serves only the listed public assets. In PowerShell 7 with FFmpeg available, run `$site = .\tools\package-site.ps1` and then `node tools/check-site.cjs $site` with the optional browser test dependencies installed. Deploy the resulting `$site.zip` separately from Drift Home. Use `node server.mjs` in the expanded directory with the host's assigned `PORT`. The website package uses the same public Discord invite as both apps.
 
 ## Storage and builds
 
