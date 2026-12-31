@@ -20,6 +20,7 @@ function navigate(name){
     if(n===name)tab.setAttribute('aria-current','page');else tab.removeAttribute('aria-current');
   }
   window.shell29?.refresh();
+  window.guided?.positionOpen();
   if(name==='sounds')showSounds();
   if(name==='projects')projects26.list();
   if(name==='shelf')showShelf();
@@ -32,6 +33,12 @@ function toolbar(title,extra){
   const image=art[0];
   page.innerHTML='<div class="pageIn"><div class="pageHead"><div><h1>'+title+'</h1></div><div class="grow"></div>'+extra+'</div><div class="banner" style="background-image:linear-gradient(90deg,#211b34e0,#130c2120),url('+image+')"><div class="now"><span id="playstatus">IN THE STUDIO</span><h2>'+h($('title').textContent)+'</h2></div>'+chip("quick","play","","play")+chip("toStudio","audio-waveform","Studio","glass")+'</div><div id="tools"></div><div id="list"></div></div>';
   $('quick').onclick=()=>{$('play').click();refreshPlay()};$('toStudio').onclick=()=>navigate("studio");refreshPlay();
+  const help={
+    Presets:'Pick a sound to hear it on your track. Tap the heart to keep a favorite.',
+    Projects:'Save an editable copy here. Use Export for a finished song or video.',
+    Library:account?'Play your saved mixes or export a copy to your device.':'Export a file without signing in, or sign in to keep mixes in your library.'
+  };
+  page.querySelector('.banner').insertAdjacentHTML('afterend','<p class="pageGuide">'+h(help[title]||'')+'</p>');
 }
 function refreshPlay(){if(!page.hidden&&$('quick')){
   $('quick').innerHTML=icon(deck.playing?'pause':'play');$('quick').title=deck.playing?'Pause':'Play';
@@ -393,6 +400,8 @@ async function showShelf(quiet=false){
     $('join').onclick=()=>{afterLogin=null;login()};
     $('list').innerHTML='<div class="welcome">'+icon("library-big",38)+'<h2>Keep your favorite mixes</h2><p>Sign in to save mixes or export files as a guest.</p>'+signInNotice("agreeShelf")+chip("libraryLogin","circle-user-round",discordApplicationId()?"Continue with Discord":"Sign in","primary")+'</div>';
     bindConsent('agreeShelf',$('libraryLogin'),()=>dialog.close());
+    $('list').querySelector('.welcome p').insertAdjacentHTML('afterend',chip('guestFile','download','Export as guest'));
+    $('guestFile').onclick=()=>$('export').click();
     $('libraryLogin').onclick=()=>{if($('agreeShelf').checked){afterLogin=null;login(true)}};return;
   }
   if($('newMix'))$('newMix').onclick=()=>{if(deck.buf&&!loading)exportDialog(true)};

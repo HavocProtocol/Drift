@@ -21,6 +21,8 @@
     <link rel="stylesheet" href="studio28.css"/>
     <link rel="stylesheet" href="shell29.css"/>
     <link rel="stylesheet" href="history29.css"/>
+    <link rel="stylesheet" href="guided.css"/>
+    <link rel="stylesheet" href="panels.css"/>
     <script defer src="audio29.js"></script>
     <script defer src="recording29.js"></script>
     <script defer src="media27.js"></script>
@@ -30,6 +32,9 @@
     <script defer src="qr.js"></script><script defer src="scan.js"></script><script defer src="motion.js"></script><script defer src="performance.js"></script><script defer src="runtime.js"></script><script defer src="export27.js"></script><script defer src="app.js"></script><script defer src="workspace.js"></script><script defer src="editor.js"></script><script defer src="automation.js"></script><script defer src="timeline.js"></script><script defer src="layers.js"></script><script defer src="player.js"></script><script defer src="visual.js"></script><script defer src="cinema.js"></script><script defer src="video29.js"></script><script defer src="composer.js"></script><script defer src="history29.js"></script><script defer src="projects.js"></script><script defer src="connect.js"></script><script defer src="studio.js"></script>
     <script defer src="connection27.js"></script>
     <script defer src="shell29.js"></script>
+    <script defer src="guided.js"></script>
+    <script defer src="panels.js"></script>
+    <script defer src="finder.js"></script>
   </head>
   <body>
     <div id="splash" aria-hidden="true">
@@ -65,6 +70,7 @@
       ><button id="redo" class="iconbtn" title="Redo (Ctrl+Y)" data-icon="redo-2" disabled></button>
       <nav id="navigation"><button id="studioTab" data-icon="audio-waveform" class="here">Studio</button><button id="soundsTab" data-icon="sparkles">Presets</button><button id="projectsTab" data-icon="bookmark">Projects</button><button id="shelfTab" data-icon="library-big">Library</button></nav><div class="grow"></div>
 <button id="mini" class="iconbtn" title="Desktop mini player" data-icon="panel-top-open"></button>
+      <button id="findTool" class="iconbtn" title="Find a tool" data-icon="search"></button>
 <button id="user" class="iconbtn" title="Account" data-icon="circle-user-round"></button>
       <button id="prefs" class="iconbtn" title="Settings and shortcuts" data-icon="settings-2"></button>
       <button id="open" class="secondary" data-icon="folder-open">Open track</button>
@@ -84,7 +90,7 @@
             <canvas id="dust"></canvas>
             <div class="shade"></div><button id="restore" class="glass" title="Back to studio" data-icon="maximize"></button>
             <div class="overlay">
-              <button class="glass" id="visuals" data-icon="image">Visuals</button>
+              <button class="glass" id="visuals" title="Change the background and visuals" data-icon="image">Visuals</button>
               <button class="glass" id="expand" data-icon="maximize" title="Focus mode (F)"></button>
             </div>
             <div class="info">
@@ -155,14 +161,15 @@
         </article>
         <section class="presets">
           <div class="sectiontitle">
-            <h2><i data-icon="sparkles"></i>Presets</h2>
+            <h2><i data-icon="sparkles"></i><span id="styleTitle">Presets</span></h2>
             <div class="grow"></div>
             <button id="mine" data-icon="list-filter">All presets</button>
           </div>
           <div id="cards"></div>
+          <div id="listenRow"><button id="compareSound" aria-pressed="false"></button><span id="soundSummary"></span></div>
         </section>
       </div>
-      <aside>
+      <aside id="soundPanel">
         <div class="sectiontitle">
           <h2><i data-icon="sliders-horizontal"></i>Effects</h2>
           <div class="grow"></div>
@@ -178,13 +185,17 @@
           ></button>
         </div>
         <div id="studioTools" role="group" aria-label="Editing tools">
+          <button id="adjustSound" data-icon="sliders-horizontal" aria-expanded="false" aria-controls="soundPanel">Adjust</button>
           <button id="editAudio" class="editAudio" data-icon="audio-waveform" title="Edit audio">Edit</button>
           <button id="mixer29" data-icon="sliders-horizontal" title="Multitrack mixer and automation">Mixer</button>
           <button id="movie29" data-icon="film" title="Video creator">Video</button>
         </div>
+        <div id="soundHistory"><button id="soundUndo" data-icon="undo-2">Undo</button><button id="soundRedo" data-icon="redo-2">Redo</button></div>
         <div id="sliders"></div>
+        <button id="extraSound" aria-expanded="false" aria-controls="sliders">More sound controls</button>
         <button id="save" class="secondary" data-icon="bookmark-plus">Save preset</button>
       </aside>
+      <div id="saveActions"><button id="saveSession" class="secondary" data-icon="bookmark">Save project</button></div>
     </main>
     <div id="compact29" hidden>
       <button id="return29" aria-label="Back to the player"><span></span><strong></strong></button>

@@ -124,6 +124,8 @@ function onPanelClose(panel,cleanup){
 let locked = false;
 function popup(title, code) {
   dialog.classList.remove("creatorWide");
+  inner.classList.remove("simplePanel");
+  delete inner.dataset.panel;
   inner.innerHTML =
     '<h2 id="popupTitle">' +
     h(title) +
@@ -135,6 +137,8 @@ function popup(title, code) {
   dialog.setAttribute('aria-labelledby','popupTitle');
   if (!dialog.open) dialog.showModal();
   dialog.scrollTop = 0;
+  const heading=$("popupTitle");
+  queueMicrotask(()=>{if(dialog.open&&heading.isConnected)window.guidedPanels?.mount(title)});
 }
 dialog.oncancel = (e) => {
   if (locked||arrangementBusy) e.preventDefault();
@@ -218,6 +222,7 @@ function stash() {
 function historyButtons() {
   $("undo").disabled = !undos.length;
   $("redo").disabled = !redos.length;
+  window.guided?.history();
 }
 function restore(from, to) {
   if (!from.length) return;
@@ -284,6 +289,7 @@ function update(smooth=false) {
   $("enable").setAttribute("aria-checked", enabled);
   controlHint($("enable"),enabled?"Bypass all effects":"Enable effects"," (B)");
   $("sliders").classList.toggle("off", !enabled);
+  window.guided?.refresh();
   deck.set(active(),smooth===true);
   position();
   if(mobile && deck.buf && !loading)publishMedia();
@@ -613,6 +619,7 @@ function discordInviteUrl() {
 $("prefs").onclick = () => {
   const invite = native && discordInviteUrl();
   const opts = [
+    ["fullControls", "Show all controls", get("fullControls",false)],
     ["reduced", "Reduce motion", reduced],
     ["particles", "Scene particles", particles],
     ["react","Beat-reactive backgrounds",reactive],
@@ -654,6 +661,7 @@ $("prefs").onclick = () => {
         ["Repeat · Mute · Bypass", "L  M  B"],
         ["Focus mode · Queue", "F  Q"],
         ["Open track · Export", "Ctrl+O  Ctrl+E"],
+        ["Find a tool", "Ctrl+K"],
         ["Undo · Redo", "Ctrl+Z  Ctrl+Y"],
       ]
         .map(([l, r]) => '<div class="row"><strong>' + l + "</strong><kbd>" + r + "</kbd></div>")
@@ -669,6 +677,7 @@ $("prefs").onclick = () => {
   for (const [k] of opts)
     $(k).onclick = () => {
       const on = $(k).classList.toggle("on");
+      if(k==="fullControls")window.guided?.layout(on);
       if(k==="cat")dancer=on;
       if(k==="react")reactive=on;
       put(k, on);if(k==="tray"&&native)request("tray",{enabled:on});
@@ -1076,7 +1085,7 @@ window.addEventListener("keydown", (e) => {
   if (e.target.matches("input[type=range]") && e.key.startsWith("Arrow")) return;
   if (e.repeat && e.key !== "ArrowLeft" && e.key !== "ArrowRight") return;
   let id = e.ctrlKey
-    ? { o: "open", e: "export", z: e.shiftKey ? "redo" : "undo", y: "redo" }[e.key.toLowerCase()]
+    ? { o: "open", e: "export", k: mini ? null : "findTool", z: e.shiftKey ? "redo" : "undo", y: "redo" }[e.key.toLowerCase()]
     : {
         " ": "play",
         arrowleft: "rew",
@@ -1250,6 +1259,7 @@ function exportDialog(saveInside=false,batch=null,jobId=null) {
     if($("quality"))orientationOptions();
     projects26.exportFields();
     $('details').oninput=$('details').onchange=()=>{projects26.exportFields(true);updateEstimate()};updateEstimate();
+    window.guidedPanels?.formatChanged(format);
   }
   details();
   inner.querySelectorAll("[data-kind]").forEach(

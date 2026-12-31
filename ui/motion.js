@@ -158,7 +158,7 @@ function dance(c,w,h,t,B,record,style,miniPlayer=false){
   const compact=!record&&h<165&&w<510;
   const u=Math.min(h/(record?420:compact?217:365),w/(compact?620:780));
   // In the desktop mini player the transport occupies the left half.
-  const x=record ? .50 : miniPlayer ? .60 : compact ? .50 : w<510 ? .702 : .575;
+  const x=record ? .50 : miniPlayer ? .60 : w<510 ? .702 : .575;
   c.save();c.translate(w*(style?.placed?style.dx/100:x),h*(style?.placed?style.dy/100:record ? .93 : .91));
   const scale=u*(style?.size??100)/100;
   c.scale(scale,scale);

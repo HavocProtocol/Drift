@@ -157,6 +157,8 @@ function editAudio(){
     $('cuts').innerHTML=cuts.map(([a,b],i)=>'<button class="subbtn" data-cut="'+i+'">Undo cut · '+a+'–'+b+' s ×</button>').join('');
     $('cuts').querySelectorAll('button').forEach(b=>b.onclick=()=>{stashClip();cuts.splice(+b.dataset.cut,1);draw()});
     $('clipDuration').textContent=Math.max(0,durationAfterCuts(e)||0).toFixed(2)+' s kept';
+    $('softEdges').textContent=e.fadeIn||e.fadeOut?'Remove fades':'Fade both ends';
+    $('softEdges').setAttribute('aria-pressed',String(!!(e.fadeIn||e.fadeOut)));
     $('editIssue').textContent='';
     try{checkEdit(e,len);$('applyClip').disabled=false}catch(err){$('editIssue').textContent=err.message;$('applyClip').disabled=true}
   }
@@ -226,6 +228,24 @@ function editAudio(){
   };
   wave.onlostpointercapture=()=>anchor=null;
   $('fullRange').onclick=()=>{stashClip();range(0,len)};
+  // Use the editor's own undo stack for the guided trim and fade shortcuts.
+  $('clipScroll').insertAdjacentHTML('afterend','<div class="easyOnly quickTrim"><button id="clip15" class="subbtn">15 s clip</button><button id="clip30" class="subbtn">30 s clip</button><button id="softEdges" class="subbtn">Fade both ends</button></div>');
+  for(const [id,seconds] of [['clip15',15],['clip30',30]]){
+    $(id).onclick=()=>{
+      const e=read(), start=clamp(e.start||0,0,Math.max(0,len-seconds));
+      const end=Math.min(len,start+seconds);
+      try{checkEdit({...e,start,end},len)}catch(err){$('editIssue').textContent=err.message;return}
+      stashClip();range(start,end);
+    };
+  }
+  $('softEdges').onclick=()=>{
+    const e=read(), duration=durationAfterCuts(e);
+    if(!Number.isFinite(duration)||duration<.05)return;
+    stashClip();
+    const fade=e.fadeIn||e.fadeOut?0:Math.min(1,Math.floor(duration*500)/1000);
+    $('fadeIn').value=$('fadeOut').value=fade;
+    draw();
+  };
   $('cutRange').onclick=()=>{
     const {start,end}=read();
     const next=[...cuts,[start,end]].sort((a,b)=>a[0]-b[0]);

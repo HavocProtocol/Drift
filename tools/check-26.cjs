@@ -6,6 +6,8 @@ module.exports=async(browser,url)=>{
   p.on('pageerror',e=>errors.push(e.message));
   try{
     await p.addInitScript(()=>localStorage.setItem('drift.reduced','true'));
+    // Exercise the complete editor, including the advanced controls.
+    await p.addInitScript(()=>localStorage.setItem('drift.fullControls','true'));
     const ready=()=>p.waitForFunction(()=>window.document.getElementById('play')&&!restoringList&&deck.buf&&!$('visuals').disabled);
     await p.goto(url,{timeout:90000});await ready();
     const id=await p.evaluate(async()=>{

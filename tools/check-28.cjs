@@ -5,6 +5,8 @@ module.exports=async(browser,url)=>{
   page.on('pageerror',err=>errors.push(err.message));
   try{
     await page.addInitScript(()=>localStorage.setItem('drift.reduced','true'));
+    // Exercise the complete editor, including the advanced controls.
+    await page.addInitScript(()=>localStorage.setItem('drift.fullControls','true'));
     await page.goto(url);
     await page.waitForFunction(()=>deck.buf&&!restoringList);
     assert.equal(await page.evaluate(()=>typeof audio28),'object','Missing 2.8 audio rack');

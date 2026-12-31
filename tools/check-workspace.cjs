@@ -99,11 +99,13 @@ module.exports=async function workspace(browser,url){
       await page.waitForFunction(()=>!loading && deck.buf);
       await page.click('#editAudio');
       assert.ok(await page.evaluate(()=>$('inner').scrollWidth<=$('inner').clientWidth+1));
+      await page.click('#clipTimes summary');
       await page.fill('#clipStart','0.2');await page.fill('#clipEnd','0.4');
       await page.click('#cutRange');
       await page.fill('#clipEnd','1');await page.fill('#fadeIn','0.2');
       await page.click('#applyClip');await page.waitForFunction(()=>!loading&&audioEdit&&Math.abs(deck.length-.8)<.001);
       await page.click('#editAudio');await page.click('#equalizerTab');
+      await page.click('#panelMode');
       await page.evaluate(()=>{$('band3').value=4;$('band3').dispatchEvent(new Event('input'))});
       await page.click('#eqDone');
       await page.evaluate(()=>showMine());await page.click('#writePreset');

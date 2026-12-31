@@ -660,6 +660,7 @@ const projects26=(()=>{
     if($('joinProject29'))$('joinProject29').onclick=()=>history29.join(account);
     const docs=(await all(owner)).sort((x,y)=>y.latest.at-x.latest.at);
     if(seq!==serial||viewName!=='projects'||scope()!==owner)return;
+    $('tools').querySelector('.projects29').classList.toggle('emptyProjects',!docs.length);
     for(const f of new Set(docs.map(d=>d.folder).filter(Boolean)))$('folders26').add(new Option(f,f));
     if(prior.folder)$('folders26').value=prior.folder;
     if($('folders26').selectedIndex<0)$('folders26').value='';
@@ -677,7 +678,11 @@ const projects26=(()=>{
       const q=$('find26').value.trim().toLowerCase(),folder=$('folders26').value;
       const found=docs.filter(d=>(!stars||d.star)&&(!collab||shared(d))&&(!folder||folder===d.folder)&&(d.name+' '+d.folder).toLowerCase().includes(q));
       $('list').innerHTML=found.map((d,i)=>'<article class="project26"><button class="pick" data-project="'+i+'"><span class="cover"></span><span class="details"><strong>'+h(d.name)+'</strong><small>'+h(d.folder||'Unfiled')+' · '+new Date(d.latest.at).toLocaleDateString()+'</small><small>'+h(missingKeys(d).length?'Missing media · '+missingKeys(d).length:d.problem||(d.cloud?d.dirty?'Sync pending':'Synced':d.latest.auto?'Autosaved':'On this device'))+' · '+bytes(storage(d).total)+'</small></span></button><button class="star26" aria-label="Favorite" aria-pressed="'+!!d.star+'">'+(d.star?'★':'☆')+'</button></article>').join('')||
-        '<p class="hint">'+(docs.length?'No matching projects.':'Save the current Studio session or import a .drift file. Earlier settings-only projects stay in Library.')+'</p>';
+        (docs.length?'<p class="hint">No matching projects.</p>':
+          '<section class="firstProject">'+icon('bookmark',32)+'<h2>Keep working on this mix</h2>'+
+          '<p>Save the current track with its edits, or import a .drift file from another device.</p>'+
+          '<button id="firstSave" class="primary">Save this project</button></section>');
+      if($('firstSave'))$('firstSave').onclick=saveAs;
       [...$('list').querySelectorAll('.project26')].forEach((row,i)=>{
         const d=found[i];row.querySelector('.cover').style.backgroundImage='url('+(d.thumb||art[d.latest.state.visual]||art[0])+')';
         if(shared(d)||d.conflictOf){
@@ -1057,7 +1062,7 @@ const projects26=(()=>{
     format='mp4';exportOpts={template:vertical?'short':'youtube',orientation:vertical?'portrait':'landscape'};
     if(loop){exportOpts.fromSec='0';exportOpts.toSec=String(Math.min(deck.length,8*active().speed))}
   }
-  return {layout28,template,sync,list,details,playhead,jump,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon,
+  return {saveAs,layout28,template,sync,list,details,playhead,jump,get:getDoc,save,open,pack,unpack,send,exportFields,font,syncSoon,
     beforeTrackChange,depart,detach(){activeDoc=null},resolveConflict,
     get exportFont(){return fontBlob},exportImage:image=>imageData.get(image)||image.driftCover,fingerprint,matches,storage,differences,folderMatches,preserveVersions};
 })();

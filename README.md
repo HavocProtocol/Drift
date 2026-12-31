@@ -4,6 +4,14 @@ Drift is a remix studio for Windows and Android. Start with the included track, 
 
 Visit the [Drift website](https://drift-home.taild3d561.ts.net/) for the interactive demo, scenes and downloads. The [latest stable release](https://github.com/HavocProtocol/Drift/releases/latest) is 2.9.1.
 
+## Try the simpler Studio in the development build
+
+1. Open music or play **Midnight Drive**. Pick a sound and use **Hear original** and **Hear mix** to compare. Switch back to **Hear mix** to export with your effects on.
+2. Use **Trim** to select a clip and fade its ends. For a second recording, open **Mix tracks** and choose **Add audio file**. To add lyrics or text, open the video editor.
+3. Choose **Projects → Save** to edit again later. Choose **Export → Audio** for a song or **Export → Video** for an MP4. Both exports work without signing in.
+
+Search for a task with the magnifying glass in Studio or press **Ctrl+K** on Windows. Try “fade”, “lyrics” or “sleep timer”. Use **All tools** inside an editor for its detailed settings, or turn on **Settings → General → Show all controls** to keep them visible by default.
+
 ## What's new in 2.9.1
 
 Join the [official Drift Discord](https://discord.gg/nPRphW9428) for mix feedback, challenges and collaborations. On Windows or Android, open **Settings → About → Join the official Drift Discord** or use the button in **Community**. The website has a Discord button in the header. Joining the server is optional and separate from signing in to Drift.

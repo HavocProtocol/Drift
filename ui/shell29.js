@@ -20,13 +20,14 @@ window.shell29=(()=>{
   function layout(){
     if(small.matches){
       document.querySelector('.player').after(tools);
-      tools.append($('store'));
+      (get('fullControls',false)?tools:$('saveActions')).append($('store'));
       $('open').lastChild.textContent='Open';
     }else{
       $('sliders').before(tools);
       $('export').before($('store'));
       $('open').lastChild.textContent='Open track';
     }
+    window.guided?.layout();
     refresh();
   }
   $('studioTab').setAttribute('aria-current','page');

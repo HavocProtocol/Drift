@@ -63,6 +63,8 @@ module.exports=async(browser,url)=>{
         await close();
       }
       if(mobile){
+        await page.click('#adjustSound');
+        await page.click('#extraSound');
         await page.evaluate(()=>scrollTo(0,document.body.scrollHeight));
         await page.waitForSelector('#compact29:visible',{timeout:3500});
         await page.click('#toggle29');await page.waitForFunction(()=>deck.playing);
@@ -151,6 +153,7 @@ module.exports=async(browser,url)=>{
     console.log('Captured studio',width);await page.close();
   }
   if(!before){
+    await require('./check-guided.cjs')(browser,url);
     await require('./check-video29.cjs')(browser,url);
     await require('./check-projects29.cjs').browser(browser,url);
   }

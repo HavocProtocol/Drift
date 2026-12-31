@@ -314,7 +314,7 @@ function layers25(){
     out.innerHTML='<div class="creatorGrid"><label class="field">Layer name<input maxlength="32" id="laneName26" value="'+h(lane.name)+'"></label>'+
       '<label class="field">Layer color<input type="color" id="tint26" value="'+h(lane.color)+'"></label>'+
       '<label><input type="checkbox" id="lock26" '+(lane.lock?'checked':'')+'> Lock layer</label>'+
-      field25('height26','Height',lane.height,34,110,1)+field25('vol26','Layer %',lane.volume,0,200,1)+field25('master26','Master %',mixer.master,0,200,1)+
+      field25('height26','Height',lane.height,34,110,1)+field25('vol26','Layer volume %',lane.volume,0,200,1)+field25('master26','Mix volume %',mixer.master,0,200,1)+
       field25('tempo26','BPM · 0 auto',mixer.bpm,0,250,1)+field25('loopFrom26','Loop start',mixer.from,0,durationLimit)+field25('loopTo26','Loop end',mixer.to,0,durationLimit)+
       field25('target26','LUFS target',mixer.target,-30,-8,1)+'<label><input type="checkbox" id="cycle26" '+(mixer.loop?'checked':'')+'> Loop preview</label></div>'+
       select25('loud28','Loudness target',{'custom':'Custom','-14':'Music · −14 LUFS','-16':'Voice · −16 LUFS','-23':'Broadcast · −23 LUFS','-10':'Loud demo · −10 LUFS'},mixer.target)+
@@ -511,7 +511,7 @@ function layers25(){
   }
   function draw(){
     const a=clips[selected];
-    const fields={lane:['Layer',1,laneCount(),1],start:['Start',0,durationLimit],from:['Source in',0,buffers[a.source].duration],to:['Source out',0,buffers[a.source].duration],
+    const fields={lane:['Layer',1,laneCount(),1],start:['Start in mix',0,durationLimit],from:['Trim from',0,buffers[a.source].duration],to:['Trim to',0,buffers[a.source].duration],
       fadeIn:['Fade in',0,span25(a)],fadeOut:['Fade out',0,span25(a)],level:['Volume %',0,200,1],endLevel:['End volume %',0,200,1],
       pitch:['Pitch · st',-12,12],speed:['Stretch speed',.5,2],pan:['Pan',-100,100,1],endPan:['End pan',-100,100,1],rate:['Tape speed',.5,2],endRate:['End speed',.5,2],
       reverb:['Reverb %',0,100,1],verbEnd:['End reverb %',0,100,1],hz:['EQ · Hz',30,16000,1],q:['EQ · Q',.1,12],db:['EQ · dB',-15,15],
